@@ -19,6 +19,7 @@
   }));
   var MODULES = ["商品管理", "店铺维护", "京仓管理", "数据分析", "工作汇报", "组织中心", "智能人事", "月度大会", "其他"];
   var PAGE_SIZE = 20;
+  var SHOT_HINT = "可选，复制截图后按 Ctrl+V（Mac 用 ⌘+V）";
   var state = {
     help: false,
     composing: false,
@@ -157,6 +158,9 @@
       .fb-overview :is(.fb-form,.fb-ops) .xm-ui-field{display:grid;gap:4px;min-width:0}
       .fb-overview .fb-form .wide,.fb-overview .fb-form-ops{grid-column:1/-1}
       .fb-overview .fb-form textarea{height:auto;min-height:88px;padding:7px 9px;resize:vertical}
+      .fb-overview .fb-shot-preview{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+      .fb-overview .fb-shot-preview[hidden]{display:none}
+      .fb-overview .fb-shot-preview img{width:64px;height:48px;object-fit:contain;border-radius:4px;background:var(--fb-quiet)}
       .fb-overview .fb-form-ops{display:flex;justify-content:flex-end;gap:7px}
       .fb-overview .fb-help{display:grid;gap:8px;padding-left:18px}
       @container(max-width:760px){.fb-overview .fb-layout{grid-template-columns:1fr}.fb-overview .fb-side{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -422,7 +426,15 @@
       <label class="xm-ui-field wide">需求说明<textarea class="xm-ui-select" name="body" maxlength="2000" required placeholder="背景、希望怎么处理">${esc(state.body)}</textarea></label>
       <label class="xm-ui-field">计划完成<input class="xm-ui-select" name="dueOn" type="date" value="${esc(state.dueOn)}"></label>
       <label class="xm-ui-field">备注<input class="xm-ui-select" name="remark" maxlength="500" value="${esc(state.note)}"></label>
-      <label class="xm-ui-field">截图<input class="xm-ui-select" name="shot" type="file" accept="image/*"><span data-shot-name role="status">${esc(state.shotLabel || "可选")}</span></label>
+      <div class="xm-ui-field">
+        <label for="fb-shot-input">截图</label>
+        <input class="xm-ui-select" id="fb-shot-input" name="shot" type="file" accept="image/*" aria-describedby="fb-shot-status" ${state.saving ? "disabled" : ""}>
+        <small id="fb-shot-status" data-shot-name role="status">${esc(state.shotLabel || SHOT_HINT)}</small>
+        <div class="fb-shot-preview" ${state.shot ? "" : "hidden"}>
+          <img ${state.shot ? `src="${esc(state.shot)}"` : ""} alt="待提交的截图">
+          ${withAttr(ui().button({label:"移除",variant:"secondary",size:"small",disabled:state.saving}),'data-remove-shot aria-label="移除截图"')}
+        </div>
+      </div>
       <div class="fb-form-ops">${withAttr(ui().button({label:"取消",variant:"secondary",disabled:state.saving}),'data-close-overlay')}${ui().button({label:"提交",type:"submit",disabled:disabled})}</div>
     </form>`;
   }
@@ -677,6 +689,11 @@
 
   function closeOverlay(root) {
     if (state.saving) return;
+    if (state.readingShot) {
+      activeMount.shotVersion += 1;
+      state.readingShot = false;
+      state.shotLabel = state.shot ? "已添加截图" : "";
+    }
     state.help = false;
     state.composing = false;
     state.openId = 0;
@@ -687,6 +704,14 @@
 
   function onClick(root, event) {
     var target = event.target;
+    if (target.closest("[data-remove-shot]") && !state.saving) {
+      activeMount.shotVersion += 1;
+      state.shot = state.shotLabel = "";
+      state.readingShot = false;
+      paintShot(root);
+      root.querySelector("[name=shot]").focus({preventScroll:true});
+      return;
+    }
     if (target.closest("#fb-help,[data-fb-help]")) {
       openOverlay(root,"guide",target.closest("#fb-help") ? "#fb-help" : "[data-fb-help]");
       return;
@@ -749,28 +774,86 @@
     if (findItem(id)) openOverlay(root,"detail",`[data-open="${id}"]`,id);
   }
 
-  function readShot(root, input) {
+  function paintShot(root) {
+    var form = root.querySelector("[data-compose]");
+    if (!form) return;
+    form.querySelector("[data-shot-name]").textContent = state.shotLabel || SHOT_HINT;
+    form.querySelector("[type=submit]").disabled = state.saving || state.readingShot;
+    var preview = form.querySelector(".fb-shot-preview");
+    var image = preview.querySelector("img");
+    preview.hidden = !state.shot;
+    if (state.shot) image.src = state.shot;
+    else image.removeAttribute("src");
+  }
+
+  async function readShot(root, file, pasted) {
     var mount = activeMount;
     var version = ++mount.shotVersion;
-    var file = input.files && input.files[0];
-    var label = root.querySelector("[data-shot-name]");
-    var submit = root.querySelector("[data-compose] [type=submit]");
-    state.shot = "";
-    state.readingShot = Boolean(file);
-    state.shotLabel = file ? "正在读取截图…" : "";
-    if (label) label.textContent = state.shotLabel || "可选";
-    if (submit) submit.disabled = state.saving || state.readingShot;
-    if (!file) return;
-    compressShot(file).then(function (url) {
-      if (activeMount !== mount || version !== mount.shotVersion) return;
-      state.shot = url;
-      state.readingShot = false;
-      state.shotLabel = url ? "已选择截图" : "这张图太大或读不出来";
-      var currentLabel = root.querySelector("[data-shot-name]");
-      var currentSubmit = root.querySelector("[data-compose] [type=submit]");
-      if (currentLabel) currentLabel.textContent = state.shotLabel;
-      if (currentSubmit) currentSubmit.disabled = state.saving;
+    var isCurrent = function () { return activeMount === mount && version === mount.shotVersion; };
+    state.readingShot = true;
+    state.shotLabel = "正在读取截图…";
+    paintShot(root);
+
+    var url = "";
+    var message;
+    try {
+      var image = file || await readClipboardShot(isCurrent);
+      if (!isCurrent()) return;
+      if (image) url = await compressShot(image);
+      message = image ? "截图太大或无法读取" : "剪贴板中没有截图，请复制图片后再粘贴";
+    } catch (_) {
+      message = "无法读取剪贴板，请重新粘贴或选择文件";
+    }
+    if (!isCurrent()) return;
+    if (url) state.shot = url;
+    state.readingShot = false;
+    state.shotLabel = url ? (pasted ? "已粘贴截图" : "已选择截图") : message + (state.shot ? "，已保留原截图" : "");
+    paintShot(root);
+  }
+
+  function clipboardShot(clipboard) {
+    if (!clipboard) return null;
+    for (var item of clipboard.items || []) {
+      if (item.kind !== "file" || !/^image\//i.test(item.type)) continue;
+      var file = item.getAsFile();
+      if (file && file.size) return file;
+    }
+    return Array.from(clipboard.files || []).find(function (file) {
+      return file.size && /^image\//i.test(file.type);
     });
+  }
+
+  async function readClipboardShot(isCurrent) {
+    var timer;
+    var finished = false;
+    async function read() {
+      // Windows screenshot tools can temporarily leave the clipboard empty or busy.
+      for (var attempt = 0; attempt < 4; attempt += 1) {
+        if (attempt) await new Promise(function (resolve) { setTimeout(resolve, 150 * attempt); });
+        if (finished || !isCurrent()) return null;
+        try {
+          var items = await navigator.clipboard.read();
+          if (finished || !isCurrent()) return null;
+          for (var item of items) {
+            var type = item.types.find(function (value) { return /^image\//i.test(value); });
+            if (!type) continue;
+            var image = await item.getType(type);
+            if (image.size) return image;
+          }
+        } catch (error) {
+          if (error.name !== "NotReadableError" || attempt === 3) throw error;
+        }
+      }
+      return null;
+    }
+    try {
+      return await Promise.race([read(), new Promise(function (_, reject) {
+        timer = setTimeout(function () { reject(new Error("读取剪贴板超时")); }, 6000);
+      })]);
+    } finally {
+      finished = true;
+      clearTimeout(timer);
+    }
   }
 
   window.XmModules = window.XmModules || {};
@@ -781,6 +864,7 @@
       var mount = { controller:new AbortController(),loadAttempt:0,shotVersion:0,returnTo:null };
       activeMount = mount;
       var events = {signal:mount.controller.signal};
+      if (state.readingShot) state.shotLabel = state.shot ? "已添加截图" : "";
       Object.assign(state,{help:false,composing:false,openId:0,msg:"",error:false,saving:false,
         readingShot:false,loaded:false,loadError:false,admin:false,canSubmit:false,items:[],picked:{}});
       root.classList.add("xm-ui-scope","fb-page-active");
@@ -817,9 +901,28 @@
           if (el.checked) state.picked[el.dataset.pick] = true;
           else delete state.picked[el.dataset.pick];
           syncPicked(root);
-        } else if (el.name === "shot") {
-          readShot(root,el);
+        } else if (el.name === "shot" && !state.saving) {
+          var file = el.files[0];
+          el.value = "";
+          if (file) readShot(root, file, false);
         }
+      },events);
+      root.addEventListener("paste",function (event) {
+        if (event.defaultPrevented || state.saving || !event.target.closest?.('dialog[data-kind="compose"][open]')) return;
+        var clipboard = event.clipboardData;
+        var file = clipboardShot(clipboard);
+        var hasText = clipboard && clipboard.getData("text/plain");
+        if (file) {
+          if (!hasText || !event.target.matches('textarea,input[type=text],input:not([type])')) event.preventDefault();
+          readShot(root, file, true);
+          return;
+        }
+        var hasOtherData = Array.from(clipboard?.types || []).some(function (type) {
+          return type !== "Files" && !/^image\//i.test(type);
+        });
+        if (state.readingShot || hasText || hasOtherData || !navigator.clipboard?.read) return;
+        event.preventDefault();
+        readShot(root, null, true);
       },events);
       root.addEventListener("submit",function (event) {
         var form = event.target;
