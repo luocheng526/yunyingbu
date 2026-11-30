@@ -1141,16 +1141,32 @@
     }
     return cur >= before ? "is-up" : "is-down";
   }
-  function weekTableHtml(pack) {
-    var columns = (pack && pack.columns) || [];
+  var WEEK_HIDDEN_COLUMNS_KEY = "xm-home-week-hidden-columns";
+  function readWeekHiddenColumns() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(WEEK_HIDDEN_COLUMNS_KEY) || "[]");
+      return new Set(Array.isArray(saved) ? saved : []);
+    } catch (_err) {
+      return new Set();
+    }
+  }
+  function weekVisibleColumns(columns, hiddenColumns) {
+    if (!hiddenColumns || hiddenColumns.size === 0) return columns;
+    var visible = columns.filter(function (col) { return !hiddenColumns.has(col.key); });
+    return visible.length ? visible : columns;
+  }
+  function weekTableHtml(pack, hiddenColumns) {
+    var allColumns = (pack && pack.columns) || [];
+    var columns = weekVisibleColumns(allColumns, hiddenColumns);
     var tableWidth = columns.reduce(function (total, col) { return total + (col.w || 70); }, 0);
     var colGroup = '<colgroup>' + columns.map(function (col) {
       return '<col style="width:' + (col.w || 70) + 'px" />';
     }).join('') + '</colgroup>';
     var left = 0;
     var sticky = {};
-    columns.forEach(function (col, i) {
-      if (i < 6) {
+    var visibleColumns = new Set(columns);
+    allColumns.slice(0, 6).forEach(function (col) {
+      if (visibleColumns.has(col)) {
         sticky[col.key] = left;
         left += col.w || 70;
       }
@@ -1169,7 +1185,7 @@
     }
     function bodyCell(teamKey, row, col) {
       var stick = sticky[col.key];
-      var gmv = weekGmvClass(row, col, columns);
+      var gmv = weekGmvClass(row, col, allColumns);
       var cls = "is-" + (col.group || "ops") + (gmv ? " " + gmv : "") + (col.key === "shop" ? " is-shop" : "");
       var val = row.cells && row.cells[col.key] != null ? row.cells[col.key] : "";
       var show = col.key === "shop" ? escapeHtml(row.shop || val || "") : escapeHtml(weekCellText(val, col));
@@ -1268,7 +1284,9 @@
       escapeHtml((pack && pack.title) || "甄选五倍业绩统计") +
       "</h2><p>" + escapeHtml(pack.note || "表头按原五倍表。店铺和当天成交/花费先接韩梦凯实时付费、沈子晗付费中心；其余格子可手填，保存到服务器。发送时保存表格和图片。") + "</p></div><span style=\"" + (pack.historical ? "display:none" : "") + "\"><button type=\"button\" data-week-wps>WPS 配置</button><button type=\"button\" data-week-ding-config>钉钉配置</button><button type=\"button\" data-week-history>历史数据</button><button type=\"button\" data-week-preview>预览图片</button><button type=\"button\" data-week-send " + (pack.source === "wps" && (pack.sync.testOnly || !pack.readyToSend) ? 'disabled title="本地测试或数据尚未完整"' : '') + ">" +
       (weekSending ? "发送中…" : "发送图片") +
-      "</button></span></div>" +
+      "</button>" +
+      (hiddenColumns && columns.length ? '<button type="button" data-week-columns aria-haspopup="dialog">显示列</button>' : "") +
+      "</span></div>" +
       teams.join("")
     );
   }
@@ -1451,6 +1469,74 @@
     dialog.addEventListener("close", function () { dialog.remove(); }, { once: true });
     dialog.showModal();
     return dialog;
+  }
+  function openWeekColumns(columns, hiddenColumns, apply) {
+    var groupNames = {
+      id: "店铺信息", cat: "店铺信息", gmv: "近七天业绩", fee: "推广费用", feeRate: "推广费用占比",
+      profit: "每日利润", monthlyProfit: "历史月利润", mtd: "当月累计利润", margin: "大毛利率", ops: "运营指标"
+    };
+    var visible = new Set(weekVisibleColumns(columns, hiddenColumns));
+    var groups = new Map();
+    columns.forEach(function (col) {
+      var name = groupNames[col.key.startsWith("profit_") ? "monthlyProfit" : col.group] || "其他";
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(col);
+    });
+    var dialog = weekDialog("显示列");
+    dialog.classList.add("is-columns");
+    dialog.setAttribute("aria-label", "显示列");
+    var content = dialog.querySelector("[data-dialog-content]");
+    var groupHtml = Array.from(groups, function (entry) {
+      var title = escapeHtml(entry[0]);
+      var items = entry[1].map(function (col) {
+        return '<label class="xm-hm-week-check"><input type="checkbox" data-column-key value="' + escapeHtml(col.key) + '"' +
+          (visible.has(col) ? ' checked' : '') + ' /><span>' + escapeHtml(col.label) + '</span></label>';
+      }).join("");
+      return '<fieldset><legend><label class="xm-hm-week-check"><input type="checkbox" data-column-group aria-label="显示整组 ' +
+        title + '" />' + title + '</label></legend>' + items + '</fieldset>';
+    }).join("");
+    content.innerHTML = '<form><p data-column-count role="status"></p><div class="xm-hm-week-column-list">' + groupHtml +
+      '</div><footer><button type="button" class="is-secondary" data-column-reset>恢复全部</button>' +
+      '<button type="button" class="is-secondary" data-column-cancel>取消</button><button type="submit">应用</button></footer></form>';
+    var form = content.querySelector("form");
+    var items = Array.from(form.querySelectorAll("[data-column-key]"));
+    var groupToggles = form.querySelectorAll("[data-column-group]");
+    var status = form.querySelector("[data-column-count]");
+    var submit = form.querySelector('button[type="submit"]');
+    function updateSummary() {
+      groupToggles.forEach(function (toggle) {
+        var groupItems = Array.from(toggle.closest("fieldset").querySelectorAll("[data-column-key]"));
+        var checked = groupItems.filter(function (item) { return item.checked; }).length;
+        toggle.checked = checked === groupItems.length;
+        toggle.indeterminate = checked > 0 && checked < groupItems.length;
+      });
+      var count = items.filter(function (item) { return item.checked; }).length;
+      status.textContent = count ? "显示 " + count + " / " + items.length + " 列" : "请至少选择一列";
+      submit.disabled = count === 0;
+    }
+    form.addEventListener("change", function (event) {
+      var toggle = event.target;
+      if (toggle.hasAttribute("data-column-group")) {
+        toggle.closest("fieldset").querySelectorAll("[data-column-key]").forEach(function (item) {
+          item.checked = toggle.checked;
+        });
+      }
+      updateSummary();
+    });
+    form.querySelector("[data-column-reset]").onclick = function () {
+      items.forEach(function (item) { item.checked = true; });
+      updateSummary();
+    };
+    form.querySelector("[data-column-cancel]").onclick = function () { dialog.close(); };
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (submit.disabled) return;
+      var hidden = items.filter(function (item) { return !item.checked; }).map(function (item) { return item.value; });
+      dialog.close();
+      apply(hidden);
+    });
+    updateSummary();
+    dialog.querySelector("[data-dialog-close]").focus();
   }
   function weekNotice(box, message, error) {
     box.textContent = message;
@@ -3313,6 +3399,16 @@
       ".xm-hm-week-bar button{border:0;background:var(--xm-primary);color:#fff;border-radius:6px;height:32px;padding:0 12px;cursor:pointer;font-size:13px}" +
       ".xm-hm-week-bar button.is-ghost{background:transparent;color:var(--xm-primary)}" +
       ".xm-hm-week-bar button:disabled{opacity:.55;cursor:wait}" +
+      ".xm-hm-week-dialog.is-columns{width:min(720px,94vw)}" +
+      ".xm-hm-week-dialog.is-columns [data-column-count]{margin:0 0 12px}" +
+      ".xm-hm-week-column-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:12px;max-height:52vh;overflow:auto;padding:4px 8px 4px 0}" +
+      ".xm-hm-week-column-list fieldset{min-width:0;margin:0;padding:6px 12px 8px;border:1px solid var(--xm-line,#dbe3ef);border-radius:8px}" +
+      ".xm-hm-week-column-list legend{padding:0 4px}" +
+      ".xm-hm-week-column-list .xm-hm-week-check{align-items:center;gap:8px;padding:4px 0;cursor:pointer}" +
+      ".xm-hm-week-column-list legend .xm-hm-week-check{font-weight:700}" +
+      ".xm-hm-week-column-list input[type=checkbox]{margin:0;accent-color:var(--xm-primary,#2673df)}" +
+      ".xm-hm-week-dialog.is-columns [data-column-reset]{margin-right:auto}" +
+      "@media(max-width:550px){.xm-hm-week-column-list{grid-template-columns:1fr}}" +
       ".xm-hm-week-team{border:1px solid #e4e7ed;border-radius:10px;overflow:auto;background:#fff;isolation:isolate}" +
       ".xm-hm-week-sync{padding:8px 10px;font-size:12px;color:var(--xm-muted);background:#f1f6ff;position:sticky;left:0;z-index:3}" +
       ".xm-hm-week-summary{display:flex;gap:20px;align-items:center;flex-wrap:wrap;min-height:36px;padding:6px 10px;background:#fff6c2;font-size:12px;position:sticky;left:0;z-index:3}" +
@@ -4261,7 +4357,7 @@
     if (weekBox) {
       weekBox.hidden = state.view !== "week";
       if (state.view === "week") {
-        var weekHtml = weekTableHtml(state.weekPack || blankWeekPack());
+        var weekHtml = weekTableHtml(state.weekPack || blankWeekPack(), state.hiddenWeekColumns);
         // Other homepage requests can finish while someone is scrolling the report.
         if (weekHtml !== state.renderedWeekHtml) {
           var weekScroll = new Map();
@@ -6160,7 +6256,8 @@
         liveAt: "",
         gaps: [],
         source: "",
-        weekPack: blankWeekPack()
+        weekPack: blankWeekPack(),
+        hiddenWeekColumns: readWeekHiddenColumns()
       };
       var poll = 0;
       var LIVE_REFRESH_MS = 60 * 1000;
@@ -6990,6 +7087,19 @@
           cardSetOpen = false;
           headSetOpen = false;
           paint(root, state);
+          return;
+        }
+        if (event.target.closest("[data-week-columns]")) {
+          openWeekColumns(state.weekPack.columns, state.hiddenWeekColumns, function (hidden) {
+            if (dead) return;
+            state.hiddenWeekColumns = new Set(hidden);
+            try {
+              localStorage.setItem(WEEK_HIDDEN_COLUMNS_KEY, JSON.stringify(hidden));
+            } catch (_err) {}
+            paint(root, state);
+            var columnsButton = root.querySelector("[data-week-columns]");
+            if (columnsButton) columnsButton.focus({ preventScroll: true });
+          });
           return;
         }
         if (weekManagementClick(event, pullWeek)) return;
