@@ -13,6 +13,25 @@ export const DAILY_REPORTS = Object.freeze([
   ...['qdzl_yj', 'qdfx_yj', 'spqj_kc'].map(reportId => ({ reportId, dim: 'all', snapshot: true }))
 ]);
 
+const novemberStart = '2026-11-01';
+const novemberEnd = '2026-11-30';
+const novemberGaps = ['2026-11-16', '2026-11-17', '2026-11-19', '2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-24'];
+const financeReport = { reportId: 'qdfx_dplb', dim: 'all' };
+
+export function isNovemberFinanceScope(reportId, dim, from, to) {
+  return reportId === financeReport.reportId && dim === financeReport.dim &&
+    (from === to ? novemberGaps.includes(from) : from === novemberStart && ['2026-11-29', novemberEnd].includes(to));
+}
+
+function novemberFinanceJobs(through) {
+  const end = through < novemberEnd ? through : novemberEnd;
+  const dates = novemberGaps.filter(date => date <= through).map(date => ({ date, end: date }));
+  if (isNovemberFinanceScope(financeReport.reportId, financeReport.dim, novemberStart, end)) {
+    dates.unshift({ date: novemberStart, end });
+  }
+  return dates.map(item => ({ ...item, report: { ...financeReport, verifyFinance: true } }));
+}
+
 const retryDelay = 15 * 60000;
 const requestTimeout = 75000;
 const storageTimeout = 30000;
@@ -20,7 +39,7 @@ const channelNames = new Set(['all', 'All', 'JD', 'TM', 'TMALL', 'DY', 'DOUYIN']
 const accounts = new Set(['qdzl_lb', 'qdfx_dplb']);
 const objectReports = new Set(['qdzl_fz', 'qdzl_jy', 'qdfx_jy']);
 const stoppages = new Set(['collector_busy', 'login_busy', 'server_login_required', 'session_changed', 'identity_changed', 'login_conflict', 'login_expired', 'upstream_cooldown']);
-const keyOf = (date, report) => date + ':' + report.reportId + ':' + report.dim;
+const keyOf = (date, report, end = date) => [date, end, report.reportId, report.dim].join(':');
 const dateOf = value => String(value || '').replaceAll('/', '-');
 const summaryRow = row => row && (row.sumLine === true || row.sumLine === 1);
 
@@ -61,7 +80,8 @@ function rowIdentity(report, row) {
   return JSON.stringify(row);
 }
 
-export async function collectDailySheet(request, report, date) {
+export async function collectDailySheet(request, report, date, end = date) {
+  const expectedDate = date === end ? date : date + '~' + end;
   const rows = [], raw = [], seen = new Set();
   let expected = null, summary = null, columns, pageSize, object = false;
   for (let page = 1; page <= 200; page++) {
@@ -107,14 +127,19 @@ export async function collectDailySheet(request, report, date) {
   }
 
   const source = raw.length === 1 ? raw[0] : raw;
-  if (accounts.has(report.reportId) && !checkChannelRows(report.reportId, date, source)) return { reason: 'invalid_channel_rows' };
+  if (accounts.has(report.reportId) && !checkChannelRows(report.reportId, expectedDate, source)) return { reason: 'invalid_channel_rows' };
   const overview = overviewRows(source);
+  if (report.verifyFinance &&
+      !overview.rows.some(row => !summaryRow(row) && [row.profit, row.tghf].every(value =>
+        value != null && String(value).trim() !== '' && Number.isFinite(Number(value))))) {
+    return { reason: 'finance_metrics_missing' };
+  }
   if (report.reportId === 'qdzl_fz' && !overview.groups.length) return { reason: 'unrecognized_group_report' };
   if (report.reportId === 'qdzl_fz' && overview.groups.some(row => row.date && dateOf(row.date) !== date)) return { reason: 'report_date_mismatch' };
   if (report.reportId === 'qdzl_jy' && !overview.rows.some(row => dateOf(row.date) === date && !row.shopId && String(row.platform).toLowerCase() === 'all')) return { reason: 'report_date_mismatch' };
   if (summary) rows.unshift(summary);
   const count = object ? Math.max(overview.rows.length, overview.groups.length, 1) : rows.length;
-  const base = { reportId: report.reportId, dim: report.dim, startOn: date, endOn: date,
+  const base = { reportId: report.reportId, dim: report.dim, startOn: date, endOn: end,
     status: 'done', kind: object ? 'object' : 'list', totalRows: count, errorText: DAILY_VERIFIED };
   if (object) {
     const payload = { raw: source };
@@ -133,20 +158,27 @@ export async function collectDailySheet(request, report, date) {
 
 export function createDailyReportCollector({
   request, readHeads = listSheetHeads, save = writeVerifiedDailySheets, today = shanghaiToday,
-  selection = DAILY_REPORTS, requestTimeoutMs = requestTimeout, storageTimeoutMs = storageTimeout, now = Date.now
+  selection = DAILY_REPORTS, backfillNovemberFinance = false,
+  requestTimeoutMs = requestTimeout, storageTimeoutMs = storageTimeout, now = Date.now
 }) {
   const failures = new Map();
   let running = false, blockedReason = null, currentJob = null, resumeAt = 0;
   async function readPlan() {
     const current = today(), through = addDays(current, -1);
-    const heads = await withDeadline(storageTimeoutMs, signal => readHeads({
+    const finance = backfillNovemberFinance ? novemberFinanceJobs(through) : [];
+    const dailyHeads = withDeadline(storageTimeoutMs, signal => readHeads({
       reportIds: [...new Set(selection.map(report => report.reportId))], from: FIRST_DAILY_REPORT_DATE, to: current, daily: true
     }, signal));
-    const saved = new Set(heads.filter(row => row.pageNo === 1 && row.status === 'done' && row.errorText === DAILY_VERIFIED).map(row => keyOf(row.startOn, row)));
-    return { current, through, saved };
+    const financeHeads = finance.length ? withDeadline(storageTimeoutMs, signal => readHeads({
+      ...financeReport, from: novemberStart, to: novemberEnd
+    }, signal)) : [];
+    const [daily, historical] = await Promise.all([dailyHeads, financeHeads]);
+    const saved = new Set([...daily, ...historical].filter(row => row.pageNo === 1 && row.status === 'done' && row.errorText === DAILY_VERIFIED)
+      .map(row => keyOf(row.startOn, row, row.endOn || row.startOn)));
+    return { current, through, saved, finance: finance.map(job => ({ ...job, key: keyOf(job.date, job.report, job.end) })) };
   }
   async function status() {
-    const { current, through, saved } = await readPlan();
+    const { current, through, saved, finance } = await readPlan();
     const days = [];
     const dueReports = selection.filter(report => !report.snapshot);
     function dayStatus(date, reports) {
@@ -157,7 +189,10 @@ export function createDailyReportCollector({
     }
     for (let date = through; date >= FIRST_DAILY_REPORT_DATE; date = addDays(date, -1)) days.push(dayStatus(date, dueReports));
     return { ok: true, from: FIRST_DAILY_REPORT_DATE, through, running, blockedReason, current: currentJob,
-      days, snapshots: dayStatus(current, selection.filter(report => report.snapshot)) };
+      days, snapshots: dayStatus(current, selection.filter(report => report.snapshot)),
+      financeBackfill: finance.map(({ date, end, key }) => ({
+        from: date, to: end, verified: saved.has(key), failure: failures.get(key)?.failure || null
+      })) };
   }
   async function tick() {
     if (running || resumeAt > now()) return false;
@@ -171,10 +206,12 @@ export function createDailyReportCollector({
         console.error('边界日报读取归档失败', error.code || error.name);
         return false;
       }
-      const { current, through, saved } = plan;
+      const { current, through, saved, finance } = plan;
       const fresh = [], retry = [];
       const dated = selection.filter(report => !report.snapshot);
       const time = now();
+      const priority = finance.filter(job => !saved.has(job.key) && (!failures.has(job.key) || failures.get(job.key).retryAt <= time));
+      if (priority.length) return await run(priority.slice(0, 6));
       function queue(date, reports) {
         for (const report of reports) {
           const key = keyOf(date, report);
@@ -195,14 +232,14 @@ export function createDailyReportCollector({
     }
   }
   async function run(jobs) {
-    for (const { date, report, key } of jobs) {
+    for (const { date, end = date, report, key } of jobs) {
       let failure, stage = 'request';
-      currentJob = { date, reportId: report.reportId, dim: report.dim, stage, page: 1, startedAt: new Date(now()).toISOString() };
+      currentJob = { date, end, reportId: report.reportId, dim: report.dim, stage, page: 1, startedAt: new Date(now()).toISOString() };
       try {
         const result = await collectDailySheet((item, day, page, pageSize) => {
           currentJob = { ...currentJob, page };
-          return withDeadline(requestTimeoutMs, signal => request(item, day, page, pageSize, signal));
-        }, report, date);
+          return withDeadline(requestTimeoutMs, signal => request(item, day, page, pageSize, signal, end));
+        }, report, date, end);
         if (stoppages.has(result.reason)) {
           blockedReason = result.reason;
           resumeAt = result.retryAfterMs ? now() + result.retryAfterMs : 0;

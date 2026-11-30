@@ -65,7 +65,7 @@ export function createShopDayRouter({ directory = defaultArchiveDirectory(), req
   void saved.options().catch(() => {});
   const importer = createArchiveImport({ directory, blocked: async () =>
     batch.busy() || job.busy() || collector.isBusy() || goodsBackfill.busy() });
-  const daily = createDailyReportCollector({ request: async (...args) => {
+  const daily = createDailyReportCollector({ backfillNovemberFinance: true, request: async (...args) => {
     if (goodsBackfill.busy()) return { blocked: 'collector_busy' };
     dailyRead = requestDailyReport(...args);
     try { return await dailyRead; }

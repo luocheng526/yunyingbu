@@ -12,7 +12,7 @@ import { shopDayRequest, validShopDay } from "./shop-day-contract.js";
 import { visibleShops, BATCH_DATE } from "./shop-batch.js";
 import { createRequestPacer } from "./request-pacer.js";
 import { GOODS_REPORTS, GOODS_BACKFILL_CONCURRENCY } from './goods-backfill.js';
-import { DAILY_REPORTS, FIRST_DAILY_REPORT_DATE } from './daily-channel.js';
+import { DAILY_REPORTS, FIRST_DAILY_REPORT_DATE, isNovemberFinanceScope } from './daily-channel.js';
 
 const QUIET_MODULES = new Set(["hp", "team"]);
 const QUIET_MASTERS = new Set(["goods", "teams", "members"]);
@@ -246,15 +246,16 @@ export async function requestDailyPerformance(scope, owner) {
   return batchPacer.run(() => requestScopedRead({ ...spec, ownerHash: owner, parallelLimit: GOODS_BACKFILL_CONCURRENCY }));
 }
 
-export async function requestDailyReport({ reportId, dim }, date, page, pageSize, signal) {
+export async function requestDailyReport({ reportId, dim }, date, page, pageSize, signal, end = date) {
   const planned = DAILY_REPORTS.find(report => report.reportId === reportId && report.dim === dim);
   const today = shanghaiToday();
-  if (!planned || date < FIRST_DAILY_REPORT_DATE || (planned.snapshot ? date !== today : date >= today) || collectionStatus().batchEnabled) return { blocked: 'invalid_scope' };
+  const allowed = date === end && date >= FIRST_DAILY_REPORT_DATE || isNovemberFinanceScope(reportId, dim, date, end);
+  if (!planned || !allowed || (planned.snapshot ? date !== today : end >= today) || collectionStatus().batchEnabled) return { blocked: 'invalid_scope' };
   const current = await session();
   const owner = ownerOf(current);
   if (!owner || !verifiedLogin(current) || !['logged_in', 'collecting'].includes(current.phase)) return { blocked: 'server_login_required' };
   const report = reports().find(item => item.id === reportId);
-  const body = reportBody(report, dim, { start: date, end: date, daysType: '1' }, page);
+  const body = reportBody(report, dim, { start: date, end, daysType: date === end ? '1' : 'custom' }, page);
   const goods = ['sp_zl_list', 'sp_zl_trend'].includes(reportId);
   const path = goods && dim === 'spu' ? (reportId === 'sp_zl_list' ? '/v2/goods/spuOverView' : '/v2/goods/trendOverViewPageListBySpu') : report.path;
   if (goods) Object.assign(body, { shopId: '', shopList: [], filterCondition: [], orderCondition: [], isSku: false });

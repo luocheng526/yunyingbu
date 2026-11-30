@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DAILY_REPORTS, collectDailySheet, createDailyReportCollector } from '../src/modules/bound/daily-channel.js';
+import { DAILY_REPORTS, collectDailySheet, createDailyReportCollector, isNovemberFinanceScope } from '../src/modules/bound/daily-channel.js';
 import { createSavedOverview } from '../src/modules/bound/saved-overview.js';
 import { listSheets, resetBoundStore, writeSheet, writeVerifiedDailySheets } from '../src/modules/bound/persist.js';
 import { reports } from '../src/modules/bound/catalog.js';
@@ -47,6 +47,56 @@ test('渠道和店铺日报保留原值，完成后接着补缺失日期', async
   calls.length = 0;
   await collector.tick();
   assert.deepEqual(calls, [['qdzl_lb', '2026-11-23'], ['qdfx_dplb', '2026-11-23']]);
+});
+
+test('11 月财务补采只优先处理指定店铺日报和月累计，并跳过已核验范围', async () => {
+  const calls = [];
+  const record = day => ({ ...shopRows(day)[0], profit: -12.35, tghf: 0 });
+  const saved = [
+    { ...selection[1], startOn: '2026-11-16', endOn: '2026-11-16', pageNo: 1, status: 'done', errorText: '' },
+    { ...selection[1], startOn: '2026-11-22', endOn: '2026-11-22', pageNo: 1, status: 'done', errorText: 'daily-verified' }
+  ];
+  let today = '2026-11-30';
+  const collector = createDailyReportCollector({
+    selection: [],
+    backfillNovemberFinance: true,
+    today: () => today,
+    readHeads: async query => saved.filter(row => query.reportId === row.reportId),
+    request: async ({ reportId }, from, _page, _size, _signal, to) => {
+      calls.push([reportId, from, to]);
+      return response([record(from === to ? from : from + '~' + to)]);
+    },
+    save: async sheets => { saved.push(...sheets); }
+  });
+  assert.equal(await collector.tick(), true);
+  assert.equal(await collector.tick(), true);
+  assert.equal(await collector.tick(), false);
+  assert.deepEqual(calls.map(([, from, to]) => [from, to]), [
+    ['2026-11-01', '2026-11-29'],
+    ...[16, 17, 19, 20, 21, 23, 24].map(n => [`2026-11-${n}`, `2026-11-${n}`])
+  ]);
+  assert.ok(calls.every(([reportId]) => reportId === 'qdfx_dplb'));
+  assert.ok((await collector.status()).financeBackfill.every(job => job.verified));
+  const overview = createSavedOverview({ readSheets: async query => saved.filter(row =>
+    row.payload && row.startOn === query.startOn && row.endOn === query.endOn) });
+  const { records } = await overview({ from: '2026-11-01', to: '2026-11-29', reports: 'saved_shops' });
+  assert.equal(records.saved_shops.source.kind, 'legacy_database');
+  assert.deepEqual(records.saved_shops.rows, [record('2026-11-01~2026-11-29')]);
+  today = '2026-12-01';
+  assert.equal(await collector.tick(), true);
+  assert.deepEqual(calls.at(-1), ['qdfx_dplb', '2026-11-01', '2026-11-30']);
+});
+
+test('11 月财务补采拒绝错范围或缺少利润和推广花费的快照', async () => {
+  const report = { ...selection[1], verifyFinance: true };
+  const start = '2026-11-01', end = '2026-11-29';
+  assert.equal(isNovemberFinanceScope(report.reportId, 'all', '2026-11-16', '2026-11-16'), true);
+  assert.equal(isNovemberFinanceScope('qdzl_lb', 'all', start, end), false);
+  assert.equal(isNovemberFinanceScope(report.reportId, 'all', '2026-11-18', '2026-11-18'), false);
+  const unverifiedScope = await collectDailySheet(async () => response(shopRows('2026-11-01~2026-11-28')), report, start, end);
+  assert.deepEqual(unverifiedScope, { reason: 'invalid_channel_rows' });
+  const missing = await collectDailySheet(async () => response(shopRows(start + '~' + end)), report, start, end);
+  assert.deepEqual(missing, { reason: 'finance_metrics_missing' });
 });
 
 test('声明有多页时逐页核对，漏页、重复行或总数变化都不产生档案', async () => {
