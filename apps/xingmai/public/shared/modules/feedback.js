@@ -19,7 +19,7 @@
   }));
   var MODULES = ["商品管理", "店铺维护", "京仓管理", "数据分析", "工作汇报", "组织中心", "智能人事", "月度大会", "其他"];
   var PAGE_SIZE = 20;
-  var SHOT_HINT = "可选，复制截图后按 Ctrl+V（Mac 用 ⌘+V）";
+  var SHOT_HINT = "可选 · 支持粘贴截图（Ctrl+V / ⌘+V）";
   var state = {
     help: false,
     composing: false,
@@ -154,18 +154,60 @@
       .fb-overview .fb-shot{width:100%;max-height:260px;object-fit:contain;border-radius:8px;background:var(--fb-quiet)}
       .fb-overview .fb-ops{display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--fb-line)}
       .fb-overview .fb-ops-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(75px,108px);gap:8px}
-      .fb-overview .fb-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
-      .fb-overview :is(.fb-form,.fb-ops) .xm-ui-field{display:grid;gap:4px;min-width:0}
-      .fb-overview .fb-form .wide,.fb-overview .fb-form-ops{grid-column:1/-1}
-      .fb-overview .fb-form textarea{height:auto;min-height:88px;padding:7px 9px;resize:vertical}
-      .fb-overview .fb-shot-preview{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+      .fb-overview .fb-overlay[data-kind=compose][open]{
+        display:flex;flex-direction:column;width:min(640px,calc(100% - 24px));overflow:hidden
+      }
+      .fb-overview [data-kind=compose] .fb-overlay-head{flex:none;padding-inline:20px}
+      .fb-overview [data-kind=compose] .fb-overlay-body,
+      .fb-overview .fb-form{display:flex;flex-direction:column;min-height:0}
+      .fb-overview [data-kind=compose] .fb-overlay-body{padding:0;gap:0}
+      .fb-overview [data-kind=compose] .fb-msg{margin:10px 20px 0}
+      .fb-overview .fb-form-fields{display:grid;gap:14px;overflow:auto;overscroll-behavior:contain;padding:16px 20px}
+      .fb-overview .fb-form-row{display:grid;align-items:start;gap:10px}
+      .fb-overview .fb-form-meta{grid-template-columns:repeat(3,minmax(0,1fr))}
+      .fb-overview .fb-form-plan{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
+      .fb-overview :is(.fb-form,.fb-ops) .xm-ui-field{display:grid;gap:5px;min-width:0}
+      .fb-overview .fb-form .xm-ui-select{width:100%;min-height:36px}
+      .fb-overview .fb-form .xm-ui-select:focus-visible{outline:2px solid var(--fb-blue);outline-offset:0;box-shadow:none}
+      .fb-overview .fb-form textarea.xm-ui-select{height:auto;min-height:88px;padding:8px 10px;resize:vertical}
+      .fb-overview .fb-attachment{
+        display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;
+        min-width:0;padding:11px 12px;border:1px dashed var(--fb-line);border-radius:8px;background:var(--fb-quiet)
+      }
+      .fb-overview .fb-attachment strong{font-size:13px}
+      .fb-overview .fb-attachment small{display:block;margin-top:3px;font-size:12px;color:var(--fb-muted);overflow-wrap:anywhere}
+      .fb-overview .fb-shot-picker{
+        position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:36px;
+        padding:5px 12px;border:1px solid var(--fb-line);border-radius:7px;background:var(--fb-surface);
+        color:var(--fb-blue);font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer
+      }
+      .fb-overview .fb-shot-picker:hover{border-color:var(--fb-blue)}
+      .fb-overview .fb-shot-picker:has(input:focus-visible){outline:2px solid var(--fb-blue);outline-offset:2px}
+      .fb-overview .fb-shot-picker:has(input:disabled){opacity:.55;cursor:not-allowed}
+      .fb-overview .fb-shot-picker input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:inherit}
+      .fb-overview .fb-shot-preview{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--fb-line)}
       .fb-overview .fb-shot-preview[hidden]{display:none}
-      .fb-overview .fb-shot-preview img{width:64px;height:48px;object-fit:contain;border-radius:4px;background:var(--fb-quiet)}
-      .fb-overview .fb-form-ops{display:flex;justify-content:flex-end;gap:7px}
+      .fb-overview .fb-shot-preview img{width:80px;height:54px;object-fit:contain;border-radius:5px;background:var(--fb-surface)}
+      .fb-overview .fb-form-ops{
+        flex:none;display:flex;justify-content:flex-end;gap:8px;padding:11px 20px;
+        border-top:1px solid var(--fb-line);background:var(--fb-surface)
+      }
       .fb-overview .fb-help{display:grid;gap:8px;padding-left:18px}
       @container(max-width:760px){.fb-overview .fb-layout{grid-template-columns:1fr}.fb-overview .fb-side{grid-template-columns:repeat(2,minmax(0,1fr))}}
       @container(max-width:490px){.fb-overview .fb-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fb-overview .fb-side{grid-template-columns:1fr}.fb-overview .fb-intro{padding:11px}.fb-overview .fb-intro h1{font-size:25px}.fb-overview .fb-date-col{width:59px}.fb-overview .fb-status-col{width:66px}.fb-overview .fb-select-col{width:22px}.fb-overview .fb-arrow-col{width:12px}}
-      @media(max-width:540px){.fb-overview .fb-form{grid-template-columns:1fr}.fb-overview .fb-overlay[data-kind=detail]{margin-inline:auto}}
+      @media(max-width:540px){
+        .fb-overview .fb-overlay[data-kind=detail]{margin-inline:auto}
+        .fb-overview :is([data-kind=compose] .fb-overlay-head,.fb-form-fields,.fb-form-ops){padding-inline:14px}
+        .fb-overview [data-kind=compose] .fb-msg{margin-inline:14px}
+        .fb-overview .fb-form-meta{grid-template-columns:repeat(2,minmax(0,1fr))}
+        .fb-overview .fb-form-meta label:last-child{grid-column:1/-1}
+        .fb-overview .fb-form-plan{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
+      }
+      @media(max-width:360px){
+        .fb-overview .fb-form-plan{grid-template-columns:1fr}
+        .fb-overview .fb-attachment{grid-template-columns:1fr;justify-items:start}
+        .fb-overview .fb-shot-preview{width:100%}
+      }
     `;
     document.head.appendChild(style);
   }
@@ -419,20 +461,27 @@
   function formHtml() {
     var disabled = state.saving || state.readingShot;
     return `<form class="fb-form" data-compose>
-      <label class="xm-ui-field wide">需求标题<input class="xm-ui-select" name="title" maxlength="80" required value="${esc(state.title)}" placeholder="一句话写清要做什么"></label>
-      <label class="xm-ui-field">需求类型<select class="xm-ui-select" name="reqType">${TYPES.map(function (type) {return option(type.id,type.label,state.reqType);}).join("")}</select></label>
-      <label class="xm-ui-field">优先级<select class="xm-ui-select" name="priority">${["P0","P1","P2"].map(function (value) {return option(value,value,state.formPriority);}).join("")}</select></label>
-      <label class="xm-ui-field">所属模块<select class="xm-ui-select" name="moduleName">${option("","请选择",state.moduleName)}${MODULES.map(function (name) {return option(name,name,state.moduleName);}).join("")}</select></label>
-      <label class="xm-ui-field wide">需求说明<textarea class="xm-ui-select" name="body" maxlength="2000" required placeholder="背景、希望怎么处理">${esc(state.body)}</textarea></label>
-      <label class="xm-ui-field">计划完成<input class="xm-ui-select" name="dueOn" type="date" value="${esc(state.dueOn)}"></label>
-      <label class="xm-ui-field">备注<input class="xm-ui-select" name="remark" maxlength="500" value="${esc(state.note)}"></label>
-      <div class="xm-ui-field">
-        <label for="fb-shot-input">截图</label>
-        <input class="xm-ui-select" id="fb-shot-input" name="shot" type="file" accept="image/*" aria-describedby="fb-shot-status" ${state.saving ? "disabled" : ""}>
-        <small id="fb-shot-status" data-shot-name role="status">${esc(state.shotLabel || SHOT_HINT)}</small>
-        <div class="fb-shot-preview" ${state.shot ? "" : "hidden"}>
-          <img ${state.shot ? `src="${esc(state.shot)}"` : ""} alt="待提交的截图">
-          ${withAttr(ui().button({label:"移除",variant:"secondary",size:"small",disabled:state.saving}),'data-remove-shot aria-label="移除截图"')}
+      <div class="fb-form-fields">
+        <label class="xm-ui-field">需求标题<input class="xm-ui-select" name="title" maxlength="80" required value="${esc(state.title)}" placeholder="一句话写清要做什么"></label>
+        <div class="fb-form-row fb-form-meta">
+          <label class="xm-ui-field">需求类型<select class="xm-ui-select" name="reqType">${TYPES.map(function (type) {return option(type.id,type.label,state.reqType);}).join("")}</select></label>
+          <label class="xm-ui-field">优先级<select class="xm-ui-select" name="priority">${["P0","P1","P2"].map(function (value) {return option(value,value,state.formPriority);}).join("")}</select></label>
+          <label class="xm-ui-field">所属模块<select class="xm-ui-select" name="moduleName">${option("","请选择",state.moduleName)}${MODULES.map(function (name) {return option(name,name,state.moduleName);}).join("")}</select></label>
+        </div>
+        <label class="xm-ui-field">需求说明<textarea class="xm-ui-select" name="body" maxlength="2000" required placeholder="背景、希望怎么处理">${esc(state.body)}</textarea></label>
+        <div class="fb-form-row fb-form-plan">
+          <label class="xm-ui-field">计划完成<input class="xm-ui-select" name="dueOn" type="date" value="${esc(state.dueOn)}"></label>
+          <label class="xm-ui-field">备注<input class="xm-ui-select" name="remark" maxlength="500" value="${esc(state.note)}"></label>
+        </div>
+        <div class="fb-attachment">
+          <div><strong>截图</strong><small id="fb-shot-status" data-shot-name role="status">${esc(state.shotLabel || SHOT_HINT)}</small></div>
+          <label class="fb-shot-picker">
+            选择图片<input id="fb-shot-input" name="shot" type="file" accept="image/*" aria-describedby="fb-shot-status" ${state.saving ? "disabled" : ""}>
+          </label>
+          <div class="fb-shot-preview" ${state.shot ? "" : "hidden"}>
+            <img ${state.shot ? `src="${esc(state.shot)}"` : ""} alt="待提交的截图">
+            ${withAttr(ui().button({label:"移除",variant:"secondary",size:"small",disabled:state.saving}),'data-remove-shot aria-label="移除截图"')}
+          </div>
         </div>
       </div>
       <div class="fb-form-ops">${withAttr(ui().button({label:"取消",variant:"secondary",disabled:state.saving}),'data-close-overlay')}${ui().button({label:"提交",type:"submit",disabled:disabled})}</div>
@@ -470,7 +519,8 @@
       : state.composing ? overlay("compose","提交需求/反馈",formHtml())
       : item ? overlay("detail","需求详情",detail(item)) : "";
     var previous = root.querySelector("dialog[open]");
-    var dialogScroll = previous && previous.scrollTop;
+    var previousScroller = previous?.querySelector(".fb-form-fields") || previous;
+    var dialogScroll = previousScroller?.scrollTop;
     if (previous) previous.close();
     root.innerHTML =
       `<div class="fb-overview"><header class="fb-intro"><div><h1>需求与反馈</h1><p>提交需求、反馈问题，查看处理进度</p></div><div class="fb-actions">
@@ -480,11 +530,11 @@
     var current = root.querySelector("dialog");
     if (current) {
       current.showModal();
-      if (dialogScroll) current.scrollTop = dialogScroll;
+      if (dialogScroll) (current.querySelector(".fb-form-fields") || current).scrollTop = dialogScroll;
     }
     if (focusSelector) {
       var target = root.querySelector(focusSelector) || (!current && root.querySelector("[name=filterQuery]"));
-      if (target) target.focus({preventScroll:true});
+      if (target) target.focus({preventScroll:!target.closest(".fb-form-fields")});
     }
   }
 
