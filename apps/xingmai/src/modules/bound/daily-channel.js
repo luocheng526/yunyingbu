@@ -163,6 +163,8 @@ export function createDailyReportCollector({
   requestTimeoutMs = requestTimeout, storageTimeoutMs = storageTimeout, now = Date.now
 }) {
   const failures = new Map();
+  const includesShopReport = selection.some(report => !report.snapshot &&
+    report.reportId === shopReport.reportId && report.dim === shopReport.dim);
   let running = false, blockedReason = null, currentJob = null, resumeAt = 0;
   async function readPlan() {
     const current = today(), through = addDays(current, -1);
@@ -176,7 +178,8 @@ export function createDailyReportCollector({
     const [daily, historical] = await Promise.all([dailyHeads, financeHeads]);
     const verifiedHeads = [...daily, ...historical].filter(row => row.pageNo === 1 && row.status === 'done' && row.errorText === DAILY_VERIFIED);
     const saved = new Set(verifiedHeads.map(row => keyOf(row.startOn, row, row.endOn || row.startOn)));
-    const rechecks = recheckShopFinance ? shopFinanceRechecks(through, now(), verifiedHeads)
+    const rechecks = recheckShopFinance ? shopFinanceRechecks(through, now(), verifiedHeads,
+      { includeUnarchived: includesShopReport && through >= FIRST_DAILY_REPORT_DATE })
       .map(job => ({ ...job, report: shopReport, key: keyOf(job.date, shopReport) + ':recheck:' + job.checkpoint })) : [];
     return { current, through, saved, rechecks, finance: finance.map(job => ({ ...job, key: keyOf(job.date, job.report, job.end) })) };
   }
@@ -201,7 +204,7 @@ export function createDailyReportCollector({
         from: date, to: end, verified: saved.has(key), failure: failures.get(key)?.failure || null
       })) };
   }
-  async function tick() {
+  async function tick({ beforeBackfill } = {}) {
     if (running || resumeAt > now()) return false;
     running = true;
     blockedReason = null;
@@ -220,12 +223,14 @@ export function createDailyReportCollector({
       const due = job => !failures.has(job.key) || failures.get(job.key).retryAt <= time;
       const review = rechecks.find(job => !job.verified && due(job));
       if (review) return await run([review]);
+      if (await beforeBackfill?.()) return true;
       const priority = finance.filter(job => !saved.has(job.key) && due(job));
       if (priority.length) return await run(priority.slice(0, 6));
+      const reviewKeys = new Set(rechecks.map(job => keyOf(job.date, job.report)));
       function queue(date, reports) {
         for (const report of reports) {
           const key = keyOf(date, report);
-          if (saved.has(key)) continue;
+          if (saved.has(key) || reviewKeys.has(key)) continue;
           const previous = failures.get(key);
           if (!previous) fresh.push({ date, report, key });
           else if (previous.retryAt <= time) retry.push({ date, report, key, retryAt: previous.retryAt });
