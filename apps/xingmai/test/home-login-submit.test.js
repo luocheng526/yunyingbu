@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { loginPageAction } from "../src/modules/home/jingmai-desk.js";
+import { passwordPageIssue } from "../src/modules/home/session-recovery.js";
 
 function fixture() {
   const rect = { left: 100, top: 200, width: 120, height: 40 };
@@ -17,7 +18,7 @@ function fixture() {
   return { doc, button, child };
 }
 
-const aim = doc => loginPageAction(doc, { submit: true, requireReady: true });
+const aim = doc => loginPageAction(doc, { submit: true, requireReady: true }, passwordPageIssue);
 
 test("a visible login button under a loading mask is not considered ready", () => {
   const { doc } = fixture();
@@ -39,15 +40,16 @@ test("login becomes clickable only after loading and disabled states clear", () 
 
 test("verification appearing while the loading mask clears blocks automatic submission", () => {
   const { doc } = fixture();
-  for (const text of ["请完成安全验证", "登录异常，请联系客服解除", "账号或密码不正确"]) {
+  for (const [text, issue] of [["请完成安全验证", "verification"], ["登录异常，请联系客服解除", "account"], ["账号或密码不正确", "credentials"]]) {
     doc.body.innerText = text;
-    assert.equal(aim(doc).kind, "blocked");
+    assert.deepEqual(aim(doc), { kind: "blocked", issue });
   }
-  doc.body.innerText = "密码登录";
+  doc.body.innerText = "密码登录 安全验证说明 登录异常反馈";
+  assert.equal(aim(doc).kind, "button");
   const input = { placeholder: "短信验证码", getBoundingClientRect: () => ({ width: 100, height: 20 }) };
   const original = doc.querySelectorAll;
   doc.querySelectorAll = selector => selector === "input" ? [input] : original(selector);
-  assert.equal(aim(doc).kind, "blocked");
+  assert.deepEqual(aim(doc), { kind: "blocked", issue: "verification" });
 });
 
 test("a frame covered in its parent document is not clickable", () => {
@@ -67,7 +69,7 @@ const fn = source.slice(source.indexOf("async function fillAndSubmit("), source.
 async function runSubmit(hits, options = {}) {
   let reads = 0, waits = 0;
   const clicks = [];
-  const context = { signal: options.signal, loginPageAction,
+  const context = { signal: options.signal, loginPageAction, passwordPageIssue,
     fillLoginOnDesk: async () => true, frameIds: async () => [""],
     sleepSignal: async () => { waits++; options.onWait?.(); },
     send: async (_ws, method, params) => {
@@ -80,8 +82,8 @@ async function runSubmit(hits, options = {}) {
       return {};
     },
     evaluate: () => assert.fail("must not fall back to a DOM click through a loading mask") };
-  const submitted = await vm.runInNewContext(fn + '\nfillAndSubmit({}, "fixture", "fixture-secret", signal)', context);
-  return { submitted, clicks, reads, waits };
+  const result = await vm.runInNewContext(fn + '\nfillAndSubmit({}, "fixture", "fixture-secret", signal)', context);
+  return { ...result, clicks, reads, waits };
 }
 
 test("automatic login waits for an unobstructed stable button, then submits exactly once", async () => {
@@ -103,8 +105,9 @@ test("a loading mask that never clears produces no submit or hidden DOM click", 
 });
 
 test("a late verification challenge stops before clicking the login button", async () => {
-  const result = await runSubmit([{ kind: "wait" }, { kind: "blocked" }]);
+  const result = await runSubmit([{ kind: "wait" }, { kind: "blocked", issue: "verification" }]);
   assert.equal(result.submitted, false);
+  assert.equal(result.issue, "verification");
   assert.equal(result.clicks.length, 0);
 });
 

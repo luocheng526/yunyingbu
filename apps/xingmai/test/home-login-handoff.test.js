@@ -46,7 +46,7 @@ test('verified desk login releases human protection and lets live2 replace the e
     now: () => '2026/11/21 10:00:00', loadOrg: async () => org.map(row => ({ ...row })), listSessions,
     listSamples: async () => [], published: [{ shop, loginExpired: true, loginNeedsHuman: true,
       loginSessionVersion: 'g:1', liveAmount: 1, capturedAt: '2026/11/21 01:00:00' }],
-    track: task => { pending = task; }, client: { fetchHome: async () => { collected++; return { dealAmount: 100, paidAmount: 20 }; } }
+    track: task => { pending = task; }, client: { fetchHome: async () => { collected++; return { dealAmount: 100, paidAmount: 20, totalSpend: 20 }; } }
   });
   await collector.start(''); await pending;
   const row = (await collector.board('')).records[0];

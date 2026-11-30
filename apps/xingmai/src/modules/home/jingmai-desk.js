@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import zlib from "node:zlib";
-import { recoverPasswordSession } from "./session-recovery.js";
+import { passwordPageIssue, recoverPasswordSession } from "./session-recovery.js";
 import { nativeMerchantMatches, watchNativeAccount } from "./browser-identity.js";
 import { beijingParts, collectPinRecords, extractShopDeal, homeDealUnavailable, shopDealUnavailable, jingmaiAccessLimit, readJztPaidScopes, parseHomeCard, withDeadline } from "./jingmai.js";
 
@@ -2214,6 +2214,7 @@ const LOGIN_PAGE_EXPR = `(() => {
     passwordVisible: shown(password),
     codeVisible: shown(code),
     sendVisible: shown(send),
+    passwordIssue: (${passwordPageIssue.toString()})(document),
     text: document.body ? document.body.innerText.slice(0, 300) : ""
   };
 })()`;
@@ -2337,16 +2338,16 @@ async function loginSurfaceReady(ws) {
 }
 
 async function fillAndSubmit(ws, loginName, password, signal) {
-  if (signal?.aborted) return false;
+  if (signal?.aborted) return { submitted: false };
   const filled = await fillLoginOnDesk(ws, loginName, password);
   if (!filled) {
-    return false;
+    return { submitted: false };
   }
-  const expression = `(${loginPageAction.toString()})(document, ${JSON.stringify({ submit: true, requireReady: true })})`;
+  const expression = `(${loginPageAction.toString()})(document, { submit: true, requireReady: true }, (${passwordPageIssue.toString()}))`;
   const frames = await frameIds(ws);
   let previous = "";
   for (let attempt = 0; attempt < 32; attempt += 1) {
-    if (signal?.aborted) return false;
+    if (signal?.aborted) return { submitted: false };
     let candidate = null;
     for (let i = 0; i < frames.length; i += 1) {
       try {
@@ -2359,7 +2360,7 @@ async function fillAndSubmit(ws, loginName, password, signal) {
           ? await send(ws, "Runtime.evaluate", { expression: expression, contextId: contextId, returnByValue: true }, undefined, 2500)
           : await send(ws, "Runtime.evaluate", { expression: expression, returnByValue: true }, undefined, 2500);
         const hit = result && result.result ? result.result.value : null;
-        if (hit && hit.kind === "blocked") return false;
+        if (hit && hit.kind === "blocked") return { submitted: false, issue: hit.issue };
         if (hit && hit.kind === "button") {
           candidate = { ...hit, frame: frames[i] || "" };
           break;
@@ -2372,7 +2373,7 @@ async function fillAndSubmit(ws, loginName, password, signal) {
     // The form can be visible underneath Jingdong's loading mask. Wait for an
     // unobstructed, stable button; sending a click to the mask is not a submit.
     if (key && key === previous) {
-      if (signal?.aborted) return false;
+      if (signal?.aborted) return { submitted: false };
       const hit = candidate;
       await send(ws, "Input.dispatchMouseEvent", {
         type: "mousePressed",
@@ -2390,12 +2391,12 @@ async function fillAndSubmit(ws, loginName, password, signal) {
         buttons: 0,
         clickCount: 1
       }, undefined, 2000);
-      return true;
+      return { submitted: true };
     }
     previous = key;
     await sleepSignal(250, signal);
   }
-  return false;
+  return { submitted: false };
 }
 
 async function clickSendCode(ws) {
@@ -2688,7 +2689,8 @@ async function finishOpen(desk, loginName, password, ticket, manual) {
         if (manual) {
           filled = await fillLoginOnDesk(desk.ws, loginName, password);
         } else {
-          desk.submitted = await fillAndSubmit(desk.ws, loginName, password);
+          const result = await fillAndSubmit(desk.ws, loginName, password);
+          desk.submitted = result.submitted;
         }
       } catch {
         /* keep the picture open for manual login */
@@ -2960,7 +2962,7 @@ async function captureShot(store) {
   }
 }
 
-export function loginPageAction(doc, action) {
+export function loginPageAction(doc, action, classifyPasswordPage) {
   function textOf(node) {
     return String((node && (node.innerText || node.value || node.textContent)) || "").replace(/\s+/g, "");
   }
@@ -3200,12 +3202,8 @@ export function loginPageAction(doc, action) {
     }
     if (action.requireReady) {
       const owner = button.ownerDocument || doc;
-      const text = String(owner.body && owner.body.innerText || "");
-      const fields = owner.querySelectorAll ? [...owner.querySelectorAll("input")] : [];
-      if (fields.some(node => visible(node) && /验证码|短信|校验码/.test(node.placeholder || "")) ||
-          /滑块|安全验证|请完成.{0,8}验证|登录异常|账号异常|密码.{0,6}错误|账号或密码不正确/.test(text)) {
-        return { kind: "blocked" };
-      }
+      const issue = classifyPasswordPage(owner);
+      if (issue) return { kind: "blocked", issue };
       if (owner.readyState !== "complete" || button.disabled || button.getAttribute?.("aria-disabled") === "true") {
         return { kind: "wait" };
       }

@@ -2535,17 +2535,12 @@
       "</button></div></div>"
     );
   }
+  function live2NeedsManualLogin(row) {
+    return row && row.loginExpired === true && (row.loginNeedsHuman === true || !(row.loginRetryAt > 0));
+  }
   function live2NeedHtml(allShops, state) {
-    var count = 0;
-    if (state && state.live2Pack && state.live2Pack.loginExpiredShops != null) {
-      count = Number(state.live2Pack.loginExpiredShops) || 0;
-    } else {
-      (allShops || []).forEach(function (row) {
-        if (row && row.loginExpired) {
-          count += 1;
-        }
-      });
-    }
+    var records = state && state.live2Pack && state.live2Pack.records;
+    var count = (records || allShops || []).filter(live2NeedsManualLogin).length;
     if (!count) {
       return "";
     }
@@ -3162,12 +3157,18 @@
       if (link.kind === "off") {
         var reason = row && row.offlineReason ? String(row.offlineReason) : "";
         if (typeof liveScope !== "undefined" && liveScope === "live2" && row && row.loginExpired === true) {
+          if (!live2NeedsManualLogin(row)) {
+            return '<td class="xm-hm-num is-fee-warm" title="' +
+              escapeHtml(reason || "后台会自动重试登录") + '">自动重登</td>';
+          }
+          var verification = row.loginNeedsHuman === true && reason.indexOf("京东要求完成登录验证") === 0;
           return (
             '<td class="xm-hm-num is-fee-hot"><span class="xm-hm-login-cell"><button type="button" class="xm-hm-login-link" title="' +
             escapeHtml(reason || "登录已失效，请重新登录") +
             '">掉线</button><button type="button" class="xm-hm-login-link is-relogin" data-live-login="' +
             escapeHtml(shop) +
-            '" title="账号和密码会填好，登录由你来点">重新登录</button></span></td>'
+            '" title="账号和密码会填好，登录由你来点">' +
+            (verification ? "完成验证" : "重新登录") + '</button></span></td>'
           );
         }
         return (
@@ -3862,6 +3863,8 @@
         adsCapturedAt: hit.adsCapturedAt || "",
         offline: hit.offline === true,
         loginExpired: hit.loginExpired === true,
+        loginNeedsHuman: hit.loginNeedsHuman === true,
+        loginRetryAt: Number(hit.loginRetryAt) || 0,
         adsFailed: hit.adsFailed === true,
         adsReason: hit.adsReason || "",
         offlineReason: hit.offlineReason || "",

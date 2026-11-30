@@ -30,7 +30,7 @@ function shopBudgetMs() {
   return Number.isFinite(value) && value >= 1000 ? value : 90000;
 }
 
-export const LIVE2_RUNTIME_MARK = "home-jzt-ads-alignment";
+export const LIVE2_RUNTIME_MARK = "home-relogin-retry";
 export const LIVE2_INTERVAL_MS = 10 * 60 * 1000;
 export const LIVE2_STALE_MS = 15 * 60 * 1000;
 
@@ -662,9 +662,10 @@ export function createLive2Collector(deps = {}) {
     if (phase.closed || (saved && saved.enabled === false)) return null;
     phase.sessionVersion = sessionVersionOf(saved) || "g:0";
     if (inactive(shop, phase)) return null;
-    // Only these exact old transient messages were incorrectly marked as human
-    // challenges. Keep real captcha/account/identity restrictions intact.
+    // Recheck old, ambiguous holds after their cooldown. If the current page
+    // confirms a challenge, recovery will persist it with a distinct reason.
     if (base.loginNeedsHuman && base.passwordAttemptedVersion === phase.sessionVersion && [
+      "京东要求验证或拒绝自动登录，请在服务器登录窗口处理",
       "服务器浏览器已返回京东登录页，请重新登录或完成验证",
       "自动登录未完成，请在服务器登录窗口完成验证",
       "京东登录表单未就绪，请在服务器登录窗口处理",

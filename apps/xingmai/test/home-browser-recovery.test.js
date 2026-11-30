@@ -34,7 +34,7 @@ test("the real relogin adapter accepts only the bound native shop ID and closes 
       nativeMerchantMatches, watchNativeAccount: () => ({ read: () => actualId === "native-account" ? "9" : actualId === "matching-shop-stale-merchant" ? "8" : "", stop() {} }),
       readLoginPage: async () => submitted ? { href: "https://shop.jd.com/jdm/home" }
         : { href: "https://passport.shop.jd.com/login", accountVisible: true, passwordVisible: true },
-      fillAndSubmit: async () => { submitted++; return true; }, sleepSignal: async () => {},
+      fillAndSubmit: async () => { submitted++; return { submitted: true }; }, sleepSignal: async () => {},
       readCookies: async () => jar("renewed"), sessionReady, assertPageShopIdentity,
       readShopBaseIdentity: async () => ({ shopName: "本店旗舰店", shopId: actualId === "native-account" ? "" : actualId === "matching-shop-stale-merchant" ? (++identityReads === 1 ? "" : "1") : actualId }),
       discard: () => { closed++; chrome.exitCode=0; chrome.emit("exit"); }
