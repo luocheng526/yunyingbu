@@ -1250,7 +1250,7 @@
         return '<span>' + escapeHtml(item.label) + '<strong>' + escapeHtml(weekCellText(item.value)) + '</strong></span>';
       }).join('') + '</div>' : '';
       return (
-        '<section class="xm-hm-week-team"><div class="xm-hm-week-head"><span>' +
+        '<section class="xm-hm-week-team" data-week-team-key="' + escapeHtml(team.key) + '"><div class="xm-hm-week-head"><span>' +
         escapeHtml(team.totalLabel || team.label) +
         '</span><div class="xm-hm-week-kpis">' +
         kpis +
@@ -4261,7 +4261,20 @@
     if (weekBox) {
       weekBox.hidden = state.view !== "week";
       if (state.view === "week") {
-        weekBox.innerHTML = weekTableHtml(state.weekPack || blankWeekPack());
+        var weekHtml = weekTableHtml(state.weekPack || blankWeekPack());
+        // Other homepage requests can finish while someone is scrolling the report.
+        if (weekHtml !== state.renderedWeekHtml) {
+          var weekScroll = new Map();
+          weekBox.querySelectorAll("[data-week-team-key]").forEach(function (team) {
+            weekScroll.set(team.dataset.weekTeamKey, team.scrollLeft);
+          });
+          weekBox.innerHTML = weekHtml;
+          state.renderedWeekHtml = weekHtml;
+          weekBox.querySelectorAll("[data-week-team-key]").forEach(function (team) {
+            var left = weekScroll.get(team.dataset.weekTeamKey);
+            if (left) team.scrollLeft = left;
+          });
+        }
       }
     }
     root.querySelector("#xm-hm-board").hidden = true;
