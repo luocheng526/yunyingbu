@@ -1,10 +1,12 @@
 /** 首页「近七天业绩汇总」：表头、爬虫底稿、手填覆盖、钉钉发图。 */
 
 import fs from "node:fs";
+import { Buffer } from "node:buffer";
 import os from "node:os";
 import path from "node:path";
 import { shanghaiYmd, shanghaiNow } from "./local-paid.js";
 import { atomicJson } from "./week-storage.js";
+import { reportNumber } from "./week-totals.js";
 
 const TEAMS = [
   { key: "han", label: "韩梦凯五倍店铺", totalLabel: "韩梦凯五倍店铺业绩" },
@@ -107,11 +109,17 @@ export function buildWeekColumns(ymd = shanghaiYmd()) {
     });
   });
   cols.push({ key: "monthFee", label: "当月费比", group: "feeRate", w: 64, edit: true });
+  days.forEach((day) => {
+    cols.push({ key: `dailyProfit_${day.ymd}`, label: `${day.label}利润`, group: "profit", w: 74, ymd: day.ymd, edit: true });
+  });
   for (let m = 1; m < month; m += 1) {
+    const from = `${year}-${pad2(m)}-01`;
     cols.push({
       key: `profit_${pad2(m)}`,
       label: monthProfitLabel(year, m),
       group: "profit",
+      from,
+      ymd: shiftYmd(`${year}-${pad2(m + 1)}-01`, -1),
       w: 70,
       edit: true
     });
@@ -122,6 +130,7 @@ export function buildWeekColumns(ymd = shanghaiYmd()) {
       key: `mtd_${day.ymd}`,
       label: `${Number(day.ymd.split("-")[1])}.1-${Number(day.ymd.split("-")[2])}号利润`,
       group: "mtd",
+      from: day.ymd.slice(0, 8) + "01",
       w: 70,
       ymd: day.ymd,
       edit: true
@@ -344,6 +353,8 @@ export async function loadWeekOrgShops(cookie, fetchImpl = fetch, origin = "") {
     .map(function (store) {
       return {
         store: String((store && store.storeName) || "").trim(),
+        shopId: String(store.shopId || store.storeId || "").trim(),
+        platform: String(store.platform || "").trim().toUpperCase(),
         team: String((store && store.team) || ""),
         operator: staffName(store && store.operator),
         reserve: staffName(store && store.reserve),
@@ -534,7 +545,9 @@ export function resetWeekStore() {
   shots.clear();
   try {
     fs.unlinkSync(resolveStorePath());
-  } catch {}
+  } catch {
+    // The file may already be absent.
+  }
 }
 
 function emptyStore() {
@@ -581,25 +594,42 @@ export function saveWeekCells(patch) {
   return writeWeekStore(cur);
 }
 
-export function buildWeekPack(orgShops, ymd = shanghaiYmd()) {
+export function buildWeekPack(orgShops, ymd = shanghaiYmd(), archive) {
   const layout = buildWeekColumns(ymd);
   const saved = readWeekStore();
   const teams = TEAMS.map((meta) => {
     const seeded = seedRowsFromOrg(orgShops, meta.key);
+    const latest = layout.days.at(-1).ymd;
+    for (const row of seeded) {
+      const automatic = archive?.cells.get(cellKey(meta.key, row.shop, ""));
+      Object.assign(row.cells, automatic);
+      for (const key of ["monthSpend", "monthFee"]) {
+        const dated = saved.cells[cellKey(meta.key, row.shop, key + "_" + latest)];
+        if (dated != null) row.cells[key] = dated;
+      }
+    }
     const extras = extraManualRows(saved.cells, meta.key, seeded);
     const rows = groupWeekRowsByLead(applyManualCells(seeded.concat(extras), saved.cells, meta.key));
-    const latest = layout.days.at(-1).ymd;
     for (const row of rows) {
       for (const key of ["orders", "visitors", "monthSpend", "monthFee"]) {
         if (row.cells[key] == null && row.cells[key + "_" + latest] != null) row.cells[key] = row.cells[key + "_" + latest];
       }
     }
+    const coverage = (prefix, days) => {
+      const filled = seeded.reduce((total, row) =>
+        total + days.filter(({ ymd: date }) => reportNumber(row.cells[prefix + date]) != null).length, 0);
+      return `${filled}/${seeded.length * days.length}`;
+    };
+    const note = archive?.error || (archive && seeded.length
+      ? `已填支付金额 ${coverage("gmv_", layout.days)}、推广费 ${coverage("fee_", layout.feeDays)}、逐日利润 ${coverage("dailyProfit_", layout.days)}。推广费和利润采用 BI 支付预估口径，累计值需覆盖完整期间，缺失留空。`
+      : "");
     return {
       key: meta.key,
       label: meta.label,
       totalLabel: meta.totalLabel,
       kpis: teamKpis(rows, latest),
       rows,
+      ...(note ? { note } : {}),
       foot: [
         { key: "fine", label: `${meta.label.replace("五倍店铺", "")}精铺组近七天业绩`, kind: "fine" },
         { key: "noclean", label: "无清洁统计", kind: "noclean" },
@@ -617,7 +647,7 @@ export function buildWeekPack(orgShops, ymd = shanghaiYmd()) {
     teams,
     dingReady: Boolean(saved.webhook || process.env.HOME_WEEK_DING_WEBHOOK),
     updatedAt: saved.updatedAt || shanghaiNow(),
-    source: "org+manual"
+    source: archive?.cells.size ? "org+manual+bi" : "org+manual"
   };
 }
 

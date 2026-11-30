@@ -1,4 +1,5 @@
 import test from "node:test";
+import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,6 @@ import {
   resetWeekStore,
   saveWeekCells,
   saveWeekShot,
-  getWeekShot,
   seedRowsFromLive,
   seedRowsFromOrg,
   setWeekStorePath,
@@ -27,7 +27,9 @@ import {
   weekTeamKey
 } from "../src/modules/home/week-report.js";
 import { homeRouter } from "../src/modules/home/router.js";
+import { readWeekArchive } from "../src/modules/home/week-archive.js";
 import { paintWeekInk } from "../src/modules/home/week-ink-patch.js";
+import { shanghaiYmd } from "../src/modules/home/local-paid.js";
 
 const homeJs = paintWeekInk(readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "../public/shared/modules/home.js"),
@@ -122,6 +124,13 @@ test("headers match the 甄选五倍业绩统计 spreadsheet on 2026-11-22", () 
     "11.20号推广费用占比",
     "11.21号推广费用占比",
     "当月费比",
+    "11.15号利润",
+    "11.16号利润",
+    "11.17号利润",
+    "11.18号利润",
+    "11.19号利润",
+    "11.20号利润",
+    "11.21号利润",
     "1.1-1.31号利润",
     "2.1-2.28号利润",
     "3.1-3.31号利润",
@@ -311,20 +320,60 @@ test("week-report route and png shot", async () => {
   }
 });
 
-test("week-report route fills shops from organization center", async () => {
+test("week-report fills BI payments, fees and profit without overwriting saved cells or inventing monthly totals", async () => {
   const file = join(osTmp(), `home-week-org-${Date.now()}.json`);
   setWeekStorePath(file);
   resetWeekStore();
   setWeekStorePath(file);
+  const layout = buildWeekColumns(shanghaiYmd());
+  const dates = layout.days.map(day => day.ymd);
+  const monthStart = dates[6].slice(0, 8) + "01";
+  saveWeekCells({ cells: {
+    [`han|韩店|gmv_${dates[0]}`]: "123",
+    [`han|韩店|dailyProfit_${dates[2]}`]: "-12",
+    [`han|韩店|monthSpend_${dates[6]}`]: "630"
+  } });
+  const sheet = (date, rows, pageNo = 1) => ({
+    reportId: "qdfx_dplb", dim: "all", status: "done", startOn: date, endOn: date, pageNo,
+    payload: { raw: { data: { columnData: rows } } }
+  });
+  const entry = (date, gmv, shopId = "101", platform = "JD") =>
+    ({ shopId, platform, date, gmv, shopName: "日报里的旧店名" });
+  const month = { ...sheet(monthStart, [
+    { ...entry(monthStart + "~" + dates[6], 5000), tghf: 700, profit: -125.36 }
+  ]), endOn: dates[6] };
+  let archiveAvailable = true;
+  let reads = 0;
+  const listWeekSheets = async query => {
+    reads++;
+    if (query.startOn === monthStart && query.endOn === dates[6]) return [month];
+    assert.deepEqual(query, { reportId: "qdfx_dplb", dim: "all", daily: true, from: dates[0], to: dates[6] });
+    if (!archiveAvailable) throw new Error("archive unavailable");
+    return [
+      sheet(dates[0], [entry(dates[0], 800)]),
+      sheet(dates[1], [entry(dates[1], 0)]),
+      sheet(dates[2], [{ ...entry(dates[2], "4,500.25"), profit: 10 }, { ...entry(dates[2], 400, "202"), profit: 5 }]),
+      sheet(dates[2], [entry(dates[2], 4500.25)], 2),
+      sheet(dates[3], [entry(dates[3], 50), entry(dates[3], 100)]),
+      sheet(dates[4], [
+        entry(dates[3], 700), entry(dates[4], 600, "101", "TM"), { ...entry(dates[4], 900), sumLine: true },
+        { ...entry(dates[4], "", "101"), tghf: 500, tghfXseZb: 1.2, profit: -3.25 },
+        { ...entry(dates[4], 100, "202"), tghf: 0, profit: 0 }
+      ]),
+      { ...sheet(dates[5], [entry(dates[5], 700)]), endOn: dates[6] },
+      { ...sheet(dates[6], [entry(dates[6], 700)]), status: "failed" }
+    ];
+  };
   const app = express();
   app.get("/api/people/org/stores", (req, res) => {
     assert.match(String(req.headers.cookie || ""), /sid=org-week/);
     res.json({
       ok: true,
       stores: [
-        { storeName: "韩店", team: "精铺组 韩梦凯", operator: "小陈", manager: "韩梦凯", statusKey: "operating" },
+        { storeName: "韩店", storeId: "101", platform: "JD", team: "精铺组 韩梦凯", operator: "小陈", manager: "韩梦凯", statusKey: "operating" },
         {
           storeName: "沈店",
+          shopId: "202",
           team: "沈子晗组",
           operator: "",
           reserve: "张文静",
@@ -336,7 +385,7 @@ test("week-report route fills shops from organization center", async () => {
       ]
     });
   });
-  app.use("/api/home", homeRouter());
+  app.use("/api/home", homeRouter({ listWeekSheets, listWeekSheetHeads: async () => [month] }));
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
   });
@@ -354,6 +403,32 @@ test("week-report route fills shops from organization center", async () => {
     assert.equal(han.rows[0].cells.owner, "小陈");
     assert.equal(shen.rows[0].cells.owner, "张文静");
     assert.equal(han.rows[0].source, "org");
+    assert.equal(json.source, "org+manual+bi");
+    assert.equal(reads, monthStart === dates[6] ? 1 : 2);
+    assert.deepEqual(dates.map(date => han.rows[0].cells[`gmv_${date}`]), ["123", 0, 4500.25, undefined, undefined, undefined, undefined]);
+    assert.equal(shen.rows[0].cells[`gmv_${dates[2]}`], 400);
+    assert.equal(han.rows[0].cells[`dailyProfit_${dates[2]}`], "-12");
+    assert.equal(han.rows[0].cells[`fee_${dates[4]}`], 500);
+    assert.equal(han.rows[0].cells[`feeRate_${dates[4]}`], "120.00%");
+    assert.equal(han.rows[0].cells[`dailyProfit_${dates[4]}`], -3.25);
+    assert.equal(shen.rows[0].cells[`fee_${dates[4]}`], 0);
+    assert.equal(shen.rows[0].cells[`dailyProfit_${dates[4]}`], 0);
+    assert.equal(json.grandSummary.foot[0].cells[`gmv_${dates[2]}`], 4900.25);
+    assert.equal(json.grandSummary.foot[0].cells[`feeRate_${dates[4]}`], "0.00%");
+    assert.equal(json.grandSummary.foot[0].cells[`dailyProfit_${dates[2]}`], -7);
+    assert.equal(shen.rows[0].cells[`mtd_${dates[6]}`], undefined);
+    if (monthStart !== dates[6]) {
+      assert.equal(han.rows[0].cells[`mtd_${dates[6]}`], -125.36);
+      assert.equal(han.rows[0].cells.monthFee, "14.00%");
+    }
+    assert.equal(han.rows[0].cells.monthSpend, "630");
+    assert.match(han.note, /3\/7/);
+    archiveAvailable = false;
+    const fallback = await fetch(`http://127.0.0.1:${port}/api/home/week-report`, {
+      headers: { cookie: "sid=org-week" }
+    }).then(response => response.json());
+    assert.equal(fallback.teams[0].rows[0].cells[`gmv_${dates[0]}`], "123");
+    assert.match(fallback.teams[0].note, /BI 店铺日报暂时无法读取/);
   } finally {
     resetWeekStore();
     await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
@@ -378,6 +453,34 @@ test("week-report route returns 401 when org center is not logged in", async () 
   } finally {
     await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
+});
+
+test("monthly archive totals require every day for each shop and reset at month boundaries", async () => {
+  const layout = buildWeekColumns("2028-03-05");
+  const shops = [
+    { store: "完整店", shopId: "301", platform: "JD", team: "han", enabled: true },
+    { store: "缺数店", shopId: "302", platform: "JD", team: "han", enabled: true }
+  ];
+  const sheets = layout.days.map(({ ymd }, index) => ({
+    reportId: "qdfx_dplb", dim: "all", pageNo: 1, status: "done", startOn: ymd, endOn: ymd,
+    payload: shops.filter(shop => shop.shopId === "301" || index !== 3).map(shop => ({
+      shopId: shop.shopId, platform: "JD", date: ymd, gmv: 100, tghf: 18, profit: index < 3 ? 1000 : -1.5
+    }))
+  }));
+  const { cells } = await readWeekArchive(shops, layout, {
+    readSheets: async () => sheets, readHeads: async () => sheets
+  });
+  const first = cells.get("han|完整店|");
+  const second = cells.get("han|缺数店|");
+  assert.equal(first["dailyProfit_2028-02-29"], 1000);
+  assert.equal(first["mtd_2028-02-29"], undefined);
+  assert.equal(first["mtd_2028-03-01"], -1.5);
+  assert.equal(first["mtd_2028-03-04"], -6);
+  assert.equal(first.monthSpend, 72);
+  assert.equal(first.monthFee, "18.00%");
+  assert.equal(second["mtd_2028-03-04"], undefined);
+  assert.equal(second.monthSpend, undefined);
+  assert.equal(second["dailyProfit_2028-03-04"], -1.5);
 });
 
 test("dingtalk webhook rejects non-ding hosts", async () => {

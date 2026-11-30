@@ -8,6 +8,10 @@ export function reportNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+export function formatWeekPercent(value) {
+  return Number.isFinite(value) ? (value * 100).toFixed(2) + "%" : "";
+}
+
 function additive(col) {
   return (
     ["gmv", "fee", "profit", "mtd"].includes(col.group) ||
@@ -173,34 +177,26 @@ function kpisOf(rows, ymd) {
 function feeRateOf(rows, day) {
   let fee = 0;
   let gmv = 0;
-  let hasFee = false;
   let weighted = 0;
   let gmvForRate = 0;
-  let hasRate = false;
   (rows || []).forEach((row) => {
     const cells = (row && row.cells) || {};
     const g = reportNumber(cells[`gmv_${day}`]);
     const f = reportNumber(cells[`fee_${day}`]);
-    const r = reportNumber(cells[`feeRate_${day}`]);
-    if (g != null) {
+    const rawRate = cells[`feeRate_${day}`];
+    const rateText = String(rawRate ?? "").trim();
+    const r = rateText.endsWith("%") ? reportNumber(rateText.slice(0, -1)) : reportNumber(rawRate);
+    if (g != null && f != null) {
       gmv += g;
-    }
-    if (f != null) {
       fee += f;
-      hasFee = true;
     }
     if (r != null && g != null) {
-      weighted += r * g;
+      weighted += (rateText.endsWith("%") ? r / 100 : r) * g;
       gmvForRate += g;
-      hasRate = true;
     }
   });
-  if (hasFee && gmv) {
-    return Number((fee / gmv).toFixed(4));
-  }
-  if (hasRate && gmvForRate) {
-    return Number((weighted / gmvForRate).toFixed(4));
-  }
+  if (gmv) return formatWeekPercent(fee / gmv);
+  if (gmvForRate) return formatWeekPercent(weighted / gmvForRate);
   return "";
 }
 

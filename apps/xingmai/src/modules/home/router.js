@@ -10,7 +10,7 @@ import { paintWeekInk } from "./week-ink-patch.js";
 import {
   getHomeLocalPaid,
   postHomeLocalPaid,
-  shanghaiNow
+  shanghaiYmd
 } from "./local-paid.js";
 import {
   beginRelogin,
@@ -25,6 +25,7 @@ import { getLive2Board, startLive2Collector, startLive2Round } from "./live2-col
 import { readFeeGoals, saveFeeGoal } from "./fee-goals.js";
 import {
   buildWeekPack,
+  buildWeekColumns,
   loadWeekOrgShops,
   saveWeekCells,
   dingWebhook,
@@ -32,6 +33,7 @@ import {
   readWeekStore
 } from "./week-report.js";
 import { attachWeekTotals } from "./week-totals.js";
+import { readWeekArchive } from "./week-archive.js";
 
 import { registerWeekManagement } from "./week-management.js";
 import { reportRevision, publicHistoryImage } from "./week-history.js";
@@ -749,6 +751,8 @@ export function homeRouter(deps = {}) {
   });
 
   async function currentWeekPack(req) {
+    const today = shanghaiYmd();
+    let shops;
     try {
       const host = String(req.get("x-forwarded-host") || req.get("host") || "")
         .split(",")[0]
@@ -757,14 +761,21 @@ export function homeRouter(deps = {}) {
         .split(",")[0]
         .trim();
       const origin = host ? `${proto}://${host}` : "";
-      const shops = await loadWeekOrgShops(req.headers.cookie || "", fetch, origin);
-      return attachWeekTotals(buildWeekPack(shops));
+      shops = await loadWeekOrgShops(req.headers.cookie || "", fetch, origin);
     } catch (err) {
       if (Number(err && err.statusCode) === 401) {
         throw err;
       }
-      return attachWeekTotals(buildWeekPack([]));
+      return attachWeekTotals(buildWeekPack([], today, {
+        cells: new Map(), error: "组织中心店铺暂时无法读取，当前显示已保存的表格"
+      }));
     }
+    const archive = await readWeekArchive(shops, buildWeekColumns(today), {
+      readSheets: deps.listWeekSheets, readHeads: deps.listWeekSheetHeads
+    }).catch(() => ({
+      cells: new Map(), error: "BI 店铺日报暂时无法读取，当前显示已保存的表格"
+    }));
+    return attachWeekTotals(buildWeekPack(shops, today, archive));
   }
   router.get("/week-report", async (req, res) => {
     res.setHeader("Cache-Control", "private, no-store");

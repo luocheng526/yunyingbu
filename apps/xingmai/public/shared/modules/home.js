@@ -1092,11 +1092,18 @@
       teams: [emptyTeam("han", "韩梦凯五倍店铺"), emptyTeam("shen", "沈子晗五倍店铺")]
     };
   }
-  function weekCellText(value) {
+  function weekCellText(value, column) {
     if (value == null || value === "") {
       return "";
     }
     if (typeof value === "number" && Number.isFinite(value)) {
+      var group = column && column.group;
+      if (group === "feeRate" || group === "margin") {
+        return (value * 100).toFixed(2).replace(/\.00$/, "") + "%";
+      }
+      if (group === "gmv" || group === "fee" || group === "profit" || group === "mtd" || column && column.key === "monthSpend") {
+        return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      }
       if (Math.abs(value) < 1 && value !== 0) {
         return (value * 100).toFixed(2).replace(/\.00$/, "") + "%";
       }
@@ -1165,7 +1172,7 @@
       var gmv = weekGmvClass(row, col, columns);
       var cls = "is-" + (col.group || "ops") + (gmv ? " " + gmv : "") + (col.key === "shop" ? " is-shop" : "");
       var val = row.cells && row.cells[col.key] != null ? row.cells[col.key] : "";
-      var show = col.key === "shop" ? escapeHtml(row.shop || val || "") : escapeHtml(weekCellText(val));
+      var show = col.key === "shop" ? escapeHtml(row.shop || val || "") : escapeHtml(weekCellText(val, col));
       var inner =
         pack.historical || col.key === "shop" || row.source === "wps"
           ? '<span class="xm-hm-week-value" title="' + show + '">' + show + '</span>'
@@ -1189,7 +1196,7 @@
       );
     }
     function footCell(kind, col, label, cells) {
-      var text = escapeHtml(col.key === "shop" ? label : weekCellText(cells && cells[col.key]));
+      var text = escapeHtml(col.key === "shop" ? label : weekCellText(cells && cells[col.key], col));
       var stick = sticky[col.key];
       return '<td class="is-' + kind + '"' +
         (stick != null ? ' style="position:sticky;left:' + stick + 'px;z-index:1"' : '') +
@@ -1392,7 +1399,7 @@
             ctx.strokeRect(x0, y, w, rowH);
             ctx.fillStyle = bg === "#00b050" || bg === "#ff0000" ? "#fff" : "#111";
             ctx.font = '11px "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';
-            var text = col.key === "shop" ? shop || cells.shop || (kind ? cells.label : "") : weekCellText(cells[col.key]);
+            var text = col.key === "shop" ? shop || cells.shop || (kind ? cells.label : "") : weekCellText(cells[col.key], col);
             if (kind && col.key === "shop") {
               text = cells.label || "";
             }
