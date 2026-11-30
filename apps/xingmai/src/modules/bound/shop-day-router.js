@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { createShopDayCollector } from "./shop-day.js";
 import { createFourPageJob } from "./four-page-job.js";
-import { requestShopDayReport, linkStatus, collectionStatus, requestVisibleShops, requestBatchShopDayReport, requestGoodsBackfillReport, requestDailyReport } from "./collect.js";
+import { requestShopDayReport, linkStatus, collectionStatus, requestVisibleShops, requestBatchShopDayReport, requestGoodsBackfillReport, requestDailyReport, requestDailyPerformance } from "./collect.js";
 import { createArchiveImport } from "./archive-import.js";
 import { createAnnotations } from "./annotations.js";
 import { createSavedOverview } from "./saved-overview.js";
@@ -13,6 +13,7 @@ import { createShopBatch } from "./shop-batch.js";
 import { createSavedData } from "./saved-data.js";
 import { sendSavedJson } from './saved-wire.js';
 import { createGoodsBackfill, GOODS_BACKFILL_CONCURRENCY } from './goods-backfill.js';
+import { createNovemberShopRecovery } from './november-shop-recovery.js';
 
 export function defaultArchiveDirectory() {
   return process.env.BOUND_DAY_ARCHIVE_DIR || (process.platform === "win32"
@@ -65,17 +66,27 @@ export function createShopDayRouter({ directory = defaultArchiveDirectory(), req
   void saved.options().catch(() => {});
   const importer = createArchiveImport({ directory, blocked: async () =>
     batch.busy() || job.busy() || collector.isBusy() || goodsBackfill.busy() });
-  const daily = createDailyReportCollector({ backfillNovemberFinance: true, request: async (...args) => {
+  const trackDailyRead = read => async (...args) => {
     if (goodsBackfill.busy()) return { blocked: 'collector_busy' };
-    dailyRead = requestDailyReport(...args);
-    try { return await dailyRead; }
-    finally { dailyRead = null; }
-  } });
+    const pending = read(...args);
+    dailyRead = pending;
+    try { return await pending; }
+    finally { if (dailyRead === pending) dailyRead = null; }
+  };
+  const daily = createDailyReportCollector({ backfillNovemberFinance: true, request: trackDailyRead(requestDailyReport) });
+  const shopFinance = createNovemberShopRecovery({
+    discover: async () => {
+      const result = await trackDailyRead(discover)({ forDailyPerformance: true });
+      return result.blocked ? { ok: false, reason: result.blocked } : result;
+    },
+    request: trackDailyRead(requestDailyPerformance)
+  });
   const runDailyGoods = createDailyGoods(goodsBackfill, linkStatus);
   void goodsBackfill.resume().catch(() => {});
   if (process.env.NODE_ENV === 'production' && !process.env.NODE_TEST_CONTEXT && !process.env.MENGKAI_SMOKE_LIVE) {
     startDailyGoods(runDailyGoods);
-    startDailyReports(daily, () => collectionStatus().batchEnabled || goodsBackfill.busy() || batch.busy() || importer.busy() || job.busy() || collector.isBusy());
+    startDailyReports({ tick: async () => await shopFinance.tick() || daily.tick() },
+      () => collectionStatus().batchEnabled || goodsBackfill.busy() || batch.busy() || importer.busy() || job.busy() || collector.isBusy());
   }
   router.use((req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
@@ -115,13 +126,15 @@ export function createShopDayRouter({ directory = defaultArchiveDirectory(), req
   route("get", "/batch", async () => ({ ok: true, run: await batch.status() }));
   route('get', '/goods-backfill', async () => ({ ok: true, run: await goodsBackfill.status() }));
   route('get', '/daily-reports', async () => {
-    const [result, scopes] = await Promise.all([daily.status(), goodsBackfill.scopes()]);
+    const [result, scopes, financeShopRecovery] = await Promise.all([daily.status(), goodsBackfill.scopes(), shopFinance.status()]);
     const goodsForDate = dailyGoodsCoverage(scopes);
-    return { ...result, days: result.days.map(day => {
+    return { ...result, financeShopRecovery, days: result.days.map(day => {
       const goods = goodsForDate(day.date);
       return { ...day, goods, complete: day.verified === day.required && goods.verified === goods.required };
     }) };
   });
+  route('post', '/daily-reports/recheck-november-shops', req => Object.keys(req.body || {}).length
+    ? { ok: false, statusCode: 400, reason: 'invalid_scope' } : shopFinance.recheckVisibility());
   route('post', '/goods-backfill/plan', req => goodsBackfill.plan(req.body));
   route('post', '/goods-backfill/start', req => goodsBackfill.start(req.body));
   route('post', '/goods-backfill/run-now', req => Object.keys(req.body || {}).length

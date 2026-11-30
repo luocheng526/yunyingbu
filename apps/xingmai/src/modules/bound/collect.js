@@ -237,13 +237,14 @@ export async function requestGoodsBackfillReport(input, onRequest, scope, owner)
 }
 
 // The performance sheet shares the backfill's authenticated session and pacing.
-export async function requestDailyPerformance(scope, owner) {
+export async function requestDailyPerformance(scope, owner, signal) {
   if (!validShopDay(scope) || scope.date >= shanghaiToday() || !owner || owner !== batchOwner ||
     !batchShops.has(scope.platform + ":" + scope.shopId) || collectionStatus().batchEnabled) {
     return { blocked: "invalid_scope" };
   }
   const spec = shopDayRequest({ reportId: "channel_shop_table" }, scope);
-  return batchPacer.run(() => requestScopedRead({ ...spec, ownerHash: owner, parallelLimit: GOODS_BACKFILL_CONCURRENCY }));
+  return batchPacer.run(() => requestScopedRead({ ...spec, ownerHash: owner, parallelLimit: GOODS_BACKFILL_CONCURRENCY, signal }),
+    signal ? { signal, deferCooldown: true } : undefined);
 }
 
 export async function requestDailyReport({ reportId, dim }, date, page, pageSize, signal, end = date) {

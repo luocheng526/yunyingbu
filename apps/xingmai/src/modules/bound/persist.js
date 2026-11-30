@@ -1,6 +1,7 @@
 import { dbMode, getPool, query } from "../profile/auth.js";
 
 export const DAILY_VERIFIED = 'daily-verified';
+export const SHOP_FINANCE_VERIFIED = 'shop-finance-verified';
 
 const STATE_SQL = `CREATE TABLE IF NOT EXISTS bound_state (
   id VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -340,8 +341,22 @@ function latestDailySheets(sheets) {
   const key = row => JSON.stringify([row.reportId, row.dim, row.startOn, row.endOn]);
   const verified = new Map(sheets.filter(row => row.pageNo === 1 && row.errorText === DAILY_VERIFIED)
     .map(row => [key(row), Math.ceil(row.totalRows / row.pageSize)]));
-  return sheets.filter(row => row.pageNo <= 1 || !verified.has(key(row))
-    || row.errorText === DAILY_VERIFIED && row.pageNo <= verified.get(key(row)));
+  const ordinary = sheets.filter(row => row.errorText !== SHOP_FINANCE_VERIFIED && (row.pageNo <= 1 || !verified.has(key(row))
+    || row.errorText === DAILY_VERIFIED && row.pageNo <= verified.get(key(row))));
+  // The single-shop repairs are kept outside the upstream page sequence.
+  // If a later daily sheet includes the same shop, the daily sheet wins.
+  const supplements = sheets.filter(row => row.errorText === SHOP_FINANCE_VERIFIED && row.status === "done" &&
+    row.reportId === "qdfx_dplb" && row.dim === "all" && row.startOn === row.endOn && row.pageNo > 200);
+  if (!supplements.length) return ordinary;
+  const dates = new Set(supplements.map(row => row.startOn));
+  const existing = new Set(ordinary.filter(row => row.reportId === "qdfx_dplb" && row.dim === "all" &&
+    row.status === "done" && row.pageNo > 0 && row.startOn === row.endOn && dates.has(row.startOn))
+    .flatMap(sheet => (Array.isArray(sheet.payload?.rows) ? sheet.payload.rows : []).filter(row => row && !row.sumLine)
+      .map(row => [sheet.startOn, row.platform, row.shopId].join(":"))));
+  return ordinary.concat(supplements.filter(sheet => {
+    const row = sheet.payload?.rows?.[0];
+    return row && !existing.has([sheet.startOn, row.platform, row.shopId].join(":"));
+  }));
 }
 
 export async function readPref(key) {
