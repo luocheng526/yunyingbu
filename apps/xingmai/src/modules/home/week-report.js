@@ -621,7 +621,7 @@ export function buildWeekPack(orgShops, ymd = shanghaiYmd(), archive) {
       return `${filled}/${seeded.length * days.length}`;
     };
     const note = archive?.error || (archive && seeded.length
-      ? `已填支付金额 ${coverage("gmv_", layout.days)}、推广费 ${coverage("fee_", layout.feeDays)}、逐日利润 ${coverage("dailyProfit_", layout.days)}。推广费和利润采用 BI 支付预估口径，累计值需覆盖完整期间，缺失留空。`
+      ? `已填支付金额 ${coverage("gmv_", layout.days)}、推广费 ${coverage("fee_", layout.feeDays)}、逐日利润 ${coverage("dailyProfit_", layout.days)}。推广费和利润采用 BI 支付预估口径。近15天和近30天退货率按 BI 退款金额口径取数。累计值需覆盖完整期间，缺失留空。`
       : "");
     return {
       key: meta.key,

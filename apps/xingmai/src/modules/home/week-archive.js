@@ -1,12 +1,13 @@
 import { listSheetHeads, listSheets } from "../bound/persist.js";
 import { legacyRows } from "../bound/saved-data.js";
+import { sumSavedRows } from "../bound/saved-rollup.js";
 import { cellKey, shiftYmd, weekTeamKey } from "./week-report.js";
 import { formatWeekPercent, reportNumber } from "./week-totals.js";
 
 const reportId = "qdfx_dplb";
 const validId = value => /^\d{1,24}$/.test(value);
 const validPlatform = value => /^[A-Z]{2,8}$/.test(value);
-const columns = ["gmv", "tghf", "tghfXseZb", "profit"];
+const columns = ["gmv", "tghf", "tghfXseZb", "profit", "refund", "refundRatio"];
 const filters = { reportId, dim: "all" };
 const saved = sheet => sheet.reportId === reportId && sheet.dim === "all" &&
   sheet.status === "done" && sheet.pageNo > 0;
@@ -18,14 +19,17 @@ function periodDays(from, to) {
   return days;
 }
 
-async function readPeriodSheets(periods, firstDay, readHeads, readSheets) {
-  const heads = (await readHeads({ ...filters, from: periods[0].from, to: periods.at(-1).ymd })).filter(saved);
+async function readPeriodSheets(periods, refundPeriods, firstDay, readHeads, readSheets) {
+  const from = [periods[0].from, firstDay].sort()[0];
+  const heads = (await readHeads({ ...filters, from, to: periods.at(-1).ymd })).filter(saved);
   const available = new Set(heads.map(sheet => spanKey(sheet.startOn, sheet.endOn)));
   const reads = new Map();
   const earlierByMonth = new Map();
-  for (const { from, ymd: to, days } of periods) {
+  for (const { from, ymd: to } of [...periods, ...refundPeriods]) {
     const key = spanKey(from, to);
     if (from !== to && available.has(key)) reads.set(key, { startOn: from, endOn: to });
+  }
+  for (const { from, ymd: to, days } of periods) {
     if (from >= firstDay || !days.every(day => available.has(day))) continue;
     const earlierTo = to < firstDay ? to : shiftYmd(firstDay, -1);
     if (!earlierByMonth.has(from) || earlierByMonth.get(from) < earlierTo) earlierByMonth.set(from, earlierTo);
@@ -41,10 +45,17 @@ async function readPeriodSheets(periods, firstDay, readHeads, readSheets) {
   return sheets;
 }
 
+function rateNumber(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text.endsWith("%")) return reportNumber(value);
+  const percent = reportNumber(text.slice(0, -1));
+  return percent == null ? null : percent / 100;
+}
+
 function collectMetrics(previous, row) {
   const values = previous || {};
   for (const field of columns) {
-    const value = reportNumber(row[field]);
+    const value = field === "refundRatio" ? rateNumber(row[field]) : reportNumber(row[field]);
     if (value == null) continue;
     values[field] = !Object.hasOwn(values, field) || values[field] === value ? value : null;
   }
@@ -63,22 +74,37 @@ function periodAmount(records, period, field) {
   return Number(total.toFixed(2));
 }
 
+function periodRefundRate(records, period) {
+  const key = spanKey(period.from, period.ymd);
+  const exact = records.get(key)?.refundRatio;
+  if (exact != null) return exact;
+  const rows = period.days.map(day => records.get(day));
+  if (rows.some(row => row?.refund == null || row?.gmv == null)) return null;
+  // Use the same amount-weighted calculation as the saved BI range report.
+  return sumSavedRows(rows, () => key, key)[0]?.refundRatio ?? null;
+}
+
 export async function readWeekArchive(shops, layout, { readSheets = listSheets, readHeads = listSheetHeads } = {}) {
   const cells = new Map();
   const roster = shops.filter(shop => shop.enabled && weekTeamKey(shop) && validId(shop.shopId));
   if (!roster.length) return { cells };
 
   const { days, feeDays } = layout;
-  const firstDay = days[0].ymd, lastDay = days.at(-1).ymd;
+  const lastDay = days.at(-1).ymd;
+  const refundPeriods = [15, 30].map(length => {
+    const from = shiftYmd(lastDay, 1 - length);
+    return { key: "ret" + length, from, ymd: lastDay, days: periodDays(from, lastDay) };
+  });
+  const firstDay = refundPeriods.at(-1).from;
   const periods = layout.columns.filter(col => col.from)
     .map(col => ({ ...col, days: periodDays(col.from, col.ymd) }));
-  const periodKeys = new Set(periods.map(col => spanKey(col.from, col.ymd)));
-  const dates = new Set([...days.map(day => day.ymd), ...periods.flatMap(col => col.days)]);
+  const periodKeys = new Set([...periods, ...refundPeriods].map(col => spanKey(col.from, col.ymd)));
+  const dates = new Set([...refundPeriods.at(-1).days, ...periods.flatMap(col => col.days)]);
   const wantedIds = new Set(roster.map(shop => shop.shopId));
   const byId = new Map();
   const [recent, historical] = await Promise.all([
     readSheets({ ...filters, daily: true, from: firstDay, to: lastDay }),
-    readPeriodSheets(periods, firstDay, readHeads, readSheets).catch(() => [])
+    readPeriodSheets(periods, refundPeriods, firstDay, readHeads, readSheets).catch(() => [])
   ]);
   const sheets = recent.concat(historical);
   for (const sheet of sheets) {
@@ -124,6 +150,7 @@ export async function readWeekArchive(shops, layout, { readSheets = listSheets, 
         set("feeRate_" + ymd, formatWeekPercent(rate));
       }
     }
+    for (const period of refundPeriods) set(period.key, formatWeekPercent(periodRefundRate(records, period)));
     for (const period of periods) set(period.key, periodAmount(records, period, "profit"));
     const month = periods.at(-1);
     if (month.from.slice(0, 7) === layout.ymd.slice(0, 7)) {

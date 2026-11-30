@@ -11,6 +11,7 @@ import {
   buildWeekColumns,
   buildWeekPack,
   lastDays,
+  shiftYmd,
   mdLabel,
   postDingTalk,
   resetWeekStore,
@@ -331,7 +332,8 @@ test("week-report fills BI payments, fees and profit without overwriting saved c
   saveWeekCells({ cells: {
     [`han|韩店|gmv_${dates[0]}`]: "123",
     [`han|韩店|dailyProfit_${dates[2]}`]: "-12",
-    [`han|韩店|monthSpend_${dates[6]}`]: "630"
+    [`han|韩店|monthSpend_${dates[6]}`]: "630",
+    "han|韩店|ret15": "8.50%"
   } });
   const sheet = (date, rows, pageNo = 1) => ({
     reportId: "qdfx_dplb", dim: "all", status: "done", startOn: date, endOn: date, pageNo,
@@ -347,7 +349,7 @@ test("week-report fills BI payments, fees and profit without overwriting saved c
   const listWeekSheets = async query => {
     reads++;
     if (query.startOn === monthStart && query.endOn === dates[6]) return [month];
-    assert.deepEqual(query, { reportId: "qdfx_dplb", dim: "all", daily: true, from: dates[0], to: dates[6] });
+    assert.deepEqual(query, { reportId: "qdfx_dplb", dim: "all", daily: true, from: shiftYmd(dates[6], -29), to: dates[6] });
     if (!archiveAvailable) throw new Error("archive unavailable");
     return [
       sheet(dates[0], [entry(dates[0], 800)]),
@@ -422,6 +424,8 @@ test("week-report fills BI payments, fees and profit without overwriting saved c
       assert.equal(han.rows[0].cells.monthFee, "14.00%");
     }
     assert.equal(han.rows[0].cells.monthSpend, "630");
+    assert.equal(han.rows[0].cells.ret15, "8.50%");
+    assert.equal(han.rows[0].cells.ret30, undefined);
     assert.match(han.note, /3\/7/);
     archiveAvailable = false;
     const fallback = await fetch(`http://127.0.0.1:${port}/api/home/week-report`, {
@@ -481,6 +485,47 @@ test("monthly archive totals require every day for each shop and reset at month 
   assert.equal(second["mtd_2028-03-04"], undefined);
   assert.equal(second.monthSpend, undefined);
   assert.equal(second["dailyProfit_2028-03-04"], -1.5);
+});
+
+test("refund rates use the exact BI range or its amount-weighted rate with full shop coverage", async () => {
+  const layout = buildWeekColumns("2026-11-30");
+  const last = "2026-11-29", first15 = "2026-11-15", first30 = "2026-10-31";
+  const shops = [
+    { store: "完整店", shopId: "401", platform: "JD", team: "han", enabled: true },
+    { store: "缺一天店", shopId: "402", platform: "JD", team: "han", enabled: true },
+    { store: "区间报表店", shopId: "403", platform: "JD", team: "shen", enabled: true },
+    { store: "零退款店", shopId: "404", platform: "JD", team: "shen", enabled: true }
+  ];
+  const sheet = (from, to, rows) => ({
+    reportId: "qdfx_dplb", dim: "all", pageNo: 1, status: "done", startOn: from, endOn: to, payload: { rows }
+  });
+  const daily = lastDays(30, last).map(({ ymd }) => sheet(ymd, ymd, shops.filter(shop =>
+    shop.shopId !== "403" && (shop.shopId !== "402" || ymd !== first30)).map(shop => ({
+    shopId: shop.shopId, platform: "JD", date: ymd, gmv: ymd === last ? 600 : 100,
+    refund: shop.shopId === "404" ? 0 : ymd === last ? 120 : 10,
+    refundRatio: 0.98
+  }))));
+  const exact = sheet(first15, last, [{ shopId: "403", platform: "JD", date: first15 + "~" + last, gmv: 620, refundRatio: "21.51%" }]);
+  const { cells } = await readWeekArchive(shops, layout, {
+    readHeads: async () => [exact],
+    readSheets: async query => {
+      if (query.startOn) {
+        assert.equal(query.startOn, first15);
+        assert.equal(query.endOn, last);
+        return [exact];
+      }
+      assert.equal(query.from, first30);
+      assert.equal(query.to, last);
+      return daily;
+    }
+  });
+  assert.equal(cells.get("han|完整店|").ret15, "13.00%");
+  assert.equal(cells.get("han|完整店|").ret30, "11.71%");
+  assert.equal(cells.get("han|缺一天店|").ret15, "13.00%");
+  assert.equal(cells.get("han|缺一天店|").ret30, undefined);
+  assert.equal(cells.get("shen|区间报表店|").ret15, "21.51%");
+  assert.equal(cells.get("shen|区间报表店|").ret30, undefined);
+  assert.equal(cells.get("shen|零退款店|").ret15, "0.00%");
 });
 
 test("dingtalk webhook rejects non-ding hosts", async () => {
