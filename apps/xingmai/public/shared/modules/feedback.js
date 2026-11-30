@@ -19,7 +19,7 @@
   }));
   var MODULES = ["商品管理", "店铺维护", "京仓管理", "数据分析", "工作汇报", "组织中心", "智能人事", "月度大会", "其他"];
   var PAGE_SIZE = 20;
-  var SHOT_HINT = "可选 · 支持粘贴截图（Ctrl+V / ⌘+V）";
+  var SHOT_HINT = "可直接粘贴截图（Ctrl+V / ⌘+V）";
   var state = {
     help: false,
     composing: false,
@@ -169,25 +169,29 @@
       .fb-overview :is(.fb-form,.fb-ops) .xm-ui-field{display:grid;gap:5px;min-width:0}
       .fb-overview .fb-form .xm-ui-select{width:100%;min-height:36px}
       .fb-overview .fb-form .xm-ui-select:focus-visible{outline:2px solid var(--fb-blue);outline-offset:0;box-shadow:none}
-      .fb-overview .fb-form textarea.xm-ui-select{height:auto;min-height:88px;padding:8px 10px;resize:vertical}
-      .fb-overview .fb-attachment{
-        display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;
-        min-width:0;padding:11px 12px;border:1px dashed var(--fb-line);border-radius:8px;background:var(--fb-quiet)
+      .fb-overview .fb-description-editor{
+        min-width:0;border:1px solid var(--xm-ui-border-strong,var(--fb-line));border-radius:var(--xm-ui-radius-sm,8px);background:var(--fb-surface)
       }
-      .fb-overview .fb-attachment strong{font-size:13px}
-      .fb-overview .fb-attachment small{display:block;margin-top:3px;font-size:12px;color:var(--fb-muted);overflow-wrap:anywhere}
+      .fb-overview .fb-description-editor:has(textarea:focus){outline:2px solid var(--fb-blue);outline-offset:-1px}
+      .fb-overview .fb-form .fb-description-editor textarea.xm-ui-select{
+        display:block;height:auto;min-height:86px;padding:8px 10px;border:0;background:transparent;resize:vertical;outline:none;box-shadow:none
+      }
+      .fb-overview .fb-description-tools{
+        display:flex;align-items:center;justify-content:space-between;gap:4px 10px;padding:3px 8px 5px 10px;
+        border-top:1px solid var(--fb-line)
+      }
+      .fb-overview .fb-description-tools small{min-width:0;font-size:12px;color:var(--fb-muted);overflow-wrap:anywhere}
       .fb-overview .fb-shot-picker{
-        position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:36px;
-        padding:5px 12px;border:1px solid var(--fb-line);border-radius:7px;background:var(--fb-surface);
-        color:var(--fb-blue);font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer
+        position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;min-height:30px;
+        padding:3px 7px;border-radius:5px;color:var(--fb-blue);font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer
       }
-      .fb-overview .fb-shot-picker:hover{border-color:var(--fb-blue)}
-      .fb-overview .fb-shot-picker:has(input:focus-visible){outline:2px solid var(--fb-blue);outline-offset:2px}
+      .fb-overview .fb-shot-picker:hover{background:var(--fb-soft)}
+      .fb-overview .fb-shot-picker:has(input:focus-visible){outline:2px solid var(--fb-blue);outline-offset:1px}
       .fb-overview .fb-shot-picker:has(input:disabled){opacity:.55;cursor:not-allowed}
       .fb-overview .fb-shot-picker input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:inherit}
-      .fb-overview .fb-shot-preview{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--fb-line)}
+      .fb-overview .fb-shot-preview{display:flex;align-items:center;gap:8px;padding:0 10px 9px}
       .fb-overview .fb-shot-preview[hidden]{display:none}
-      .fb-overview .fb-shot-preview img{width:80px;height:54px;object-fit:contain;border-radius:5px;background:var(--fb-surface)}
+      .fb-overview .fb-shot-preview img{width:96px;height:64px;object-fit:contain;border:1px solid var(--fb-line);border-radius:5px;background:var(--fb-quiet)}
       .fb-overview .fb-form-ops{
         flex:none;display:flex;justify-content:flex-end;gap:8px;padding:11px 20px;
         border-top:1px solid var(--fb-line);background:var(--fb-surface)
@@ -205,8 +209,6 @@
       }
       @media(max-width:360px){
         .fb-overview .fb-form-plan{grid-template-columns:1fr}
-        .fb-overview .fb-attachment{grid-template-columns:1fr;justify-items:start}
-        .fb-overview .fb-shot-preview{width:100%}
       }
     `;
     document.head.appendChild(style);
@@ -468,20 +470,25 @@
           <label class="xm-ui-field">优先级<select class="xm-ui-select" name="priority">${["P0","P1","P2"].map(function (value) {return option(value,value,state.formPriority);}).join("")}</select></label>
           <label class="xm-ui-field">所属模块<select class="xm-ui-select" name="moduleName">${option("","请选择",state.moduleName)}${MODULES.map(function (name) {return option(name,name,state.moduleName);}).join("")}</select></label>
         </div>
-        <label class="xm-ui-field">需求说明<textarea class="xm-ui-select" name="body" maxlength="2000" required placeholder="背景、希望怎么处理">${esc(state.body)}</textarea></label>
+        <div class="xm-ui-field">
+          <label for="fb-description">需求说明</label>
+          <div class="fb-description-editor">
+            <textarea class="xm-ui-select" id="fb-description" name="body" maxlength="2000" required aria-describedby="fb-shot-status" placeholder="背景、希望怎么处理">${esc(state.body)}</textarea>
+            <div class="fb-shot-preview" ${state.shot ? "" : "hidden"}>
+              <img ${state.shot ? `src="${esc(state.shot)}"` : ""} alt="待提交的截图">
+              ${withAttr(ui().button({label:"移除",variant:"secondary",size:"small",disabled:state.saving}),'data-remove-shot aria-label="移除截图"')}
+            </div>
+            <div class="fb-description-tools">
+              <small id="fb-shot-status" data-shot-name role="status">${esc(state.shotLabel || SHOT_HINT)}</small>
+              <label class="fb-shot-picker">
+                选择图片<input id="fb-shot-input" name="shot" type="file" accept="image/*" aria-describedby="fb-shot-status" ${state.saving ? "disabled" : ""}>
+              </label>
+            </div>
+          </div>
+        </div>
         <div class="fb-form-row fb-form-plan">
           <label class="xm-ui-field">计划完成<input class="xm-ui-select" name="dueOn" type="date" value="${esc(state.dueOn)}"></label>
           <label class="xm-ui-field">备注<input class="xm-ui-select" name="remark" maxlength="500" value="${esc(state.note)}"></label>
-        </div>
-        <div class="fb-attachment">
-          <div><strong>截图</strong><small id="fb-shot-status" data-shot-name role="status">${esc(state.shotLabel || SHOT_HINT)}</small></div>
-          <label class="fb-shot-picker">
-            选择图片<input id="fb-shot-input" name="shot" type="file" accept="image/*" aria-describedby="fb-shot-status" ${state.saving ? "disabled" : ""}>
-          </label>
-          <div class="fb-shot-preview" ${state.shot ? "" : "hidden"}>
-            <img ${state.shot ? `src="${esc(state.shot)}"` : ""} alt="待提交的截图">
-            ${withAttr(ui().button({label:"移除",variant:"secondary",size:"small",disabled:state.saving}),'data-remove-shot aria-label="移除截图"')}
-          </div>
         </div>
       </div>
       <div class="fb-form-ops">${withAttr(ui().button({label:"取消",variant:"secondary",disabled:state.saving}),'data-close-overlay')}${ui().button({label:"提交",type:"submit",disabled:disabled})}</div>
