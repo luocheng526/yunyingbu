@@ -73,7 +73,9 @@ export function createShopDayRouter({ directory = defaultArchiveDirectory(), req
     try { return await pending; }
     finally { if (dailyRead === pending) dailyRead = null; }
   };
-  const daily = createDailyReportCollector({ backfillNovemberFinance: true, request: trackDailyRead(requestDailyReport) });
+  const daily = createDailyReportCollector({
+    backfillNovemberFinance: true, recheckShopFinance: true, request: trackDailyRead(requestDailyReport)
+  });
   const shopFinance = createNovemberShopRecovery({
     discover: async () => {
       const result = await trackDailyRead(discover)({ forDailyPerformance: true });

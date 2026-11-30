@@ -1,6 +1,7 @@
-import { DAILY_VERIFIED, listSheetHeads, writeVerifiedDailySheets } from './persist.js';
+import { DAILY_VERIFIED, listSheetHeads, listSheets, writeVerifiedDailySheets } from './persist.js';
 import { overviewRows } from './saved-overview.js';
 import { addDays, shanghaiToday } from './time.js';
+import { mergeShopFinanceRecheck, shopFinanceRechecks, shopReport } from './shop-finance-recheck.js';
 
 export const FIRST_DAILY_REPORT_DATE = '2026-11-19';
 export const DAILY_REPORTS = Object.freeze([
@@ -157,8 +158,8 @@ export async function collectDailySheet(request, report, date, end = date) {
 }
 
 export function createDailyReportCollector({
-  request, readHeads = listSheetHeads, save = writeVerifiedDailySheets, today = shanghaiToday,
-  selection = DAILY_REPORTS, backfillNovemberFinance = false,
+  request, readHeads = listSheetHeads, readArchive = listSheets, save = writeVerifiedDailySheets, today = shanghaiToday,
+  selection = DAILY_REPORTS, backfillNovemberFinance = false, recheckShopFinance = false,
   requestTimeoutMs = requestTimeout, storageTimeoutMs = storageTimeout, now = Date.now
 }) {
   const failures = new Map();
@@ -173,12 +174,14 @@ export function createDailyReportCollector({
       ...financeReport, from: novemberStart, to: novemberEnd
     }, signal)) : [];
     const [daily, historical] = await Promise.all([dailyHeads, financeHeads]);
-    const saved = new Set([...daily, ...historical].filter(row => row.pageNo === 1 && row.status === 'done' && row.errorText === DAILY_VERIFIED)
-      .map(row => keyOf(row.startOn, row, row.endOn || row.startOn)));
-    return { current, through, saved, finance: finance.map(job => ({ ...job, key: keyOf(job.date, job.report, job.end) })) };
+    const verifiedHeads = [...daily, ...historical].filter(row => row.pageNo === 1 && row.status === 'done' && row.errorText === DAILY_VERIFIED);
+    const saved = new Set(verifiedHeads.map(row => keyOf(row.startOn, row, row.endOn || row.startOn)));
+    const rechecks = recheckShopFinance ? shopFinanceRechecks(through, now(), verifiedHeads)
+      .map(job => ({ ...job, report: shopReport, key: keyOf(job.date, shopReport) + ':recheck:' + job.checkpoint })) : [];
+    return { current, through, saved, rechecks, finance: finance.map(job => ({ ...job, key: keyOf(job.date, job.report, job.end) })) };
   }
   async function status() {
-    const { current, through, saved, finance } = await readPlan();
+    const { current, through, saved, finance, rechecks } = await readPlan();
     const days = [];
     const dueReports = selection.filter(report => !report.snapshot);
     function dayStatus(date, reports) {
@@ -190,6 +193,10 @@ export function createDailyReportCollector({
     for (let date = through; date >= FIRST_DAILY_REPORT_DATE; date = addDays(date, -1)) days.push(dayStatus(date, dueReports));
     return { ok: true, from: FIRST_DAILY_REPORT_DATE, through, running, blockedReason, current: currentJob,
       days, snapshots: dayStatus(current, selection.filter(report => report.snapshot)),
+      shopFinanceRechecks: rechecks.map(({ date, checkpoint, updatedAt, verified, key }) => ({
+        date, checkpoint: new Date(checkpoint).toISOString(), updatedAt: updatedAt == null ? null : new Date(updatedAt).toISOString(),
+        verified, failure: failures.get(key)?.failure || null
+      })),
       financeBackfill: finance.map(({ date, end, key }) => ({
         from: date, to: end, verified: saved.has(key), failure: failures.get(key)?.failure || null
       })) };
@@ -206,11 +213,14 @@ export function createDailyReportCollector({
         console.error('边界日报读取归档失败', error.code || error.name);
         return false;
       }
-      const { current, through, saved, finance } = plan;
+      const { current, through, saved, finance, rechecks } = plan;
       const fresh = [], retry = [];
       const dated = selection.filter(report => !report.snapshot);
       const time = now();
-      const priority = finance.filter(job => !saved.has(job.key) && (!failures.has(job.key) || failures.get(job.key).retryAt <= time));
+      const due = job => !failures.has(job.key) || failures.get(job.key).retryAt <= time;
+      const review = rechecks.find(job => !job.verified && due(job));
+      if (review) return await run([review]);
+      const priority = finance.filter(job => !saved.has(job.key) && due(job));
       if (priority.length) return await run(priority.slice(0, 6));
       function queue(date, reports) {
         for (const report of reports) {
@@ -232,11 +242,11 @@ export function createDailyReportCollector({
     }
   }
   async function run(jobs) {
-    for (const { date, end = date, report, key } of jobs) {
+    for (const { date, end = date, report, key, checkpoint } of jobs) {
       let failure, stage = 'request';
-      currentJob = { date, end, reportId: report.reportId, dim: report.dim, stage, page: 1, startedAt: new Date(now()).toISOString() };
+      currentJob = { date, end, reportId: report.reportId, dim: report.dim, stage, page: 1, recheck: Boolean(checkpoint), startedAt: new Date(now()).toISOString() };
       try {
-        const result = await collectDailySheet((item, day, page, pageSize) => {
+        let result = await collectDailySheet((item, day, page, pageSize) => {
           currentJob = { ...currentJob, page };
           return withDeadline(requestTimeoutMs, signal => request(item, day, page, pageSize, signal, end));
         }, report, date, end);
@@ -244,6 +254,12 @@ export function createDailyReportCollector({
           blockedReason = result.reason;
           resumeAt = result.retryAfterMs ? now() + result.retryAfterMs : 0;
           return false;
+        }
+        if (result.sheets && checkpoint) {
+          stage = 'archive';
+          currentJob = { ...currentJob, stage };
+          const previous = await withDeadline(storageTimeoutMs, () => readArchive({ ...shopReport, startOn: date, endOn: date }));
+          result = mergeShopFinanceRecheck(previous, result.sheets);
         }
         if (result.sheets) {
           stage = 'archive';
