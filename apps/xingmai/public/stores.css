@@ -1,0 +1,256 @@
+/* xm-module-stores erp-pages */
+.xm-ui-scope.stores-workbench {
+  padding-inline: clamp(8px, 1.3vw, 20px);
+}
+
+.stores-workbench .stores-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 20px 0 0;
+}
+
+.stores-workbench .stores-heading-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--xm-primary-deep, var(--xm-ui-primary));
+  color: #fff;
+  box-shadow: var(--xm-ui-shadow);
+}
+
+.stores-workbench .stores-heading-icon .xm-ui-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.stores-workbench .stores-heading .xm-ui-page-title {
+  margin: 0;
+  color: var(--xm-primary-deep, var(--xm-ui-primary-hover));
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.stores-workbench .stores-heading .xm-ui-page-description {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.stores-workbench .stores-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.stores-workbench .stores-tabs .xm-ui-tab {
+  display: inline-flex;
+  flex: 1 1 140px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--xm-ui-surface);
+  color: var(--xm-ui-text);
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: var(--xm-ui-shadow);
+}
+
+.stores-workbench .stores-tabs .xm-ui-tab:not(.is-active, :disabled):hover {
+  background: var(--xm-ui-primary-soft);
+}
+
+.stores-workbench .stores-tabs .xm-ui-tab.is-active {
+  background: var(--xm-primary-deep, var(--xm-ui-primary-hover));
+  color: #fff;
+  box-shadow: var(--xm-ui-shadow-hover);
+}
+
+.stores-workbench .stores-tabs .xm-ui-tab:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.stores-workbench .stores-page-note {
+  margin: 0 0 8px;
+  color: var(--xm-ui-text-secondary);
+  font-size: 13px;
+}
+
+.xm-ui-scope .xm-ui-stat-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.xm-ui-scope .xm-ui-filter-toolbar {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.xm-ui-scope .xm-ui-filter-toolbar__controls .xm-ui-search {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+
+.xm-ui-scope .xm-ui-filter-toolbar__controls .xm-ui-search input {
+  width: 100%;
+  min-width: 0;
+}
+
+.xm-ui-scope .stores-sub {
+  color: var(--xm-ui-text-muted);
+  font-size: 12px;
+}
+
+.xm-ui-scope .stores-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.xm-ui-scope .stores-pager p {
+  margin: 0;
+  color: var(--xm-ui-text-secondary);
+  font-size: 12px;
+}
+
+.xm-ui-scope .stores-pager p + p {
+  display: flex;
+  gap: 8px;
+}
+
+.xm-ui-scope .stores-duty-list {
+  display: grid;
+  gap: 8px;
+  max-height: 640px;
+  overflow: auto;
+}
+
+.xm-ui-scope .stores-duty ul {
+  display: none;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xm-ui-scope .stores-duty.is-open > ul {
+  display: grid;
+  gap: 6px;
+}
+
+@media (max-width: 1100px) {
+  .xm-ui-scope .xm-ui-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .xm-ui-scope .xm-ui-stat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.xm-ui-scope .stores-duty-head,
+.xm-ui-scope .stores-duty-shop,
+.xm-ui-scope [data-all] {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.xm-ui-scope .stores-duty.is-on > .stores-duty-head,
+.xm-ui-scope .stores-duty-shop.is-on,
+.xm-ui-scope [data-all].is-active {
+  background: var(--xm-primary-soft);
+  color: var(--xm-ui-primary);
+}
+
+/* Competition sits inside the existing store maintenance theme. */
+.competition-panel { --competition-accent: var(--xm-primary, #1677ff); display: grid; gap: 14px; max-width: 100%; min-width: 0; }
+.competition-toolbar, .competition-tabs { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.competition-toolbar { padding: 12px 14px; background: var(--xm-card, #fff); border: 1px solid var(--xm-line, #dce5ef); border-radius: 10px; }
+.competition-toolbar label, .competition-fields label { display: grid; gap: 5px; font-size: 13px; }
+.competition-toolbar-actions { margin-inline-start: auto; }
+.competition-panel input:not([type=checkbox]), .competition-panel select, .competition-panel textarea {
+  box-sizing: border-box; min-height: 34px; padding: 6px 9px;
+  color: var(--xm-ink, #172b4d); background: var(--xm-card, #fff);
+  border: 1px solid var(--xm-line, #dce5ef); border-radius: 6px; font: inherit;
+}
+.competition-toolbar select { min-width: 170px; max-width: 100%; }
+.competition-panel textarea { width: 100%; resize: vertical; }
+.competition-panel button[hidden], .competition-panel select[hidden] { display: none !important; }
+.competition-tabs .is-active { color: var(--competition-accent); box-shadow: inset 0 -2px var(--competition-accent); }
+.competition-status { margin: 0; }
+.competition-status:empty { display: none; }
+.competition-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.competition-block {
+  min-width: 0; padding: 14px; background: var(--xm-card, #fff);
+  border: 1px solid var(--xm-line, #dce5ef); border-radius: 10px; overflow: hidden;
+}
+.competition-block > header, .competition-dialog header, .competition-dialog footer {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px;
+}
+.competition-block header > div, .competition-erp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.competition-block h2, .competition-dialog h2 { margin: 0; font-size: 17px; }
+.competition-block h3 { margin: 14px 0 7px; font-size: 14px; }
+.competition-block .xm-ui-page-description { margin: 8px 0; }
+.competition-button {
+  display: inline-flex; align-items: center; min-height: 32px; margin: 2px 4px 2px 0; padding: 4px 10px;
+  border: 1px solid var(--xm-line, #dce5ef); border-radius: 6px; color: var(--competition-accent);
+  background: var(--xm-card, #fff); font: inherit; font-size: 13px; text-decoration: none; cursor: pointer;
+}
+.competition-button:hover { border-color: var(--competition-accent); }
+.competition-button:disabled { opacity: 0.55; cursor: default; }
+.competition-table-wrap { overflow-x: auto; margin-top: 10px; }
+.competition-table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.competition-table-wrap th, .competition-table-wrap td {
+  padding: 9px; text-align: start; border-bottom: 1px solid var(--xm-line, #e0e7f0); min-width: 80px;
+}
+.competition-table-wrap td { overflow-wrap: anywhere; }
+.competition-product-identity { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.competition-product-cover {
+  position: relative; display: grid; place-items: center; flex: none; width: 56px; height: 56px;
+  border: 1px solid var(--xm-line, #dce5ef); border-radius: 6px; overflow: hidden;
+  background: var(--xm-page, #f5f7fb); color: var(--xm-muted, #64748b); font-size: 11px;
+}
+.competition-product-cover img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  background: var(--xm-card, #fff);
+}
+.competition-row-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 170px; }
+.competition-panel button[data-c-danger] {
+  background: var(--xm-card, #fff); color: var(--xm-danger, #ad3131);
+  border-color: currentColor; box-shadow: none;
+}
+.competition-panel button[data-c-danger]:hover { text-decoration: underline; }
+.competition-pool-product {
+  display: grid; justify-items: start; gap: 6px; margin-top: 12px; padding: 10px 12px;
+  border: 1px solid var(--xm-line, #dce5ef); border-radius: 8px; background: var(--xm-page, #f5f7fb);
+}
+.competition-pool-product > div:first-child, .competition-pool-product > p {
+  margin: 0; color: var(--xm-muted, #64748b); font-size: 12px;
+}
+.competition-binding-note { margin: 10px 0; overflow-wrap: anywhere; }
+.competition-chart { display: block; width: 100%; height: 250px; color: var(--xm-ink, #334155); }
+.competition-dialog {
+  box-sizing: border-box; width: min(660px, calc(100vw - 24px)); max-height: calc(100vh - 30px);
+  color: var(--xm-ink, #172b4d); background: var(--xm-card, #fff);
+  border: 1px solid var(--xm-line, #dce5ef); border-radius: 12px; padding: 18px;
+}
+.competition-dialog::backdrop { background: rgb(15 23 42 / 45%); }
+.competition-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-block: 12px; }
+.competition-fields label:has(textarea) { grid-column: 1 / -1; }
+.competition-fields .competition-check, .competition-check { display: flex; gap: 6px; align-items: center; }
+.competition-dialog [data-c-form-status] { white-space: pre-wrap; color: var(--xm-danger, #ad3131); }
+.competition-dialog [data-c-form-status]:empty { display: none; }
+@media (max-width: 640px) {
+  .competition-toolbar-actions { margin-inline-start: 0; }
+  .competition-fields { grid-template-columns: 1fr; }
+}
+.stores-tabs button[hidden] { display: none !important; }
