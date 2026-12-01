@@ -607,31 +607,41 @@ export async function replaceDayPunches(workDate, userIds, punches) {
   const day = mustDate(workDate, "日期");
   const ids = [...new Set(userIds.map((id) => clip(id, 64)).filter(Boolean))];
   if (dbMode() === "mysql") {
-    if (ids.length) {
-      await query(
-        `DELETE FROM hr_punches WHERE work_date = ? AND dingtalk_userid IN (${ids.map(() => "?").join(",")})`,
-        [day, ...ids]
-      );
-    }
-    for (const punch of punches) {
-      await query(
-        `INSERT INTO hr_punches
-          (person_id, dingtalk_userid, user_name, job_number, department, work_date, check_type, time_result, label, check_at, record_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          Number(punch.personId) || 0,
-          punch.dingtalkUserId,
-          punch.userName || "",
-          punch.jobNumber || "",
-          punch.department || "",
-          day,
-          punch.checkType,
-          punch.timeResult,
-          punch.label,
-          punch.checkAt,
-          punch.recordId || ""
-        ]
-      );
+    const connection = await (await getPool()).getConnection();
+    try {
+      await connection.beginTransaction();
+      if (ids.length) {
+        await connection.query(
+          `DELETE FROM hr_punches WHERE work_date = ? AND dingtalk_userid IN (${ids.map(() => "?").join(",")})`,
+          [day, ...ids]
+        );
+      }
+      for (const punch of punches) {
+        await connection.query(
+          `INSERT INTO hr_punches
+            (person_id, dingtalk_userid, user_name, job_number, department, work_date, check_type, time_result, label, check_at, record_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            Number(punch.personId) || 0,
+            punch.dingtalkUserId,
+            punch.userName || "",
+            punch.jobNumber || "",
+            punch.department || "",
+            day,
+            punch.checkType,
+            punch.timeResult,
+            punch.label,
+            punch.checkAt,
+            punch.recordId || ""
+          ]
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
     return listPunches({ date: day });
   }

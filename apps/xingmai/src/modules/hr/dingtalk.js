@@ -161,7 +161,7 @@ export function createDingClient({ env = process.env, fetchImpl = globalThis.fet
     for (let index = 0; index < userIds.length; index += 20) {
       const chunk = userIds.slice(index, index + 20);
       let offset = 0;
-      for (let page = 0; page < 20; page += 1) {
+      for (let page = 0; page < 100; page += 1) {
         const data = await postOapi("/topapi/attendance/getleavestatus", {
           userid_list: chunk.join(","),
           start_time: startMs,
@@ -170,8 +170,10 @@ export function createDingClient({ env = process.env, fetchImpl = globalThis.fet
           size: 20
         });
         const result = data.result || {};
-        rows.push(...(result.leave_status || []));
+        const entries = result.leave_status || [];
+        rows.push(...entries);
         if (!result.has_more) break;
+        if (!entries.length || page === 99) throw new Error("钉钉请假分页未完整返回，暂不覆盖记录");
         offset += 20;
       }
     }

@@ -1398,7 +1398,7 @@ export function startScheduler(client = createDingClient({ scheduled: true }), {
         await recordSync("effort-month", month, false, String(err.message || "上月奋斗时长没有覆盖").slice(0, 180));
       }
     }
-    await afterDaily?.({ today, client });
+    if (parts.hour >= 10) await afterDaily?.({ today, client });
   };
   let running = false;
   const check = () => {

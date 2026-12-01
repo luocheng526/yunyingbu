@@ -3,7 +3,7 @@ import { dbMode } from "../profile/auth.js";
 import { rosterTemplates } from "./roster-template.js";
 import { createDingClient, dingCallsEnabled, readDingEnv } from "./dingtalk.js";
 import { startDingStream } from "./stream.js";
-import { monthRecheckStatus, monthlyPunchDates, recheckInitialMonth, startMonthRecheck } from "./month-recheck.js";
+import { monthRecheckStatus, monthlyPunchDates, recheckPreviousMonth, startMonthRecheck } from "./month-recheck.js";
 import {
   archiveYesterday,
   canSeeHr,
@@ -498,7 +498,9 @@ export function shouldStartHrJobs() {
 
 if (shouldStartHrJobs()) {
   const client = createDingClient();
-  startScheduler(undefined, { afterDaily: recheckInitialMonth });
+  startScheduler(undefined, { afterDaily: (options) => {
+    if (dbMode() === "mysql") return recheckPreviousMonth(options);
+  } });
   startDingStream({ client });
 }
 
