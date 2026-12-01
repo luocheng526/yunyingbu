@@ -39,39 +39,68 @@
   const progress=(n,label='')=>`<span class="wc-small">${esc(label||n+'%')}</span><div class="wc-progress"><span style="width:${Math.max(0,Math.min(100,Number(n)||0))}%"></span></div>`;
   async function api(path,body,method='POST'){
     const res=await fetch('/api/work/'+path,{credentials:'same-origin',method:body===undefined?'GET':method,headers:body instanceof FormData?{}:{'Content-Type':'application/vnd.xm-work+json'},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
+    if(path==='center/daily'&&res.status===413)throw new Error('本次日报上传内容过大，请缩小图片或移除部分图片后重试');
     let data;try{data=await res.json();}catch{throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
   window.XmWorkCenter={permissionVersion:'catalog-2',mount(root){
-    const abort=new AbortController();let alive=true,data=null,tab='overview',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
-    const dashboardTabs=new Set(['overview','supervisors','statistics']);
+    const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
+    const hiddenTabs=new Set(['overview','people','supervisors','statistics']);
     const canOpenManagement=()=>Boolean(data?.canViewManagement)&&can('management');
     const dashboardAvailable=()=>can('overview')||canOpenManagement()||can('statistics');
     const tabBadgeLabels={tasks:'项任务待开始',reports:'份今日日报未提交'};
     let refreshingBadges=false;
-    let filters={from:'',to:'',team:'',person:'',role:'',department:'',shop:'',board:''},organizationOpen=false;let chartMode='bar',distributionMode='team',dailyMode='submitted';const drafts={},taskCache=new Map(),workCache=new Map(),dailyCache=new Map();
+    let filters={from:'',to:'',team:'',person:'',role:'',department:'',shop:'',board:''},organizationOpen=false;let chartMode='line',distributionMode='team',dailyMode='submitted',overviewTrend=null;const drafts={},taskCache=new Map(),workCache=new Map(),dailyCache=new Map();
     const can=(feature,right='enter')=>Boolean(data?.permissions?.['work.'+feature]?.[right]);
+    const isAssistant=()=>['运营助理','助理'].includes(data?.me?.role);
     const actionFeature={newWork:'records',newIssue:'records',writeDaily:'reports',publish:'publish',export:'export',notifications:'messages',readNotice:'messages',newTemplate:'settings',removeTemplate:'settings',reminderStatus:'settings'};
     const readActions=new Set(['export','notifications','reminderStatus']);
     function actionAllowed(action,id,kind){
+      if(isAssistant()&&(action==='publish'||action==='acceptance'||(['tab','taskView'].includes(action)&&id==='acceptance')))return false;
       if(action==='legacy')return can(id==='diarySettings'?'legacyDiary':'legacySettings');
-      if(action==='taskAction'){const f=['start','progress','submit'].includes(kind)?'execute':['approve','return','review'].includes(kind)?'acceptance':kind==='confirmTeam'?'settings':'publish';return can(f,'edit');}
+      if(action==='taskAction'){const execution=['start','progress','submit'].includes(kind);if(isAssistant()&&!execution)return false;const f=execution?'execute':['approve','return','review'].includes(kind)?'acceptance':kind==='confirmTeam'?'settings':'publish';return can(f,'edit');}
+      if(action==='assistantTasks')return isAssistant()&&can('tasks');
+      if(action==='assistantRecords')return isAssistant()&&can('reports');
       if(action==='tab'&&id==='overview')return dashboardAvailable();
+      if(action==='taskView')return can(id==='acceptance'?'acceptance':'tasks');
+      if(action==='tasks'||action==='tab'&&id==='tasks')return can('tasks')||can('acceptance');
+      if(action==='acceptance'||action==='tab'&&id==='acceptance')return can('acceptance');
       if(action==='export')return can('statistics')&&can('export');
       if(action==='overdue'||action==='completed')return can('tasks');
       const target=data?.tabs?.find(t=>t.tab===(action==='tab'?id:action));if(target)return can(target.id.slice(5));
       const feature=actionFeature[action];return !feature||can(feature,readActions.has(action)?'enter':'edit');
     }
     function applyPermissions(){root.querySelectorAll('[data-action]').forEach(el=>{if(!actionAllowed(el.dataset.action,el.dataset.id,el.dataset.kind)){el.hidden=true;el.style.display='none';}});if(tab==='settings'&&!can('settings','edit'))root.querySelectorAll('[data-wc-body] input,[data-wc-body] select,[data-wc-body] textarea,[data-wc-body] button[type="submit"]').forEach(el=>el.disabled=true);}
-    const deep=new URLSearchParams(location.search);if(deep.get('tab')==='taskMine'){tab='tasks';mode='mine';}if(deep.get('tab')==='reports'){tab='reports';const date=deep.get('date');if(/^\d{4}-\d{2}-\d{2}$/.test(date||''))filters.from=filters.to=date;}if(deep.get('tab')==='taskReview')tab='acceptance';if(deep.get('tab')==='taskPublish'){tab='tasks';mode='published';}
+    const deep=new URLSearchParams(location.search);if(deep.get('tab')==='taskMine'){tab='tasks';mode='mine';}if(['reports','people'].includes(deep.get('tab'))){tab='reports';const date=deep.get('date');if(/^\d{4}-\d{2}-\d{2}$/.test(date||''))filters.from=filters.to=date;}if(['taskReview','acceptance'].includes(deep.get('tab'))){tab='tasks';taskView='acceptance';}if(deep.get('tab')==='taskPublish'){tab='tasks';mode='published';}if(deep.get('tab')==='tasks'){tab='tasks';if(deep.get('view')==='acceptance')taskView='acceptance';}
     const notify=(message,error=false)=>{document.querySelectorAll('.wc-toast').forEach(n=>n.remove());const node=document.createElement('div');node.className='wc-toast'+(error?' error':'');node.textContent=message;node.setAttribute('role','status');document.body.appendChild(node);setTimeout(()=>node.remove(),5000);};
-    async function reload(){const id=++request;try{const next=await api('center?'+new URLSearchParams(Object.entries(filters).filter(([,v])=>v)));if(!alive||id!==request)return;data=next;filters.from=next.from;filters.to=next.to;paint();}catch(error){if(!alive)return;if(!data)root.innerHTML=`<main class="wc">${card('工作中心',`<div class="wc-error">${esc(error.message)}</div>`,btn('重新加载','refresh'))}</main>`;else notify(error.message,true);}}
+    async function reload({chartRows=null}={}){
+      const id=++request;
+      try{
+        const next=await api('center?'+new URLSearchParams(Object.entries(filters).filter(([,v])=>v)));
+        if(!alive||id!==request)return;
+        data=next;filters.from=next.from;filters.to=next.to;
+        overviewTrend=chartRows?{source:next,rows:chartRows}:null;
+        paint();
+        if(chartRows&&tab==='overview')root.querySelector('.wc-trend-day[aria-pressed="true"],[data-wc-trend-select]')?.focus({preventScroll:true});
+      }catch(error){
+        if(!alive||id!==request)return;
+        if(!data)root.innerHTML=`<main class="wc">${card('工作中心',`<div class="wc-error">${esc(error.message)}</div>`,btn('重新加载','refresh'))}</main>`;
+        else {
+          if(chartRows){filters.from=data.from;filters.to=data.to;}
+          notify(error.message,true);
+        }
+      }
+    }
     function paintTabBadges(){
       root.querySelectorAll('[data-wc-tab-count]').forEach(el=>{
-        const tab=el.dataset.wcTabCount,count=data.badges?.[tab]||0;
+        const tab=el.dataset.wcTabCount,ownCount=data.badges?.[tab]||0;
+        const acceptance=tab==='tasks'&&!isAssistant()?(data.badges?.acceptance||0):0;
+        const count=ownCount+acceptance;
+        const label=[ownCount&&ownCount+' '+tabBadgeLabels[tab],acceptance&&acceptance+' 项任务待你验收'].filter(Boolean).join('，');
         el.hidden=!count;
         el.textContent=count||'';
-        el.setAttribute('aria-label',count+' '+tabBadgeLabels[tab]);
+        el.title=label;
+        el.setAttribute('aria-label',label);
       });
     }
     async function refreshTabBadges(){
@@ -99,7 +128,7 @@
     function reminderSettings(s){return card('自动钉钉提醒',`<form data-form="reminders" class="wc-form">${select('任务到期、逾期及验收超时','taskReminders',[{id:'true',name:'开启'},{id:'false',name:'关闭'}],String(s.taskReminders),null)}${select('未提交日报提醒','dailyReminders',[{id:'true',name:'开启'},{id:'false',name:'关闭'}],String(s.dailyReminders),null)}${field('任务截止前提醒（分钟）','dueSoonMinutes','number',s.dueSoonMinutes,false,'min="1" max="1440" required')}${field('持续逾期 / 验收超时每日催办','repeatReminderAt','time',s.repeatReminderAt,false,'required')}<p class="wc-muted wc-field full">日报在上方设定的截止时间催交，仅提醒当天应报且未提交的人。任务逾期提醒执行人；待验收任务超过验收时限后提醒验收人。同一事项同一天不重复催办，发送失败自动重试。需先绑定员工钉钉。</p><div class="wc-actions wc-field full"><button class="wc-btn primary" type="submit">保存提醒规则</button>${btn('查看发送与绑定状态','reminderStatus')}</div></form>`);}
     async function showReminderStatus(){try{const r=await api('center/reminders');modal('钉钉提醒状态',`<p>已绑定 ${r.bound} / ${r.active} 人；未绑定 ${r.unbound.length} 人。</p><p class="wc-text">${esc(r.unbound.map(p=>p.name).join('、')||'人员均已绑定')}</p><p class="wc-muted">${esc(r.rule)}</p>${table(['提醒','接收人','状态','最近尝试'],r.recent.map(n=>[esc(n.title),esc(n.personName),esc(n.statusLabel),esc(when(n.lastAttemptAt||n.createdAt))]))}<p class="wc-muted">发送成功表示钉钉接口已受理，不代表对方已读。</p>`);}catch(e){notify(e.message,true);}}
     function modal(title,body){closeDialog();dialog=document.createElement('dialog');dialog.className='wc-dialog';dialog.innerHTML=`<div class="wc-dialog-head"><h2>${esc(title)}</h2>${btn('关闭','close')}</div><div class="wc-dialog-body"><div class="wc">${body}</div></div>`;root.appendChild(dialog);applyPermissions();dialog.addEventListener('cancel',()=>{if(legacyCleanup){legacyCleanup();legacyCleanup=null;}},{once:true});dialog.addEventListener('click',e=>{if(e.target===dialog)closeDialog();});dialog.showModal();dialog.querySelectorAll('form').forEach(form=>window.XmWorkRich.upgrade(form));}
-    function toolbar(organizationOnly=false,dashboard=false){
+    function toolbar(organizationOnly=false,dashboard=false,personal=false){
       const options=data.options;
       const teams=[...new Map(options.people.filter(p=>p.teamId).map(p=>[p.teamId,{id:p.teamId,name:p.teamName}])).values()];
       const fields=[
@@ -125,18 +154,18 @@
         <div class="wc-dash-filter-date">${dates}</div>
         <div class="wc-dash-period" role="group" aria-label="快捷日期">${period('今天','today',isToday)}${period('近7天','week',isWeek)}${extraDates}</div>
         <div class="wc-dash-filter-actions">
-          <details class="wc-dash-filter">
+          ${personal?'':`<details class="wc-dash-filter">
             <summary>筛选条件${activeFilters?` <span class="wc-dash-filter-count">${activeFilters}</span>`:''}</summary>
             <div class="wc-dash-filter-panel">${choices}<button class="wc-btn" type="submit">应用筛选</button></div>
-          </details>
+          </details>`}
           ${apply}
         </div>
       </form>`;
     }
     function teamTable(){return table(['管理团队 / 部门','成员','任务 / 子任务','到期完成','待验收','逾期','日报提交率'],data.teams.map(t=>[link(t.name,'team',t.id),t.members,`${t.metrics.roots} / ${t.metrics.children}`,`${t.metrics.completed} / ${t.metrics.due} ${progress(t.metrics.completionRate||0,percent(t.metrics.completionRate))}`,status(String(t.metrics.pending)),t.metrics.overdue?badge(t.metrics.overdue,'red'):'0',percent(t.reportRate)]));}
     function peopleTable(rows=data.people){return table(['员工','所属团队 / 店铺','任务','已完成','待验收','逾期','日报','操作'],rows.map(p=>[personCell(p),`<div>${esc(p.teamName)}</div><div class="wc-small">${esc(p.boardName)} · ${esc(p.department)}</div><div class="wc-small" title="${esc(p.visibleShops.join('、'))}">${esc(p.visibleShops.slice(0,2).join('、')||'暂未关联店铺')}${p.visibleShops.length>2?' 等'+p.visibleShops.length+'家':''}</div>`,p.received,p.metrics.completedEvents,p.metrics.pending,p.metrics.overdue?badge(p.metrics.overdue,'red'):'0',status(p.reportStatus),link('查看工作','person',p.id)]));}
-    function alerts(all=false) {
-      if(!data.alerts.length)return `<p class="wc-dash-no-alert">暂无异常提醒</p>`;
+    function alerts(all=false,limit=3) {
+      if(!data.alerts.length)return empty('暂无异常提醒');
       const rows=data.alerts.map(a=>{
         const action=a.type==='task'?'task':a.type==='person'?'person':'issue';
         const urgent=a.reason.includes('逾期')||a.type==='issue';
@@ -144,38 +173,48 @@
           <i aria-hidden="true"></i><span><strong>${esc(a.title)}</strong><small>${esc(a.reason)}</small></span><span class="wc-dash-alert-arrow" aria-hidden="true">›</span>
         </button></li>`;
       });
-      const visible=all?rows.length:3;
+      const visible=all?rows.length:limit;
       return `<ul class="wc-dash-alerts">${rows.slice(0,visible).join('')}</ul>`;
     }
-    function dashboardMetric(label,value,action,tone='') {
+    function dashboardMetric(label,value,action,tone='',id='') {
       const contents=`<span>${label}</span><strong>${value}</strong>`;
-      return action&&actionAllowed(action)
-        ? `<button type="button" class="wc-dash-metric ${tone}" data-action="${action}">${contents}</button>`
+      return action&&actionAllowed(action,id)
+        ? `<button type="button" class="wc-dash-metric ${tone}" data-action="${action}" ${id?`data-id="${id}"`:''}>${contents}</button>`
         : `<div class="wc-dash-metric ${tone}">${contents}</div>`;
     }
     function dashboardCount(label,value,action) {
       return actionAllowed(action)?link(label+' '+value,action):`<span>${label} <b>${value}</b></span>`;
     }
+    function overviewIcon(kind){
+      const paths={
+        task:'M3 7h18v13H3zM8 7V4h8v3M3 11a19 19 0 0 0 18 0M10 12h4',
+        done:'M21 12a9 9 0 1 1-5.3-8.2M8 11.5l3 3L21 5',
+        review:'M9 4H5v17h14V4h-4M9 3h6v4H9zM8.5 13l2 2 4-4',
+        late:'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+        daily:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'
+      };
+      return `<span class="wc-overview-icon wc-overview-icon-${kind}" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[kind]}"/></svg></span>`;
+    }
     function dashboardSummary(c) {
       return `<div class="wc-dash-kpis">
         <section class="wc-dash-tile">
-          ${dashboardMetric('独立任务',c.roots,'tasks')}
+          ${overviewIcon('task')}${dashboardMetric('独立任务',c.roots,'tasks')}
           <div class="wc-dash-tile-details"><span>子任务 <b>${c.children}</b></span>${dashboardCount('本期到期',c.due,'tasks')}</div>
         </section>
         <section class="wc-dash-tile">
-          ${dashboardMetric('本期到期 · 已验收完成',c.completed,'completed','green')}
-          <div class="wc-dash-tile-details"><span>任务完成率 <b>${percent(c.completionRate)}</b></span></div>
+          ${overviewIcon('done')}${dashboardMetric('已完成工作量',c.completedEvents,'completed')}
+          <div class="wc-dash-tile-details"><span>到期已验收 <b>${c.completed}</b></span><span>完成率 <b>${percent(c.completionRate)}</b></span></div>
         </section>
         <section class="wc-dash-tile">
-          ${dashboardMetric('待验收任务',c.pending,'acceptance','amber')}
+          ${overviewIcon('review')}${dashboardMetric('待验收任务',c.pending,'acceptance')}
           <div class="wc-dash-tile-details"><span>提交成果后待审核</span></div>
         </section>
         <section class="wc-dash-tile">
-          ${dashboardMetric('逾期任务',c.overdue,'overdue','red')}
+          ${overviewIcon('late')}${dashboardMetric('逾期任务',c.overdue,'overdue','red')}
           <div class="wc-dash-tile-details"><span>当前未验收完成</span></div>
         </section>
         <section class="wc-dash-tile">
-          ${dashboardMetric('日报已交 / 应交',`${c.reported} <small>/ ${c.should}</small>`,'reports')}
+          ${overviewIcon('daily')}${dashboardMetric('日报已交 / 应交',`${c.reported} <small>/ ${c.should}</small>`,'dashboardDetail','','daily')}
           <div class="wc-dash-tile-details"><span>未交 <b>${c.missing}</b></span><span>提交率 <b>${percent(c.reportRate)}</b></span></div>
         </section>
       </div>`;
@@ -191,18 +230,19 @@
       return link(label,'dashboardDetail',id);
     }
     function distribution(){
+      const total=data.people.length;
+      if(!total)return empty('当前范围暂无人员');
       const byTeam=distributionMode==='team';
       const groups=byTeam?data.teams:data.departments;
       const rows=groups.filter(group=>group.members>0);
       const assigned=rows.reduce((sum,group)=>sum+group.members,0);
-      const total=data.people.length;
       const other=total-assigned;
       if(other>0)rows.push({name:byTeam?'未归属团队':'其他',members:other});
       const colors=['#2677ed','#14a787','#e8a335','#8e70e0','#d75582','#8499b4'];
       let filled=0;
       const trends=rows.map((row,i)=>{
         const color=colors[i%colors.length];
-        const share=total?row.members/total*100:0;
+        const share=row.members/total*100;
         const arc=`${color} ${filled}% ${filled+share}%`;
         filled+=share;
         return {...row,color,share,arc};
@@ -213,9 +253,9 @@
           ?`<button type="button" class="wc-dist-row" data-action="dashboardScope" data-kind="${byTeam?'team':'board'}" data-id="${esc(r.id)}">${content}</button>`
           :`<span class="wc-dist-row">${content}</span>`}</li>`;
       }).join('');
-      const fill=trends.length?`conic-gradient(${trends.map(row=>row.arc).join(',')})`:'var(--wc-dash-field)';
+      const fill=`conic-gradient(${trends.map(row=>row.arc).join(',')})`;
       return `<div class="wc-compact-distribution"><div class="wc-donut" style="background:${fill}"><div><span>在职人员</span><strong>${total}</strong></div></div>
-        ${legend?`<ul>${legend}</ul>`:'<p class="wc-small">当前范围暂无人员</p>'}</div>`;
+        <ul>${legend}</ul></div>`;
     }
     function compactRankings(){
       const rows=data.teams.filter(t=>t.metrics.completionRate!=null)
@@ -228,28 +268,37 @@
     }
     function compactTasks(){
       const rows=[...data.tasks].filter(t=>!['已完成','已取消'].includes(t.state))
-        .sort((a,b)=>Number(b.overdue)-Number(a.overdue)||String(a.due_at).localeCompare(String(b.due_at))).slice(0,4);
+        .sort((a,b)=>Number(b.overdue)-Number(a.overdue)||String(a.due_at).localeCompare(String(b.due_at))).slice(0,2);
       return rows.length?`<ul class="wc-compact-list">${rows.map(t=>
         `<li><button type="button" data-action="task" data-id="${esc(t.id)}"><i class="wc-list-dot ${t.overdue?'urgent':''}" aria-hidden="true"></i>
           <span><strong>${esc(t.title)}</strong><small>${esc(t.assigneeName||'未分配')} · ${esc(when(t.due_at))}</small></span>
           ${status(t.overdue?'已逾期':t.state)}
         </button></li>`).join('')}</ul>`:empty('暂无待跟进任务');
     }
-    function compactDaily(){
-      const pending=dailyMode==='missing';
-      const rows=(pending?data.people.filter(p=>p.reportStatus==='未提交'):data.dailies.filter(r=>r.submittedAt&&r.date===filters.to)).slice(0,4);
-      return rows.length?`<ul class="wc-compact-list">${rows.map(row=>{
+    function compactDaily(mode,scrollable=false){
+      const pending=mode==='missing';
+      const rows=pending?data.people.filter(p=>p.reportStatus==='未提交'):data.dailies.filter(r=>r.submittedAt&&r.date===filters.to);
+      if(!rows.length)return empty(pending?'暂无未交人员':'暂无已交日报');
+      const scrollAttrs=scrollable?` aria-label="${pending?'未交人员名单':'已交人员名单'}"${rows.length>2?' tabindex="0"':''}`:'';
+      const list=`<ul class="wc-compact-list${scrollable?' wc-overview-daily-list':''}"${scrollAttrs}>${rows.map(row=>{
         const personName=pending?row.name:row.personName;
         return `<li><button type="button" data-action="${pending?'person':'daily'}" data-id="${esc(row.id)}">
           <span class="wc-avatar" aria-hidden="true">${esc(personName.slice(-2))}</span>
           <span><strong>${esc(personName)}</strong><small>${esc(row.teamName||'')}</small></span>
           ${status(pending?'未提交':row.late?'迟交':'已提交')}
         </button></li>`;
-      }).join('')}</ul>`:empty(pending?'暂无未交人员':'暂无已交日报');
+      }).join('')}</ul>`;
+      return scrollable?`<div>${list}${rows.length>2?`<p class="wc-overview-daily-count">共 ${rows.length} 人</p>`:''}</div>`:list;
     }
     function dashboardDetail(id){
       const summary=can('overview'),statistics=can('statistics'),management=canOpenManagement();
       if(id==='alerts'&&summary){modal('全部待办事项',alerts(true));return;}
+      if(id==='daily'&&summary){overviewDailyDetail('missing');return;}
+      if(id==='distribution'&&(summary||statistics||management)){
+        modal('人员分布',`<div class="wc-distribution-detail">${distribution()}</div>`);
+        dialog.setAttribute('aria-label','人员分布');
+        return;
+      }
       if(id==='teams'&&(summary||statistics||management)){
         const departments=management||(summary&&data.me.role==='总监');
         modal('部门与团队',`${departments?dashboardCard('部门工作情况',departmentTable(true)):''}${dashboardCard('团队执行情况',teamTable())}`);
@@ -262,7 +311,136 @@
       return `<div class="wc-compact-switch" role="group" aria-label="${label}">${choices.map(([id,text])=>
         `<button type="button" data-action="dashboardSwitch" data-kind="${kind}" data-id="${id}" aria-pressed="${id===selected}">${text}</button>`).join('')}</div>`;
     }
-    function overview(){
+    function overviewDailyDetail(mode){
+      modal('日报提交明细',`<section data-overview-daily><div class="wc-card-head"><span class="wc-muted">${esc(data.to)}</span>${dashboardSwitch('daily-detail','日报状态',[['submitted','已交'],['missing','未交']],mode)}</div>${compactDaily(mode)}<div class="wc-foot">${link('查看日报','tab','reports')}</div></section>`);
+      dialog.setAttribute('aria-label','日报提交明细');
+    }
+    function overviewFollowing(c){
+      const rows=`<div class="wc-overview-follow">
+        <section class="wc-overview-follow-daily">
+          <button type="button" class="wc-overview-daily-link" data-action="dashboardDetail" data-id="daily">
+            ${overviewIcon('daily')}<span><strong>日报提交跟进</strong><small>${c.reported} / ${c.should} 已交</small></span>${badge('未交 '+c.missing,c.missing?'orange':'green')}
+          </button>
+          <div class="wc-overview-follow-heading"><h3>日报提交</h3>${dashboardSwitch('daily','日报状态',[['submitted','已交'],['missing','未交']],dailyMode)}</div>
+          ${compactDaily(dailyMode,true)}
+        </section>
+        <section><div class="wc-overview-follow-heading"><h3>任务跟进</h3>${link('任务管理','tab','tasks')}</div>${compactTasks()}</section>
+        <section class="wc-compact-attention"><div class="wc-overview-follow-heading"><h3>待办事项 <span>${data.alerts.length}</span></h3>${data.alerts.length?compactLink('查看明细','alerts'):''}</div>${alerts(false,2)}</section>
+      </div>`;
+      return compactCard('待办与跟进',rows,'','wc-overview-inbox');
+    }
+    function workDate(){
+      return `<div class="wc-overview-date">${esc(data.from===data.to?data.to:data.from+' 至 '+data.to)}</div>`;
+    }
+    function workIntro(description,meta=''){
+      return `<header class="wc-overview-intro">
+        ${meta?'<div class="wc-overview-meta">'+meta+'</div>':''}
+        <h1>工作中心</h1>
+        ${description?`<p class="wc-overview-description">${esc(description)}</p>`:''}
+      </header>`;
+    }
+    const assistantStages=[
+      ['waiting','待处理','task'],
+      ['running','进行中','late'],
+      ['finished','已提交与完成','done']
+    ];
+    const assistantDueFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    function assistantDueLabel(value){
+      if(!value)return '';
+      const input=value.replace(' ','T');
+      const date=new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(input)?input:input+'+08:00');
+      if(!Number.isFinite(date.getTime()))return '';
+      const parts=Object.fromEntries(assistantDueFormat.formatToParts(date).map(part=>[part.type,part.value]));
+      return parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute;
+    }
+    function assistantTaskStage(task){
+      if(['待验收','已完成'].includes(task.state))return 'finished';
+      if(task.status==='已退回'||task.state==='待开始')return 'waiting';
+      if(task.state==='进行中')return 'running';
+      return '';
+    }
+    function assistantTaskState(task){
+      if(task.status==='已退回')return badge('需修改','orange');
+      if(task.state==='待验收')return badge('成果已提交','blue');
+      return status(task.state);
+    }
+    function assistantDaily(){
+      const daily=data.currentDaily;
+      const person=data.people.find(p=>p.id===data.me.id);
+      const required=person?.required||person?.reportStatus==='未提交';
+      let label='无需提交',tone='',detail=person?.reportReason||'所选日期没有日报要求';
+      let action=btn('写日报','writeDaily');
+      if(daily?.submittedAt){
+        label=daily.late?'已补交':'已提交';tone=daily.late?'orange':'green';
+        detail='提交于 '+when(daily.submittedAt);
+        action=btn('查看日报','daily','',`data-id="${esc(daily.id)}"`);
+      }else if(daily||required){
+        label=daily?'有草稿':'待提交';tone='orange';
+        detail=required&&data.settings.deadline?'截止 '+data.settings.deadline:'请填写所选日期的日报';
+        action=btn(daily?'继续填写':'写日报','writeDaily','primary');
+      }
+      return `<section class="wc-assistant-daily" aria-label="我的日报">
+        ${overviewIcon('daily')}<div><h2>我的日报</h2><small>${esc(data.to)} · ${esc(detail)}</small></div>
+        ${badge(label,tone)}${action}
+      </section>`;
+    }
+    function assistantRecords(){
+      const rows=data.works.filter(w=>w.personId===data.me.id)
+        .sort((a,b)=>b.date.localeCompare(a.date)||String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+      return `<section class="wc-assistant-panel wc-assistant-records">
+        <header><h2>自主工作记录 <small>${rows.length} 项</small></h2>${link('查看全部','assistantRecords','')}</header>
+        ${rows.length?`<ul>${rows.slice(0,3).map(w=>`<li>
+          <div>${link(w.title,'work',w.id)}${w.shopName?`<small>${esc(w.shopName)}</small>`:''}</div>
+          <time datetime="${esc(w.date)}">${esc(w.date.slice(5))}</time>
+        </li>`).join('')}</ul>`:`<div class="wc-assistant-empty">当前日期范围内暂无工作记录 ${btn('登记工作','newWork')}</div>`}
+      </section>`;
+    }
+    function assistantTaskRow(task){
+      const stage=assistantTaskStage(task);
+      const due=assistantDueLabel(task.due_at);
+      const belongsToMe=task.assignee===data.me.id;
+      const action=[task.shop_name,belongsToMe?'':'协作任务',stage==='finished'?'':due?'截止 '+due:'未设截止'].filter(Boolean).join(' · ');
+      const needsAttention=task.overdue&&stage!=='finished';
+      return `<li class="wc-assistant-task${needsAttention?' is-overdue':''}">
+        <div class="wc-assistant-task-content">
+          ${link(task.title,'task',task.id)}
+          ${action?`<small>${esc(action)}</small>`:''}
+          ${stage==='running'?`<div class="wc-assistant-progress">${progress(task.progress||0)}</div>`:''}
+        </div>
+        <div class="wc-assistant-task-status">${needsAttention?badge('已逾期','red'):''}${assistantTaskState(task)}</div>
+      </li>`;
+    }
+    function assistantOverviewPage(navigation){
+      const own=tasksForMode('all',true);
+      const grouped=Object.fromEntries(assistantStages.map(([key])=>[key,own.filter(t=>assistantTaskStage(t)===key)]));
+      const unfinished=[...grouped.waiting,...grouped.running].sort((a,b)=>
+        Number(Boolean(b.overdue))-Number(Boolean(a.overdue))||Number(b.status==='已退回')-Number(a.status==='已退回')||
+        String(a.due_at||'9999').localeCompare(String(b.due_at||'9999')));
+      const daily=can('reports')?assistantDaily():'';
+      const records=can('records')||can('reports')?assistantRecords():'';
+      const focus=`<div class="wc-assistant-focus">
+        <section class="wc-assistant-panel wc-assistant-priorities">
+          <header><h2>优先处理 <small>${unfinished.length} 项</small></h2>${link('查看我的任务','assistantTasks','all')}</header>
+          ${unfinished.length?`<ul>${unfinished.slice(0,5).map(assistantTaskRow).join('')}</ul>`:
+            `<div class="wc-assistant-empty">${overviewIcon('done')}<div><strong>暂无待处理任务</strong><small>待开始和进行中的任务会显示在这里。</small></div></div>`}
+        </section>
+        <div class="wc-assistant-side">${daily}${records}</div>
+      </div>`;
+      const metrics=`<div class="wc-assistant-summary" aria-label="个人任务概况">
+        ${[['waiting','待处理','task',grouped.waiting.length],['running','进行中','late',grouped.running.length],
+          ['overdue','已逾期','late',unfinished.filter(t=>t.overdue).length],['finished','已提交与完成','done',grouped.finished.length]].map(([key,label,icon,count])=>
+          `<div class="wc-assistant-metric wc-assistant-metric-${key}">
+            <div>${can('tasks')?link(label,'assistantTasks',key):`<span>${label}</span>`}<strong>${count}<small>项</small></strong></div>${overviewIcon(icon)}
+          </div>`).join('')}
+      </div>`;
+      return `<div class="wc-dashboard wc-compact-dashboard wc-assistant-page">
+        ${workIntro('处理个人待办、登记自主工作并提交日报。',`${workDate()}<div class="wc-compact-scope">个人视角</div>`)}
+        ${navigation}<div class="wc-dash-control-row wc-overview-tools">${toolbar(false,true,true)}${btn('刷新','refresh')}</div>
+        ${metrics}${focus}
+      </div>`;
+    }
+    function overview(navigation){
+      if(isAssistant())return assistantOverviewPage(navigation);
       const summary=can('overview'),statistics=can('statistics'),management=canOpenManagement();
       const execution=summary||statistics;
       const views=[
@@ -275,28 +453,72 @@
       const filtered=Object.entries(filters).some(([key,value])=>key!=='from'&&key!=='to'&&value);
       const scopeLabel=scope||(filtered?'当前筛选范围':data.me.role==='总监'?'全公司':'当前可见范围');
       return `<div class="wc-dashboard wc-compact-dashboard">
-        <div class="wc-compact-heading"><div><h1>工作总览</h1><div class="wc-compact-scope">当前视角 <strong>${esc(scopeLabel)}</strong>${filtered?link('清除筛选','dashboardScope',''):''}</div></div>
+        ${workIntro('查看待办事项，跟进任务进度和日报提交。',`${workDate()}
+          <div class="wc-compact-scope">当前视角 <strong>${esc(scopeLabel)}</strong>${filtered?link('清除筛选','dashboardScope',''):''}</div>`)}
+        ${navigation}
+        <div class="wc-dash-control-row wc-overview-tools">${toolbar(false,true)}
           <div class="wc-compact-heading-actions">${tools}${statistics&&can('export')?btn('导出 Excel','export'):''}${btn('刷新','refresh')}</div></div>
-        <div class="wc-dash-control-row">${toolbar(false,true)}</div>
         ${summary?dashboardSummary(data.counts):''}
-        <div class="wc-compact-grid wc-compact-grid-main">
-          ${statistics?`<section class="wc-card wc-compact-card wc-compact-chart">${chart()}</section>`:''}
-          ${execution||management?compactCard('人员分布',distribution(),dashboardSwitch('distribution','分布维度',[['team','团队'],['board','部门']],distributionMode),'wc-compact-distribution-card'):''}
-          ${summary?compactCard(`待办事项 <span>${data.alerts.length}</span>`,alerts(),data.alerts.length>3?compactLink('查看全部','alerts'):'','wc-compact-attention'):''}
-        </div>
-        <div class="wc-compact-grid wc-compact-grid-bottom">
-          ${execution||management?compactCard('团队到期完成率',compactRankings(),compactLink('查看全部','teams')):''}
-          ${execution?performanceCards(data.counts,summary,statistics):''}
-          ${summary?compactCard('任务跟进',compactTasks(),link('任务管理','tab','tasks')):''}
-          ${summary?compactCard('日报提交',dashboardSwitch('daily','日报状态',[['submitted','已交'],['missing','未交']],dailyMode)+compactDaily(),link('查看日报','tab','reports'),'wc-compact-daily'):''}
+        <div class="wc-overview-panels">
+          ${execution?`<div class="wc-overview-main-grid">
+            ${statistics?chart():''}
+            ${summary?overviewFollowing(data.counts):''}
+          </div>`:''}
+          <div class="wc-overview-insights">
+            ${compactCard('人员分布',distribution(),`<div class="wc-compact-card-actions">${compactLink('查看全部','distribution')}${dashboardSwitch('distribution','分布维度',[['team','团队'],['board','部门']],distributionMode)}</div>`,'wc-overview-distribution')}
+            ${compactCard('团队到期完成率',compactRankings(),compactLink('查看全部','teams'),'wc-overview-ranking')}
+            ${execution?performanceCards(data.counts,summary,statistics):''}
+          </div>
         </div>
       </div>`;
     }
-    function tasksForMode(){let rows=data.tasks;if(tab==='acceptance')rows=rows.filter(t=>mode==='all'?t.state==='待验收':mode==='processed'?(t.events||[]).some(e=>e.actor===data.me.id&&['检查通过','退回修改'].includes(e.action)):t.reviewer===data.me.id&&t.state==='待验收');else if(mode==='mine')rows=rows.filter(t=>t.assignee===data.me.id||(t.collaborators||[]).includes(data.me.id));else if(mode==='published')rows=rows.filter(t=>t.publisher===data.me.id);else if(mode==='overdue')rows=rows.filter(t=>t.overdue);else if(mode==='completed')rows=rows.filter(t=>t.state==='已完成');else if(mode==='pending')rows=rows.filter(t=>t.state==='待验收');if(search)rows=rows.filter(t=>[t.title,t.assigneeName,t.publisherName,t.shop_name,t.category].join(' ').toLowerCase().includes(search.toLowerCase()));return rows;}
+    function tasksForMode(filter=mode,ignoreSearch=false){
+      let rows=data.tasks;
+      if(isAssistant()){
+        rows=rows.filter(t=>t.assignee===data.me.id||(t.collaborators||[]).includes(data.me.id));
+        if(assistantStages.some(([key])=>key===filter))rows=rows.filter(t=>assistantTaskStage(t)===filter);
+        if(filter==='overdue')rows=rows.filter(t=>t.overdue&&['waiting','running'].includes(assistantTaskStage(t)));
+      }
+      if(taskView==='acceptance'){
+        rows=rows.filter(t=>filter==='processed'
+          ?(t.events||[]).some(e=>e.actor===data.me.id&&['检查通过','退回修改'].includes(e.action))
+          :t.state==='待验收'&&(filter==='all'||t.reviewer===data.me.id));
+      }else if(filter==='mine')rows=rows.filter(t=>t.assignee===data.me.id||(t.collaborators||[]).includes(data.me.id));
+      else if(filter==='published')rows=rows.filter(t=>t.publisher===data.me.id);
+      else if(filter==='overdue')rows=rows.filter(t=>t.overdue);
+      else if(filter==='completed')rows=rows.filter(t=>t.state==='已完成');
+      else if(filter==='pending')rows=rows.filter(t=>t.state==='待验收');
+      const query=ignoreSearch?'':search.toLowerCase();
+      return query?rows.filter(t=>[t.title,t.assigneeName,t.publisherName,t.shop_name,t.category].join(' ').toLowerCase().includes(query)):rows;
+    }
     function taskTable(rows){return table(['任务','负责人 / 团队','实际发布人','截止时间','进度','状态','操作'],rows.map(t=>[`<div class="wrap">${link(t.title,'task',t.id)}<div class="wc-small">${t.parent_id?'子任务 · ':''}${esc(t.category||'历史任务')}${t.shop_name?' · '+esc(t.shop_name):''}</div></div>`,`<div>${esc(t.assigneeName)}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,`<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,`<span>${esc(when(t.due_at))}</span>`,progress(t.progress||0),`<div class="wc-badges">${status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>`,link('查看详情','task',t.id)]));}
-    function tasks(){const modes=tab==='acceptance'?[['all','待验收'],['review','由我验收'],['processed','我已处理']]:[['all','全部可见'],['mine','我收到的'],['published','我发布的'],['pending','待验收'],['overdue','已逾期'],['completed','已完成']];const rows=tasksForMode(),size=12,max=Math.max(1,Math.ceil(rows.length/size));page=Math.min(page,max);return card(tab==='acceptance'?'任务验收中心':'任务管理',`<div class="wc-subtabs">${modes.map(([key,label])=>`<button class="${mode===key?'active':''}" data-action="mode" data-id="${key}">${label}</button>`).join('')}</div><form data-form="search" class="wc-toolbar"><input class="wc-search" name="search" aria-label="搜索任务" placeholder="搜索任务、人员或店铺" value="${esc(search)}"><button class="wc-btn" type="submit">搜索</button><span class="wc-small">${rows.length} 项任务 · 所有状态均保留操作历史</span></form>${taskTable(rows.slice((page-1)*size,page*size))}<div class="wc-foot"><span>第 ${page} / ${max} 页，共 ${rows.length} 项</span><div class="wc-actions">${btn('上一页','prev')}${btn('下一页','next')}</div></div>`,data.canPublish?btn('发布任务','publish','primary'):'');}
+    function tasks(){
+      const acceptance=taskView==='acceptance';
+      const modes=acceptance?[['all','待验收','review'],['review','由我验收','task'],['processed','我已处理','done']]
+        :isAssistant()?[['all','全部任务','task'],...assistantStages.map(([key,label,icon])=>[key,label,icon]),['overdue','已逾期','late']]
+        :[['all','全部可见','task'],['pending','待验收','review'],['overdue','已逾期','late'],['completed','已完成','done']];
+      const rows=tasksForMode(),size=12,max=Math.max(1,Math.ceil(rows.length/size));
+      page=Math.min(page,max);
+      const views=isAssistant()?'':`<nav class="wc-subtabs" aria-label="任务管理导航">${[['list','任务列表','tasks'],['acceptance','任务验收','acceptance']].filter(([, ,feature])=>can(feature)).map(([key,label])=>`
+        <button type="button" class="${taskView===key?'active':''}" data-action="taskView" data-id="${key}" aria-current="${taskView===key?'page':'false'}">${label}${key==='acceptance'&&data.counts.pending?' '+data.counts.pending:''}</button>`).join('')}</nav>`;
+      const metrics=`<div class="wc-task-metrics" role="group" aria-label="${acceptance?'验收状态筛选':'任务状态筛选'}">${modes.map(([key,label,icon])=>`
+        <button type="button" class="wc-task-metric" data-action="mode" data-id="${key}" aria-pressed="${mode===key}">
+          <span class="wc-task-metric-value"><span>${label}</span><strong>${key===mode?rows.length:tasksForMode(key).length}</strong></span>${overviewIcon(icon)}
+        </button>`).join('')}</div>`;
+      const personal=acceptance||isAssistant()?'':`<div class="wc-subtabs" role="group" aria-label="任务归属">${[['mine','我收到的'],['published','我发布的']].map(([key,label])=>
+        btn(label,'mode',mode===key?'active':'',`data-id="${key}" aria-pressed="${mode===key}"`)).join('')}</div>`;
+      return `${metrics}${compactCard(acceptance?'验收清单':'任务清单',`
+        <div class="wc-task-tools">${personal}
+          <form data-form="search" class="wc-toolbar">
+            <input class="wc-search" name="search" aria-label="搜索任务" placeholder="搜索任务、人员或店铺" value="${esc(search)}">
+            <button class="wc-btn" type="submit">搜索</button>
+          </form>
+        </div>
+        ${taskTable(rows.slice((page-1)*size,page*size))}
+        <div class="wc-foot"><span>第 ${page} / ${max} 页，共 ${rows.length} 项</span><div class="wc-actions">${btn('上一页','prev')}${btn('下一页','next')}</div></div>`,
+        views,'wc-work-sheet')}`;
+    }
     function timeline(rows){return rows.length?`<div class="wc-timeline">${rows.slice(0,100).map(e=>`<div class="wc-event"><div class="wc-small">${esc(when(e.at))} · ${esc(e.actor||'')}</div><b>${esc(e.action)}</b> ${e.taskId?link(e.title,'task',e.taskId):esc(e.title)}${e.note?`<p class="wc-muted">${esc(e.note)}</p>`:''}</div>`).join('')}</div>`:empty('这段时间暂无工作记录','系统操作会自动记录到时间线。');}
-    function people(){return card('人员工作明细',peopleTable())+card('工作时间线',timeline(data.timeline));}
     function departmentTable(centerMetrics=false){return table(['组织板块','在职人员','独立任务 / 子任务','已验收完成','待验收','当前逾期','日报 已交 / 应交'],(data.departments||[]).map(d=>[link(d.name,'board',d.id),d.members,d.metrics.roots+' / '+d.metrics.children,d.metrics.completedEvents,d.metrics.pending,d.metrics.overdue,d.reported+' / '+d.should]),centerMetrics);}
     function managementCards(hasExecutionTable) {
       const managers=(data.managers||[]).map(m=>[link(m.name,'person',m.id),m.members,m.teams,m.published,m.directorPublished,m.metrics.completedEvents,m.metrics.pending,m.metrics.overdue]);
@@ -315,39 +537,121 @@
     }
     function dailyTable(rows){return table(['工作日期','员工','团队','状态','提交时间','版本','操作'],rows.map(r=>[esc(r.date),esc(r.personName),esc(r.teamName),status(r.submittedAt?(r.late?'迟交':'已提交'):'草稿'),esc(when(r.submittedAt)),r.revision,link('查看日报','daily',r.id)]));}
     function workTable(rows){return table(['日期','员工','自主工作','店铺','成果','操作'],rows.map(w=>[esc(w.date),esc(w.personName),esc(w.title),esc(w.shopName||'—'),`<span title="${esc(w.result)}">${esc(w.result||'—')}</span>`,link('查看','work',w.id)]));}
-    function reports(){const current=data.currentDaily;return card('我的日报',`<div class="wc-statusline"><b>${esc(filters.to)}</b>${status(current?.submittedAt?(current.late?'迟交':'已提交'):'未提交')}<span class="wc-muted">任务 ${data.draft.tasks.length} 项 · 自主工作 ${data.draft.work.length} 项已自动关联</span></div><p class="wc-small">经理和主管日报包含管理范围日结；提交时保存当时的任务快照，修改保留版本。</p>`,btn('填写日报','writeDaily','primary')+btn('登记自主工作','newWork')+btn('店铺 / 部门填报','legacy','',`data-id="today"`))+card('日报提交情况',peopleTable())+card('日报与团队日结',dailyTable(data.dailies))+card('自主工作记录',workTable(data.works),btn('查看原有汇总','legacy','',`data-id="summary"`)+btn('原有待办事项','legacy','',`data-id="todo"`)+btn('原有提交情况','legacy','',`data-id="duty"`));}
+    function reportLegacyActions(){
+      return `<div class="wc-actions wc-report-legacy">${btn('查看原有汇总','legacy','',`data-id="summary"`)}${btn('原有待办事项','legacy','',`data-id="todo"`)}${btn('原有提交情况','legacy','',`data-id="duty"`)}</div>`;
+    }
+    function reports(){
+      if(isAssistant()){
+        const views=[['daily','我的日报'],['records','自主工作记录']];
+        const selected=reportView==='records'?'records':'daily';
+        const navigation=`<nav class="wc-subtabs" aria-label="汇报明细导航">${views.map(([id,label])=>
+          btn(label,'reportView',selected===id?'active':'',`data-id="${id}" aria-current="${selected===id?'page':'false'}"`)).join('')}</nav>`;
+        const rows=selected==='daily'?dailyTable(data.dailies.filter(r=>r.personId===data.me.id)):workTable(data.works.filter(w=>w.personId===data.me.id));
+        const legacy=can('legacySettings')?(selected==='records'?reportLegacyActions():btn('店铺 / 部门填报','legacy','',`data-id="today"`)):'';
+        return assistantDaily()+compactCard('个人汇报明细',rows+legacy,navigation,'wc-work-sheet');
+      }
+      const current=data.currentDaily,c=data.counts;
+      const state=current?.submittedAt?(current.late?'迟交':'已提交'):'未提交';
+      const personal=compactCard('我的日报',`
+        <div class="wc-report-facts"><span>工作日期 <b>${esc(filters.to)}</b></span><span>关联任务 <b>${data.draft.tasks.length} 项</b></span><span>自主工作 <b>${data.draft.work.length} 项</b></span></div>
+        <p class="wc-small">经理和主管日报包含管理范围日结；提交时保存当时的任务快照，修改保留版本。</p>
+        <div class="wc-actions">${btn('填写日报','writeDaily','primary')}${btn('登记自主工作','newWork')}${btn('店铺 / 部门填报','legacy','',`data-id="today"`)}</div>`,
+        status(state),'wc-work-sheet wc-report-self');
+      const submission=compactCard('日报提交进度',`
+        <div class="wc-report-totals">${[['应交',c.should],['已交',c.reported],['未交',c.missing]].map(([label,count])=>
+          `<div><span>${label}</span><strong>${count??0}</strong></div>`).join('')}</div>
+        <div class="wc-report-meter">${progress(c.reportRate,'提交率 '+percent(c.reportRate))}</div>`,
+        overviewIcon('daily'),'wc-work-sheet wc-report-progress');
+      const views=[['submission','日报提交情况'],['daily','日报与团队日结'],['records','自主工作记录']];
+      const navigation=`<nav class="wc-subtabs" aria-label="汇报明细导航">${views.map(([id,label])=>
+        btn(label,'reportView',reportView===id?'active':'',`data-id="${id}" aria-current="${reportView===id?'page':'false'}"`)).join('')}</nav>`;
+      const rows=reportView==='submission'?peopleTable():reportView==='daily'?dailyTable(data.dailies):workTable(data.works);
+      const legacy=reportView==='records'?reportLegacyActions():'';
+      return `<div class="wc-report-summary">${personal}${submission}</div>
+        ${compactCard('汇报明细',rows+legacy,navigation,'wc-work-sheet')}`;
+    }
     function issueTable(rows){return table(['问题','提出人','团队','状态','升级','操作'],rows.map(i=>[esc(i.title),esc(i.personName),esc(i.teamName),status(i.status),i.escalated?badge('上级协调','orange'):'—',link('查看处理','issue',i.id)]));}
+    const overviewTrendRows=()=>overviewTrend?.source===data&&overviewTrend.rows?.length?overviewTrend.rows:data.trend||[];
+    const daysBefore=(date,count)=>new Date(Date.parse(date)-count*86400000).toISOString().slice(0,10);
+    async function loadOverviewTrend(){
+      if(tab!=='overview'||!can('statistics')||data.from!==data.to||!data.trend?.length||overviewTrend?.source===data)return;
+      const since=daysBefore(data.today,6);
+      const to=data.to>=since&&data.to<=data.today?data.today:data.to;
+      const params=new URLSearchParams(Object.entries({...filters,from:daysBefore(to,6),to}).filter(([,value])=>value));
+      const active={source:data,rows:null};
+      const requestId=request;
+      overviewTrend=active;
+      try{
+        const result=await api('center?'+params);
+        if(!alive||requestId!==request||overviewTrend!==active||!result.trend?.length)return;
+        active.rows=result.trend;
+        const section=tab==='overview'&&root.querySelector('[data-wc-overview-chart]');
+        if(!section)return;
+        const focus=document.activeElement;
+        const focusSelector=section.contains(focus)&&(focus.dataset.mode?'[data-action="chartMode"][aria-pressed="true"]':focus.dataset.id?'.wc-trend-day[aria-pressed="true"]':'');
+        section.outerHTML=chart();
+        if(focusSelector)root.querySelector(focusSelector)?.focus({preventScroll:true});
+      }catch{
+        // Keep displaying the selected date if the historical data is unavailable.
+      }
+    }
+    async function selectOverviewDay(date){
+      if(tab!=='overview'||!can('statistics')||data.from===date&&data.to===date)return;
+      const rows=overviewTrendRows();
+      if(!rows.some(row=>row.date===date))return;
+      filters.from=filters.to=date;
+      await reload({chartRows:rows});
+    }
     function chart() {
-      const rows=data.trend;
-      const header=`<div class="wc-dash-chart-head"><div><h3>任务趋势</h3><span class="wc-dash-chart-sub">按日期查看新增与验收完成</span></div><div class="wc-dash-chart-tools"><div class="wc-dash-chart-legend">
-        <span><i></i>新增任务</span><span><i class="completed"></i>验收完成</span>
-      </div><div class="wc-dash-chart-switch">${btn('柱状图','chartMode',chartMode==='bar'?'is-selected':'','data-mode="bar" aria-pressed="'+(chartMode==='bar')+'"')}${btn('折线图','chartMode',chartMode==='line'?'is-selected':'','data-mode="line" aria-pressed="'+(chartMode==='line')+'"')}</div></div></div>`;
-      if(!rows.length)return `<div class="wc-dash-chart-body">${header}${empty('暂无趋势数据')}</div>`;
-      const max=Math.max(4,Math.ceil(Math.max(...rows.map(r=>Math.max(r.created,r.completed)))/4)*4);
-      const left=39,right=880,top=14,bottom=177;
-      const step=(right-left)/rows.length;
-      const x=i=>left+step*(i+.5);
-      const y=n=>bottom-(bottom-top)*n/max;
-      const axes=[0,1,2,3,4].map(i=>{
-        const value=i*max/4;
-        return `<path class="wc-dash-chart-grid" d="M${left} ${y(value)}H${right}"/><text x="${left-12}" y="${y(value)+4}" text-anchor="end">${value}</text>`;
-      }).join('');
-      const width=Math.min(28,step*.27);
-      const gap=Math.min(6,step*.085);
-      const bars=rows.map((row,i)=>['created','completed'].map((key,j)=>{
-        const value=row[key];
-        return `<rect class="wc-dash-bar ${key}" x="${x(i)+(j?gap/2:-width-gap/2)}" y="${y(value)}" width="${width}" height="${bottom-y(value)}" rx="${Math.min(3,width/4)}">
-          <title>${esc(row.date)} ${j?'验收完成':'新增任务'} ${value}</title></rect>`;
+      const rows=overviewTrendRows();
+      const switcher=[['line','折线图'],['bar','柱状图']].map(([mode,label])=>
+        btn(label,'chartMode',chartMode===mode?'is-selected':'',`data-mode="${mode}" aria-pressed="${chartMode===mode}"`)).join('');
+      const spanLabel=rows.length===7?(rows.at(-1).date===data.today?'近 7 天':'7 天'):'';
+      const header=`<div class="wc-dash-chart-head"><div class="wc-overview-chart-title"><h2>任务趋势</h2>${spanLabel?`<span>${spanLabel}</span>`:''}</div><div class="wc-dash-chart-tools">
+        <div class="wc-dash-chart-legend"><span><i></i>新增任务</span><span><i class="completed"></i>验收完成</span></div>
+        <div class="wc-dash-chart-switch">${switcher}</div></div></div>`;
+      const wrap=body=>`<section class="wc-card wc-compact-card wc-overview-chart" data-wc-overview-chart>${header}${body}</section>`;
+      if(!rows.length)return wrap(empty('当前范围暂无趋势数据'));
+      const max=Math.max(4,Math.ceil(Math.max(...rows.map(row=>Math.max(row.created,row.completed)))/4)*4);
+      const step=720/rows.length;
+      const x=i=>step*(i+.5);
+      const y=value=>144-value/max*144;
+      const ticks=Array.from({length:5},(_,i)=>max-i*max/4);
+      const selected=data.from===data.to?rows.find(row=>row.date===data.to):null;
+      const description=row=>`${row.date} · 新增 ${row.created} 项 · 验收完成 ${row.completed} 项`;
+      const columns=rows.length<=14;
+      const labelStep=Math.max(1,Math.ceil(rows.length/7));
+      const showLabel=i=>i===rows.length-1||i%labelStep===0&&i+labelStep<rows.length;
+      const guides=ticks.map(value=>`<line x1="0" y1="${y(value)}" x2="720" y2="${y(value)}" class="wc-overview-chart-grid"/>`).join('');
+      const bars=()=>rows.map((row,i)=>['created','completed'].map((key,j)=>{
+        const value=row[key],width=Math.min(24,step*.32);
+        return `<rect class="wc-dash-bar ${key}" x="${x(i)+(j?2:-width-2)}" y="${y(value)}" width="${width}" height="${144-y(value)}" rx="${Math.min(3,width/3)}"/>`;
       }).join('')).join('');
-      const lines=chartMode==='line'?['created','completed'].map((key,j)=>{const points=rows.map((row,i)=>`${x(i)},${y(row[key])}`).join(' ');return `<polyline class="wc-dash-line ${key}" points="${points}"/><g class="wc-dash-points ${key}">${rows.map((row,i)=>`<circle cx="${x(i)}" cy="${y(row[key])}" r="3"><title>${esc(row.date)} ${j?'验收完成':'新增任务'} ${row[key]}</title></circle>`).join('')}</g>`}).join(''):'';
-      const labelStep=Math.max(1,Math.ceil((rows.length-1)/7));
-      const labelIndices=rows.map((row,i)=>i).filter(i=>(i%labelStep===0&&i+labelStep<rows.length)||i===rows.length-1);
-      const labels=labelIndices.map((i,j)=>`<text class="${j%2&&j<labelIndices.length-1?'wc-dash-chart-date-secondary':''}" x="${x(i)}" y="201" text-anchor="middle">${esc(rows[i].date.slice(5))}</text>`).join('');
-      return `<div class="wc-dash-chart-body">${header}
-        <svg class="wc-chart wc-dash-chart" viewBox="0 0 900 211" role="img" aria-label="按创建和验收日期统计的任务趋势">
-          ${axes}${chartMode==='line'?lines:bars}${labels}
-        </svg>
-      </div>`;
+      const lines=()=>{
+        const curve=key=>rows.map((row,i)=>{
+          const point=`${x(i)} ${y(row[key])}`;
+          if(!i)return 'M'+point;
+          const mid=(x(i-1)+x(i))/2;
+          return `C${mid} ${y(rows[i-1][key])},${mid} ${y(row[key])},${point}`;
+        }).join(' ');
+        const created=curve('created');
+        return `<path class="wc-overview-chart-area" d="${created} L${x(rows.length-1)} 144 H${x(0)} Z"/>
+          <path class="wc-overview-chart-line created" d="${created}"/><path class="wc-overview-chart-line completed" d="${curve('completed')}"/>`;
+      };
+      const controls=columns?`<div class="wc-trend-days" style="--wc-trend-days:${rows.length}">${rows.map((row,i)=>{
+        const label=esc(description(row));
+        return `<button type="button" class="wc-trend-day" data-action="chartDate" data-id="${esc(row.date)}" aria-label="${label}" aria-pressed="${row===selected}" title="${label}"><i style="--wc-point:${row.created/max*100}%" aria-hidden="true"></i><i class="completed" style="--wc-point:${row.completed/max*100}%" aria-hidden="true"></i><span aria-hidden="true">${showLabel(i)?esc(row.date.slice(5)):''}</span></button>`;
+      }).join('')}</div>`:`<div class="wc-trend-wide-dates">${rows.map((row,i)=>showLabel(i)?`<span style="left:${x(i)/720*100}%">${esc(row.date.slice(5))}</span>`:'').join('')}</div>`;
+      const dateSelect=columns?'':`<select data-wc-trend-select aria-label="查看指定日期的任务">${opts(rows.map(row=>({id:row.date,name:description(row)})),selected?.date,'选择日期')}</select>`;
+      const period=selected?description(selected):rows[0].date+' 至 '+rows.at(-1).date;
+      const summary=!rows.some(row=>row.created||row.completed)?period+' · 暂无新增或验收完成':period;
+      return wrap(`<div class="wc-overview-plot">
+        <div class="wc-trend-axis" aria-hidden="true">${ticks.map(value=>`<span>${value}</span>`).join('')}</div>
+        <div class="wc-trend-graph"><svg aria-hidden="true" viewBox="0 0 720 144" preserveAspectRatio="none">
+          <defs><linearGradient id="wc-overview-trend-fill" x2="0" y2="1"><stop stop-color="var(--wc-dash-chart-new)" stop-opacity=".19"/><stop offset="1" stop-color="var(--wc-dash-chart-new)" stop-opacity=".018"/></linearGradient></defs>
+          ${guides}${chartMode==='bar'||rows.length===1?bars():lines()}
+        </svg>${controls}</div>
+      </div><div class="wc-trend-caption"><span>${esc(summary)}</span>${dateSelect}</div>`);
     }
     function performanceCards(c,summary,statistics) {
       const metrics=[
@@ -361,7 +665,7 @@
           ['本期验收工作量',c.completedEvents,'completed']
         ]:[])
       ];
-      return compactCard('执行指标',`<div class="wc-dash-rates">${metrics.map(([label,value,action])=>dashboardMetric(label,value,action)).join('')}</div>`);
+      return compactCard('执行指标',`<div class="wc-dash-rates">${metrics.map(([label,value,action])=>dashboardMetric(label,value,action)).join('')}</div>`,'','wc-overview-performance');
     }
     function analysisCards() {
       const byRole=data.options.roles.map(role=>({
@@ -405,21 +709,63 @@
         <div class="wc-field full"><button type="submit" class="wc-btn primary">保存规则</button></div>
       </form>`);
     }
-    function settingsPage(){const s=data.settings;return `${organizationSettings()}${reportPolicySettings(s)}${reminderSettings(s)}${card('任务分类与附件要求',`<form data-form="categories" class="wc-form">${field('任务分类（每行一个；删除代表停用，历史保留）','categories','textarea',s.categories.join('\n'),true)}${field('必须附成果文件的分类（每行一个）','requiredAttachmentCategories','textarea',s.requiredAttachmentCategories.join('\n'),true)}<button type="submit" class="wc-btn primary">保存分类</button></form>`)}${card('任务模板',table(['模板','分类','说明','操作'],(s.taskTemplates||[]).map((t,i)=>[esc(t.title),esc(t.category),esc(t.description)+imageCards(t.composerImages,'settings'),link('删除模板','removeTemplate',i)])),btn('新建模板','newTemplate'))}${card('岗位日报模板',`<form data-form="reportTemplates" class="wc-form">${data.options.roles.map(r=>field(r+'补充栏目（每行一个）','fields_'+r,'textarea',(s.reportFields[r]||[]).join('\n'))).join('')}<div class="wc-field full"><button class="wc-btn primary" type="submit">保存日报模板</button></div></form>`)}${card('原有工作设置',`<p class="wc-muted">已有部门事项模板、店铺填报项目与钉钉配置继续保留。</p>`,btn('部门模板','legacy','',`data-id="settings"`)+btn('店铺日报设置','legacy','',`data-id="diarySettings"`))}${card('设置操作日志',table(['时间','操作人','原因','详情'],(s.history||[]).slice().reverse().map((h,i)=>[esc(when(h.at)),esc(name(h.actor)),esc(h.reason),link('查看变更','audit',s.history.length-1-i)])))}`;}
+    function settingsPage(){
+      const s=data.settings;
+      const sections=[
+        ['policy','日报与提醒规则',reportPolicySettings(s)],
+        ['reminders','自动钉钉提醒',reminderSettings(s)],
+        ['organization','组织关系',organizationSettings()],
+        ['categories','任务分类与附件要求',card('任务分类与附件要求',`<form data-form="categories" class="wc-form">
+          ${field('任务分类（每行一个；删除代表停用，历史保留）','categories','textarea',s.categories.join('\n'),true)}
+          ${field('必须附成果文件的分类（每行一个）','requiredAttachmentCategories','textarea',s.requiredAttachmentCategories.join('\n'),true)}
+          <div class="wc-field full"><button type="submit" class="wc-btn primary">保存分类</button></div>
+        </form>`)],
+        ['task-templates','任务模板',card('任务模板',table(['模板','分类','说明','操作'],(s.taskTemplates||[]).map((t,i)=>
+          [esc(t.title),esc(t.category),esc(t.description)+imageCards(t.composerImages,'settings'),link('删除模板','removeTemplate',i)])),btn('新建模板','newTemplate'))],
+        ['report-templates','岗位日报模板',card('岗位日报模板',`<form data-form="reportTemplates" class="wc-form">
+          ${data.options.roles.map(r=>field(r+'补充栏目（每行一个）','fields_'+r,'textarea',(s.reportFields[r]||[]).join('\n'))).join('')}
+          <div class="wc-field full"><button class="wc-btn primary" type="submit">保存日报模板</button></div>
+        </form>`)],
+        ['legacy','原有工作设置',card('原有工作设置',`<p class="wc-muted">已有部门事项模板、店铺填报项目与钉钉配置继续保留。</p>`,
+          btn('部门模板','legacy','',`data-id="settings"`)+btn('店铺日报设置','legacy','',`data-id="diarySettings"`))],
+        ['history','设置操作日志',card('设置操作日志',table(['时间','操作人','原因','详情'],(s.history||[]).slice().reverse().map((h,i)=>
+          [esc(when(h.at)),esc(name(h.actor)),esc(h.reason),link('查看变更','audit',s.history.length-1-i)])))]
+      ];
+      return `<div class="wc-settings-layout">
+        <nav class="wc-card wc-work-sheet wc-settings-nav" aria-label="设置目录"><h2>设置目录</h2>
+          ${sections.map(([id,label])=>btn(label,'settingsJump','',`data-id="${id}" aria-controls="wc-settings-${id}"`)).join('')}
+        </nav>
+        <div class="wc-settings-sections">${sections.map(([id,,content])=>
+          `<div id="wc-settings-${id}" tabindex="-1">${content}</div>`).join('')}</div>
+      </div>`;
+    }
     function name(id){return data.options.people.find(p=>p.id===String(id))?.name||data.options.assignees.find(p=>p.id===String(id))?.name||String(id||'—');}
     function paint(){
       organizationOpen=root.querySelector('[data-organization-settings]')?.open??organizationOpen;
       const tabs=(data.tabs||[])
-        .filter(t=>!dashboardTabs.has(t.tab)&&can(t.id.slice(5))&&(t.tab!=='settings'||data.canManage))
-        .map(t=>[t.tab,t.name]);
+        .filter(t=>!hiddenTabs.has(t.tab)&&can(t.id.slice(5))&&(t.tab!=='settings'||data.canManage)&&(!isAssistant()||t.tab!=='acceptance'))
+        .map(t=>t.tab==='acceptance'?['tasks','任务管理']:t.tab==='tasks'&&isAssistant()?['tasks','我的任务']:[t.tab,t.name])
+        .filter(([id],index,rows)=>rows.findIndex(([key])=>key===id)===index);
       if(dashboardAvailable())tabs.unshift(['overview','工作总览']);
       if(!tabs.some(([id])=>id===tab))tab=tabs[0]?.[0]||'';
+      if(tab==='tasks'&&(isAssistant()&&(taskView==='acceptance'||mode==='published')||!can(taskView==='acceptance'?'acceptance':'tasks'))){taskView=can('tasks')?'list':'acceptance';mode='all';page=1;}
+      const tabsMarkup=tabs.map(([id,label])=>`<button data-action="tab" data-id="${id}" class="${tab===id?'active':''}" aria-current="${tab===id?'page':'false'}">${label}${tabBadgeLabels[id]?`<span class="wc-nav-count" data-wc-tab-count="${id}" hidden></span>`:''}</button>`).join('');
+      const actions=`<div class="wc-actions wc-page-actions">${badge(data.me.name+' · '+data.me.role,'blue')}${btn('消息 '+(data.notices.filter(n=>!n.readAt).length+data.alerts.length),'notifications')}${btn('登记工作','newWork',isAssistant()?'primary':'')}${isAssistant()?'':data.canPublish?btn('发布任务','publish','primary'):btn('写日报','writeDaily','primary')}</div>`;
+      const navigation=`<div class="wc-navigation-row"><nav class="wc-nav" aria-label="工作中心导航">${tabsMarkup}</nav>${actions}</div>`;
       const body=!tab?empty('尚未开放工作功能','请在组织中心配置工作中心的功能与操作权限。')
-        :tab==='overview'?overview():tab==='people'?people():tab==='tasks'||tab==='acceptance'?tasks():tab==='reports'?reports():settingsPage();
-      root.innerHTML=`<main class="wc${tab==='overview'?' wc-overview-page':''}"><header class="wc-head">${tab==='overview'?'':`<div><div class="wc-eyebrow">甄选未来 · WORK CENTER</div><h1>工作中心</h1><p class="wc-muted">${data.me.role==='总监'?'掌握全公司工作，覆盖各部门与团队。':'查看管理范围与个人任务，跟进工作结果。'}</p></div>`}<div class="wc-actions">${badge(data.me.name+' · '+data.me.role,'blue')}${btn('消息 '+(data.notices.filter(n=>!n.readAt).length+data.alerts.length),'notifications')}${btn('登记工作','newWork')}${data.canPublish?btn('发布任务','publish','primary'):btn('写日报','writeDaily','primary')}</div></header><nav class="wc-nav" aria-label="工作中心导航">${tabs.map(([id,label])=>`<button data-action="tab" data-id="${id}" class="${tab===id?'active':''}" aria-current="${tab===id?'page':'false'}">${label}${tabBadgeLabels[id]?`<span class="wc-nav-count" data-wc-tab-count="${id}" hidden></span>`:''}${id==='acceptance'&&data.counts.pending?' '+data.counts.pending:''}</button>`).join('')}</nav>${tab==='settings'||tab==='overview'||!tab?'':toolbar()}<div data-wc-body>${body}</div><footer class="wc-foot"><span>北京时间 · 数据来自组织、任务及工作记录</span>${tab==='overview'?'':btn('刷新数据','refresh')}</footer></main>`;
+        :tab==='overview'?overview(navigation):tab==='tasks'?tasks():tab==='reports'?reports():settingsPage();
+      const descriptions={tasks:isAssistant()?'查看个人任务并跟进执行进度。':'跟进任务进度、验收和逾期事项。',reports:'填写日报，查看提交情况和自主工作记录。',settings:'配置日报规则、提醒和任务模板。'};
+      const showFilters=tab==='tasks'||tab==='reports';
+      const pageBody=tab==='overview'?body:`<div class="wc-dashboard wc-compact-dashboard wc-work-stack">
+        ${workIntro(descriptions[tab],showFilters?workDate():'')}${navigation}
+        ${showFilters?`<div class="wc-dash-control-row wc-overview-tools">${toolbar(false,true,isAssistant())}</div>`:''}
+        <div class="wc-work-content">${body}</div>
+      </div>`;
+      root.innerHTML=`<main class="wc ${tab==='overview'?'wc-overview-page':'wc-work-page'}"><div data-wc-body>${pageBody}</div><footer class="wc-foot"><span>北京时间 · 数据来自组织、任务及工作记录</span>${tab==='overview'?'':btn('刷新数据','refresh')}</footer></main>`;
       root.querySelectorAll('form').forEach(form=>window.XmWorkRich.upgrade(form));
       applyPermissions();
       paintTabBadges();
+      void loadOverviewTrend();
     }
     function fileInput(label='其他附件（与正文图片合计最多 3 个、3 MB）'){return `<label class="wc-field full"><span>${label}</span><input type="file" name="files" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.txt,.csv,.xls,.xlsx,.doc,.docx,.ppt,.pptx,.zip"><small class="wc-small">任务说明、验收要求中可直接粘贴图片；这里添加其他附件。</small><div data-file-previews></div></label>`;}
     function formEnd(label='保存'){return `<div class="wc-field full"><div data-form-error role="alert"></div><div class="wc-actions"><button class="wc-btn primary" type="submit">${label}</button>${btn('取消','close')}</div></div></form>`;}
@@ -540,22 +886,59 @@ const start=filters.to===data.today?new Date(Date.now()+8*3600000).toISOString()
         return;
       }
       if(action==='dashboardDetail'){dashboardDetail(id);return;}
+      if(action==='chartDate'){await selectOverviewDay(id);return;}
       if(action==='dashboardSwitch'){
+        if(el.dataset.kind==='daily-detail'){
+          if(!can('overview'))return;
+          overviewDailyDetail(id==='missing'?'missing':'submitted');
+          dialog?.querySelector('[data-kind="daily-detail"][aria-pressed="true"]')?.focus({preventScroll:true});
+          return;
+        }
         if(el.dataset.kind==='distribution')distributionMode=id==='board'?'board':'team';
         else dailyMode=id==='missing'?'missing':'submitted';
         paint();
         root.querySelector('[data-action="dashboardSwitch"][data-kind="'+el.dataset.kind+'"][aria-pressed="true"]')?.focus({preventScroll:true});
         return;
       }
+      if(action==='settingsJump'){
+        const section=root.querySelector('#wc-settings-'+id);
+        section?.focus({preventScroll:true});
+        section?.scrollIntoView({block:'start'});
+        return;
+      }
+      if(action==='reportView'){
+        reportView=id;
+        paint();
+        root.querySelector('[data-action="reportView"][aria-current="page"]')?.focus({preventScroll:true});
+        return;
+      }
+      if(action==='assistantTasks'||action==='assistantRecords'){
+        closeDialog();
+        tab=action==='assistantTasks'?'tasks':'reports';
+        taskView='list';reportView=tab==='reports'?'records':'submission';mode=id||'all';page=1;search='';
+        paint();
+        root.querySelector('.wc-nav [aria-current="page"]')?.focus({preventScroll:true});
+        return;
+      }
       if(action==='dashboardScope'){
+        closeDialog();
         if(el.dataset.kind==='board'){filters.board=id;filters.team='';}
         else if(el.dataset.kind==='team')filters.team=id;
         else {for(const key of ['board','team','role','shop'])filters[key]='';}
         filters.person='';filters.department='';
         await reload();
         return;
-      }if(action==='tab'){closeDialog();tab=id;mode='all';page=1;search='';paint();return;}if(['overview','people','tasks','reports','acceptance'].includes(action)){tab=action;mode='all';page=1;paint();return;}if(['overdue','completed'].includes(action)){tab='tasks';mode=action;page=1;paint();return;}if(action==='today'||action==='week'){const end=data.today;filters.to=end;filters.from=action==='today'?end:new Date(Date.parse(end)-6*86400000).toISOString().slice(0,10);await reload();return;}if(action==='board'){closeDialog();filters.board=id;filters.team='';filters.person='';filters.department='';tab='people';await reload();return;}if(action==='team'){closeDialog();filters.team=id;tab='people';await reload();return;}if(action==='mode'){mode=id;page=1;paint();return;}if(action==='prev'||action==='next'){page=Math.max(1,page+(action==='prev'?-1:1));paint();return;}if(action==='task')await taskDetail(id);if(action==='person')await personDetail(id);if(action==='publish')publish();if(action==='taskAction')taskAction(id,el.dataset.kind);if(action==='writeDaily')writeDaily();if(action==='daily')dailyDetail(id);if(action==='newWork')newWork();if(action==='work'){const w=workCache.get(id)||data.works.find(w=>w.id===id);if(w?.personId===data.me.id&&can('records','edit'))newWork(w);else if(w)modal(w.title,`<p>${esc(w.personName)} · ${esc(w.date)}</p><h3>执行内容</h3><p class="wc-text">${esc(w.content)}</p><h3>工作成果</h3><p class="wc-text">${esc(w.result)}</p>${imageCards(w.composerImages,w.id)}`);}if(action==='newIssue')newIssue(id||'');if(action==='issue')issueDetail(id);if(action==='newTemplate')newTemplate();if(action==='removeTemplate'){const list=data.settings.taskTemplates.filter((_,i)=>i!==Number(id));await mutate('center/settings',{revision:data.settings.revision||0,taskTemplates:list,reason:'停用任务模板'},'PUT');}if(action==='audit'){const h=data.settings.history[Number(id)];modal('设置变更记录',`<p>${esc(when(h.at))} · ${esc(name(h.actor))}</p><p>${esc(h.reason)}</p>${imageCards(h.composerImages,'settings')}<h3>修改前</h3><pre class="wc-text">${esc(JSON.stringify(h.before,null,2))}</pre><h3>修改后</h3><pre class="wc-text">${esc(JSON.stringify(h.after,null,2))}</pre>`);}if(action==='reminderStatus')await showReminderStatus();if(action==='notifications')notifications();if(action==='readNotice')await mutate('center/notices/read',{id});if(action==='legacy')legacy(id);if(action==='file')await file(id);if(action==='export'){const a=document.createElement('a');a.href='/api/work/center/export?'+new URLSearchParams(filters);a.download='工作统计.xlsx';a.click();}}, {signal:abort.signal});
+      }
+      if(action==='board'||action==='team'){
+        closeDialog();
+        if(action==='board'){filters.board=id;filters.team='';filters.person='';filters.department='';}
+        else filters.team=id;
+        if(can('reports'))tab='reports';
+        await reload();
+        return;
+      }if(action==='taskView'){closeDialog();tab='tasks';taskView=id;mode='all';page=1;search='';paint();return;}if(action==='tab'){closeDialog();tab=id==='acceptance'?'tasks':id;taskView=id==='acceptance'?'acceptance':'list';mode='all';page=1;search='';paint();return;}if(['overview','tasks','reports','acceptance'].includes(action)){tab=action==='acceptance'?'tasks':action;taskView=action==='acceptance'?'acceptance':'list';mode='all';page=1;search='';paint();return;}if(['overdue','completed'].includes(action)){tab='tasks';taskView='list';mode=action;page=1;search='';paint();return;}if(action==='today'||action==='week'){const end=data.today;filters.to=end;filters.from=action==='today'?end:new Date(Date.parse(end)-6*86400000).toISOString().slice(0,10);await reload();return;}if(action==='mode'){mode=id;page=1;paint();root.querySelector('[data-action="mode"][aria-pressed="true"]')?.focus({preventScroll:true});return;}if(action==='prev'||action==='next'){page=Math.max(1,page+(action==='prev'?-1:1));paint();return;}if(action==='task')await taskDetail(id);if(action==='person')await personDetail(id);if(action==='publish')publish();if(action==='taskAction')taskAction(id,el.dataset.kind);if(action==='writeDaily')writeDaily();if(action==='daily')dailyDetail(id);if(action==='newWork')newWork();if(action==='work'){const w=workCache.get(id)||data.works.find(w=>w.id===id);if(w?.personId===data.me.id&&can('records','edit'))newWork(w);else if(w)modal(w.title,`<p>${esc(w.personName)} · ${esc(w.date)}</p><h3>执行内容</h3><p class="wc-text">${esc(w.content)}</p><h3>工作成果</h3><p class="wc-text">${esc(w.result)}</p>${imageCards(w.composerImages,w.id)}`);}if(action==='newIssue')newIssue(id||'');if(action==='issue')issueDetail(id);if(action==='newTemplate')newTemplate();if(action==='removeTemplate'){const list=data.settings.taskTemplates.filter((_,i)=>i!==Number(id));await mutate('center/settings',{revision:data.settings.revision||0,taskTemplates:list,reason:'停用任务模板'},'PUT');}if(action==='audit'){const h=data.settings.history[Number(id)];modal('设置变更记录',`<p>${esc(when(h.at))} · ${esc(name(h.actor))}</p><p>${esc(h.reason)}</p>${imageCards(h.composerImages,'settings')}<h3>修改前</h3><pre class="wc-text">${esc(JSON.stringify(h.before,null,2))}</pre><h3>修改后</h3><pre class="wc-text">${esc(JSON.stringify(h.after,null,2))}</pre>`);}if(action==='reminderStatus')await showReminderStatus();if(action==='notifications')notifications();if(action==='readNotice')await mutate('center/notices/read',{id});if(action==='legacy')legacy(id);if(action==='file')await file(id);if(action==='export'){const a=document.createElement('a');a.href='/api/work/center/export?'+new URLSearchParams(filters);a.download='工作统计.xlsx';a.click();}}, {signal:abort.signal});
     root.addEventListener('change',async e=>{
+      if(e.target.matches('[data-wc-trend-select]')){await selectOverviewDay(e.target.value);return;}
       if(!e.target.matches('[data-quick-range]')||!e.target.value)return;const end=data.today,value=e.target.value;let from=end,to=end;if(value==='yesterday')from=to=new Date(Date.parse(end)-86400000).toISOString().slice(0,10);if(value==='30days')from=new Date(Date.parse(end)-29*86400000).toISOString().slice(0,10);if(value==='month')from=end.slice(0,8)+'01';if(value==='lastmonth'){to=new Date(Date.parse(end.slice(0,8)+'01')-86400000).toISOString().slice(0,10);from=to.slice(0,8)+'01';}filters.from=from;filters.to=to;page=1;await reload();},{signal:abort.signal});
     root.addEventListener('submit',async e=>{const form=e.target.closest('[data-form]');if(!form)return;e.preventDefault();const kind=form.dataset.form,fd=new FormData(form),values=Object.fromEntries(fd),submitter=e.submitter;if(kind==='filter'){for(const key of Object.keys(filters))if(fd.has(key))filters[key]=values[key];page=1;await reload();return;}if(kind==='search'){search=values.search;page=1;paint();return;}const buttons=[...form.querySelectorAll('button[type=submit]')];buttons.forEach(b=>b.disabled=true);const error=form.querySelector('[data-form-error]');if(error)error.innerHTML='';try{let path,body,method='POST';if(kind==='publish'){path='tasks/publish';body={...values,id:form.dataset.key,parent_id:form.dataset.parent,collaborators:fd.getAll('collaborators')};delete body.files;delete body.template;}if(kind==='taskAction'){path='tasks/action';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision),action:form.dataset.kind,blocked:values.blocked==='true',links:String(values.links||'').split('\n').map(s=>s.trim()).filter(Boolean)};delete body.files;}if(kind==='daily'){path='center/daily';body={date:filters.to,revision:Number(form.dataset.revision),submit:submitter?.value==='submit',notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]))};}if(kind==='work'){path='center/work';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(kind==='issue'){path='center/issue';body={...values,taskId:form.dataset.task,escalated:values.escalated==='true'};}if(kind==='resolveIssue'){path='center/issue';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(['policy','categories','template','reportTemplates','reminders'].includes(kind)){path='center/settings';method='PUT';body={revision:data.settings.revision||0};if(kind==='reminders')Object.assign(body,{taskReminders:values.taskReminders==='true',dailyReminders:values.dailyReminders==='true',dueSoonMinutes:Number(values.dueSoonMinutes),repeatReminderAt:values.repeatReminderAt,reason:'调整自动钉钉提醒'});if(kind==='policy')Object.assign(body,{deadline:values.deadline,reviewHours:Number(values.reviewHours),staleHours:Number(values.staleHours),allowLate:values.allowLate==='true',reportRoles:fd.getAll('reportRoles'),weekdays:fd.getAll('weekdays').map(Number),restDays:values.restDays.split(/[,，\s]+/).filter(Boolean)});if(kind==='categories'){body.categories=values.categories.split('\n').map(s=>s.trim()).filter(Boolean);body.requiredAttachmentCategories=values.requiredAttachmentCategories.split('\n').map(s=>s.trim()).filter(Boolean);}if(kind==='template')body.taskTemplates=[...data.settings.taskTemplates,values];if(kind==='reportTemplates')body.reportFields=Object.fromEntries(Object.entries(values).map(([k,v])=>[k.replace('fields_',''),v.split('\n').map(s=>s.trim()).filter(Boolean)]));}
       if(form._wtComposerPayload&&kind!=='publish'){const images=form._wtComposerPayload();if(kind==='template')body.taskTemplates.at(-1).composerImages=images;else body.composerImages=images;}

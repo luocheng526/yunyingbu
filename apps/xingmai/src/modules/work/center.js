@@ -1,9 +1,9 @@
 import { WORK_FEATURES, workTaskActionFeature } from '../people/work-permissions.js';
 import { permissionsFor } from '../people/feature-policy.js';
-import { saveComposerImages, containsComposerImage } from './composer-images.js';
+import { saveComposerImages, containsComposerImage, DAILY_IMAGE_LIMIT } from './composer-images.js';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { access, canAssign, canEditTask, canReviewTask, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
+import { access, canAssign, canEditTask, canReviewTask, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
 import { visibleTasks } from './tasks.js';
 import { records, record, writeRecord, fault, copy, stamp, day, validDay } from './center-db.js';
 import { eligibility } from './center-reporting.js';
@@ -25,9 +25,10 @@ function range(query={}) {
 }
 async function navigationBadges(ctx,rows,today,report,absence) {
   const tasks=ctx.permissions.can('tasks')?rows.filter(t=>t.assignee===ctx.me.id&&t.status==='待执行').length:0;
-  if(!ctx.permissions.can('reports')||report?.submittedAt)return {tasks,reports:0};
+  const acceptance=ctx.permissions.can('acceptance')?rows.filter(t=>t.reviewer===ctx.me.id&&t.status==='待检查').length:0;
+  if(!ctx.permissions.can('reports')||report?.submittedAt)return {tasks,acceptance,reports:0};
   const obligations=absence??await eligibility(ctx,today,[ctx.me]);
-  return {tasks,reports:obligations.get(ctx.me.id)?.required?1:0};
+  return {tasks,acceptance,reports:obligations.get(ctx.me.id)?.required?1:0};
 }
 export async function centerBadges(user) {
   const today=day(),{ctx,rows}=await visibleTasks(user);
@@ -36,6 +37,13 @@ export async function centerBadges(user) {
 }
 function visibleRecord(ctx,r) {
   return recordVisible(ctx,r);
+}
+function dailyForViewer(ctx,report) {
+  if(visibleRecord(ctx,report))return report;
+  if(!report.submittedAt||!ctx.permissions.can('reports'))return null;
+  const assistant=ctx.byId.get(report.personId);
+  if(!isDirectAssistant(ctx,assistant)||report.teamId!==assistant.teamId)return null;
+  return {...report,history:(report.history||[]).filter(version=>version.submittedAt&&version.teamId===report.teamId)};
 }
 function personSnapshot(p) {return {personId:p.id,personName:p.name,role:p.role,teamId:p.teamId,teamName:p.teamName,supervisorId:p.supervisorId,...scopeSnapshot(p)};}
 function actionOptions(ctx,t) {
@@ -96,7 +104,7 @@ export async function centerData(user,query={}) {
   tasks=tasks.filter(t=>relevant(t));
   const filteredPeople=ctx.visiblePeople.filter(p=>(!query.team||p.teamId===query.team)&&(!query.person||p.id===query.person)&&(!query.role||p.role===query.role)&&(!query.department||p.department===query.department)&&(!query.board||p.board===query.board)&&(!query.shop||p.visibleShops.includes(ctx.bundle.shops.find(s=>String(s.id)===query.shop)?.name)));
   const recordMatches=r=>(!query.team||r.teamId===query.team)&&(!query.person||r.personId===query.person)&&(!query.role||normalizedRole(r.role||ctx.byId.get(r.personId)?.role)===query.role)&&(!query.department||(r.department||ctx.byId.get(r.personId)?.department)===query.department)&&(!query.board||(r.board||ctx.byId.get(r.personId)?.board)===query.board)&&(!query.shop||r.shopId===query.shop||r.snapshot?.tasks?.some(t=>t.shopId===query.shop)||r.taskId&&tasks.some(t=>t.id===r.taskId&&t.shop_id===query.shop));
-  const visibleDaily=daily.filter(r=>visibleRecord(ctx,r)&&recordMatches(r)&&r.date>=from&&r.date<=to);
+  const visibleDaily=daily.filter(r=>recordMatches(r)&&r.date>=from&&r.date<=to).map(r=>dailyForViewer(ctx,r)).filter(Boolean);
   const visibleWork=works.filter(r=>visibleRecord(ctx,r)&&recordMatches(r)&&r.date>=from&&r.date<=to);
   const visibleIssues=issues.filter(r=>visibleRecord(ctx,r)&&recordMatches(r)&&r.date<=to);
   const people=filteredPeople.map(p=>{
@@ -171,7 +179,8 @@ export async function saveDaily(user,input) {
   const snapshot=await dailyDraft(ctx,rows,date,workRows,dailyRows,issueRows);
   if(submit&&snapshot.team) {const me=snapshot.team.members.find(p=>p.id===ctx.me.id);if(me)me.submitted=true;}
   const history=copy(previous?.history||[]);if(previous)history.push({...previous,history:undefined});
-  return writeRecord('daily',id,{...personSnapshot(ctx.me),date,notes,composerImages:await saveComposerImages(input.composerImages,Object.keys(notes),previous?.composerImages,ctx.me.id),snapshot,createdAt:previous?.createdAt||now,
+  const composerImages=await saveComposerImages(input.composerImages,Object.keys(notes),previous?.composerImages,ctx.me.id,DAILY_IMAGE_LIMIT);
+  return writeRecord('daily',id,{...personSnapshot(ctx.me),date,notes,composerImages,snapshot,createdAt:previous?.createdAt||now,
     submittedAt:previous?.submittedAt||(submit?now:null),late:previous?.submittedAt?previous.late:submit&&late,
     lastSubmittedAt:submit?now:previous?.lastSubmittedAt||null,history},revision);
 }
@@ -204,15 +213,15 @@ export async function saveSettings(user,input) {
   const ctx=await access(user);if(!ctx.director)fault('只有总监可以修改工作中心全局设置',403);
   if(['roleOverrides','teamOverrides','reportingOverrides'].some(key=>Object.hasOwn(input,key)))fault('人员角色和汇报关系请在组织中心维护');
   if(Object.hasOwn(input,'collaborations'))fault('派单范围由组织中心的上下级关系决定');
-  const next=copy(ctx.config),allowed=['categories','taskTemplates','reportRoles','reportMembers','weekdays','restDays','deadline','allowLate','reviewHours','staleHours','requiredAttachmentCategories','reportFields','taskReminders','dailyReminders','dueSoonMinutes','repeatReminderAt'];
+  const next=copy(ctx.config),allowed=['categories','taskTemplates','reportRoles','weekdays','restDays','deadline','allowLate','reviewHours','staleHours','requiredAttachmentCategories','reportFields','taskReminders','dailyReminders','dueSoonMinutes','repeatReminderAt'];
   for(const key of allowed)if(Object.hasOwn(input,key))next[key]=copy(input[key]);
   if(!next.reportFields||typeof next.reportFields!=='object'||Array.isArray(next.reportFields))fault('日报模板格式不合法');
-  for(const key of ['reportRoles','reportMembers','requiredAttachmentCategories','taskTemplates'])if(!Array.isArray(next[key]))fault('设置格式不合法：'+key);
+  for(const key of ['reportRoles','requiredAttachmentCategories','taskTemplates'])if(!Array.isArray(next[key]))fault('设置格式不合法：'+key);
   if(typeof next.taskReminders!=='boolean'||typeof next.dailyReminders!=='boolean')fault('提醒开关不合法');
   if(!Number.isInteger(next.dueSoonMinutes)||next.dueSoonMinutes<1||next.dueSoonMinutes>1440)fault('到期前提醒应为 1～1440 分钟');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.repeatReminderAt))fault('每日催办时间不合法');
   if(typeof next.allowLate!=='boolean')fault('补交设置不合法');
-  if(next.reportRoles.some(r=>![...WORK_ROLES,'助理'].includes(r))||next.reportMembers.some(id=>!ctx.byId.has(String(id))))fault('日报人员或角色不合法');
+  if(next.reportRoles.some(r=>![...WORK_ROLES,'助理'].includes(r)))fault('日报岗位不合法');
   if(next.requiredAttachmentCategories.some(c=>!next.categories?.includes(c)))fault('必传附件分类应属于任务分类');
   for(const fields of Object.values(next.reportFields))if(!Array.isArray(fields)||fields.length>30||fields.some(f=>typeof f!=='string'||!f.trim()||f.length>80))fault('日报字段不合法');
   if(next.taskTemplates.length>100||next.taskTemplates.some(t=>!t||typeof t!=='object'||typeof t.title!=='string'||!t.title.trim()||t.title.length>200||['description','criteria'].some(k=>t[k]!=null&&(typeof t[k]!=='string'||t[k].length>4000))))fault('任务模板不合法');
@@ -230,7 +239,11 @@ export async function readComposerImage(user,id,parentId,taskId) {
   const ctx=await access(user);let parent;
   if(taskId) { const {rows}=await visibleTasks(user);parent=rows.find(t=>t.id===taskId); }
   else if(parentId==='settings') parent=ctx.director?ctx.config:{taskTemplates:ctx.config.taskTemplates};
-  else {parent=await record(String(parentId||''));if(!parent||!['work','daily','issue'].includes(parent.kind)||!visibleRecord(ctx,parent))parent=null;}
+  else {
+    const candidate=await record(String(parentId||''));
+    if(candidate?.kind==='daily')parent=dailyForViewer(ctx,candidate);
+    else if(['work','issue'].includes(candidate?.kind)&&visibleRecord(ctx,candidate))parent=candidate;
+  }
   if(!parent||!containsComposerImage(parent,id))fault('没有这张图片',404);
   const image=await record(id);if(image?.kind!=='compose-image')fault('没有这张图片',404);
   return image;
