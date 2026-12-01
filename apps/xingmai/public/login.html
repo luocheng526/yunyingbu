@@ -155,6 +155,13 @@
           <p class="hint">演示账号 luocheng / ChangeMe123!</p>
         </form>
 
+        <section class="login-card" data-security-notice aria-labelledby="login-security-title" hidden>
+          <h1 id="login-security-title" tabindex="-1">异地登录提醒</h1>
+          <p class="login-lead" data-security-detail></p>
+          <button class="submit" type="button" data-security-continue>继续进入</button>
+          <div class="login-security-actions"><a class="forgot" href="/me?tab=devices">查看登录设备</a></div>
+        </section>
+
         <p class="login-foot">
           <span>数据 · 运营 · 组织 · 人才 · 增长</span>
           <small>DATA · OPERATION · ORGANIZATION · TALENT · GROWTH</small>
@@ -184,6 +191,8 @@
         var verificationBack = document.querySelector("[data-verification-back]");
         var resend = document.querySelector("[data-verification-resend]");
         var loginCode = document.getElementById("login-code");
+        var securityNotice = document.querySelector("[data-security-notice]");
+        var securityContinue = document.querySelector("[data-security-continue]");
         var challengeId = "";
 
         function applyTheme(theme) {
@@ -280,7 +289,17 @@
             if (remember.checked) localStorage.setItem(KEY, username.value.trim());
             else localStorage.removeItem(KEY);
             var back = location.pathname + location.search;
-            window.location.replace(back.indexOf("/work") === 0 ? back : (data.user && data.user.home) || "/data");
+            var next = back.indexOf("/work") === 0 ? back : (data.user && data.user.home) || "/data";
+            if (data.securityNotice) {
+              securityNotice.querySelector("[data-security-detail]").textContent =
+                data.securityNotice.time + "　" + data.securityNotice.detail;
+              securityContinue.onclick = function () { window.location.replace(next); };
+              form.hidden = true;
+              securityNotice.hidden = false;
+              securityNotice.querySelector("h1").focus();
+              return;
+            }
+            window.location.replace(next);
           } catch (err) {
             error.textContent = err.message || "连不上服务器。请确认地址是 https://zx.xingmaierp.cc/login。";
             error.hidden = false;

@@ -380,6 +380,21 @@ body {
   display: grid;
 }
 
+.login-card[hidden] {
+  display: none;
+}
+
+[data-security-detail] {
+  color: var(--login-ink);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.login-security-actions {
+  margin-top: 16px;
+  text-align: center;
+}
+
 .login-card h1 {
   margin: 0 0 10px;
   font-size: clamp(28px, 2.05vw, 36px);
