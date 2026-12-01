@@ -840,6 +840,12 @@ async function sendCorpCard(userid, title, markdown, url, button, card = null) {
       url: url || WORK_URL, button: button || '去处理' }) }
   });
   if (!accepted?.task_id) throw dingFail("工作通知未返回受理编号");
+  return accepted.task_id;
+}
+
+export function sendPrivateWorkNotice(userid, title, markdown, url, button) {
+  if (!userid) throw dingFail("员工尚未绑定钉钉");
+  return sendCorpCard(userid, title, markdown, url, button);
 }
 
 export async function sendTaskNotice(userid, title, markdown, url, button = "去处理", name = "", card = null) {
