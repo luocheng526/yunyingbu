@@ -1326,7 +1326,7 @@ function clockView(root, data) {
   const month = data.month || today.slice(0, 7);
   const end = clockMonthEnd(month, today);
   const days = Array.from({ length: Number(end.slice(8)) }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
-  const roster = (data.staff || []).filter((person) => person && person.status !== "离职");
+  const roster = (data.staff || []).filter((person) => person && person.status !== "离职" && !person.externalAttendance);
   const byId = Object.create(null);
   const byOrgId = Object.create(null);
   roster.forEach((person) => {

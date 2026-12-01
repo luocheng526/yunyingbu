@@ -5,6 +5,8 @@ import { canonicalDepartment, matchOrganization, organizationPatch, readOrganiza
 export const HR_TABS = ["数据看板", "奋斗时长", "招聘管理", "员工管理", "考勤管理", "薪酬绩效", "培训发展", "组织架构"];
 export const GENDERS = ["男", "女"];
 export const STAFF_STATUSES = ["在职", "离职"];
+// 26 翁琴、27 陈莉、29 邓俊洪的考勤由其他系统负责。
+const externalAttendanceOrgIds = new Set([26, 27, 29]);
 export const INTERVIEW_RESULTS = ["待定", "通过", "未通过", "未到场"];
 export const TALENT_STAGES = ["储备", "面试中", "已入职", "已淘汰"];
 
@@ -1641,6 +1643,23 @@ async function readStaffRows() {
   return memory.staff.map((row) => ({ ...row }));
 }
 
+function usesExternalAttendance(orgPersonId) {
+  return externalAttendanceOrgIds.has(Number(orgPersonId));
+}
+
+export async function readAttendanceScope() {
+  const [links, staff] = await Promise.all([listLinks(), readStaffRows()]);
+  const excludedUsers = new Set([
+    ...links.filter((row) => usesExternalAttendance(row.personId)).map((row) => row.dingtalkUserId),
+    ...staff.filter((row) => usesExternalAttendance(row.orgPersonId)).map((row) => row.dingtalkUserId)
+  ].filter(Boolean));
+  return {
+    links,
+    includes: ({ personId, dingtalkUserId, userId }) =>
+      !usesExternalAttendance(personId) && !excludedUsers.has(dingtalkUserId || userId)
+  };
+}
+
 function sortStaff(rows) {
   return rows
     .slice()
@@ -1687,7 +1706,9 @@ export async function listStaff({ status = "" } = {}) {
   const picked = clip(status, 16);
   if (picked && !STAFF_STATUSES.includes(picked)) throw bad("状态不正确");
   return withStaffRoster((rows, people) => {
-    const staff = currentStaff(rows, people);
+    const staff = currentStaff(rows, people).map((row) => ({
+      ...row, externalAttendance: usesExternalAttendance(row.orgPersonId)
+    }));
     return sortStaff(picked ? staff.filter((row) => row.status === picked) : staff);
   });
 }
@@ -2296,20 +2317,21 @@ export function buildHrHome({
 export async function readHrHome({ range = "30", today, hour, viewer = "" } = {}) {
   const clock = homeToday();
   const day = today || clock.today;
-  const [staff, punches, leaves, users, recruits, interviews, effort] = await Promise.all([
+  const [staff, punches, leaves, users, recruits, interviews, effort, scope] = await Promise.all([
     listStaff(),
     listPunches({ from: shiftDate(day, -6), to: day }),
     listLeaves({ date: day }),
     listDingUsers(),
     listRecruits({ month: day.slice(0, 7) }),
     listInterviews(),
-    readEffortMonth(day.slice(0, 7)).catch(() => null)
+    readEffortMonth(day.slice(0, 7)).catch(() => null),
+    readAttendanceScope()
   ]);
   return buildHrHome({
     staff,
-    punches,
-    leaves,
-    users,
+    punches: punches.filter(scope.includes),
+    leaves: leaves.filter(scope.includes),
+    users: users.filter(scope.includes),
     recruits,
     interviews,
     effort: effort?.report || null,

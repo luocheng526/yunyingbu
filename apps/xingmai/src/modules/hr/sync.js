@@ -9,6 +9,7 @@ import {
   listPunches,
   listStaff,
   markLatePunches,
+  readAttendanceScope,
   readBoardPunches,
   readBoardStamp,
   readEffortMonth,
@@ -899,12 +900,12 @@ export async function pullDay(workDate, { client = createDingClient(), userIds =
   if (!client.configured()) {
     return { configured: false, punches: [] };
   }
+  const scope = await readAttendanceScope();
   let directory = await listDingUsers();
   if (!directory.length) directory = await refreshDirectory(client);
-  const links = await listLinks();
-  const personByUser = new Map(links.map((link) => [link.dingtalkUserId, link.personId]));
+  const personByUser = new Map(scope.links.map((link) => [link.dingtalkUserId, link.personId]));
   const usersById = new Map(directory.map((user) => [user.userId, { ...user, personId: personByUser.get(user.userId) || 0 }]));
-  const chosen = userIds ? directory.filter((user) => userIds.includes(user.userId)) : directory;
+  const chosen = directory.filter((user) => scope.includes(user) && (!userIds || userIds.includes(user.userId)));
   const ids = chosen.map((user) => user.userId);
   if (!ids.length) {
     if (!directory.length) {
@@ -914,7 +915,7 @@ export async function pullDay(workDate, { client = createDingClient(), userIds =
   }
   const records = await client.listAttendance(ids, workDate);
   if (historical) {
-    const savedPunches = await listPunches({ date: workDate });
+    const savedPunches = (await listPunches({ date: workDate })).filter(scope.includes);
     if (savedPunches.length && !records.length) throw new Error("钉钉返回空结果，保留原打卡记录");
     for (const row of savedPunches) {
       const user = usersById.get(row.dingtalkUserId);
@@ -925,7 +926,7 @@ export async function pullDay(workDate, { client = createDingClient(), userIds =
       });
     }
   }
-  const punches = punchesFromDing(records, usersById, workDate);
+  const punches = punchesFromDing(records, usersById, workDate).filter(scope.includes);
   await replaceDayPunches(workDate, ids, punches);
   await recordSync("attendance", workDate, true, punches.length ? `钉钉 ${ids.length} 人，写入打卡 ${punches.length} 条` : `钉钉 ${ids.length} 人，这一天没有打卡结果`);
   return { configured: true, punches, users: ids.length };
@@ -981,15 +982,16 @@ export async function pullLeaves(startDate, endDate, client = createDingClient()
   if (!client.configured()) return { configured: false, leaves: [], quotas: [] };
   let directory = await listDingUsers();
   if (!directory.length) directory = await refreshDirectory(client);
-  const directoryIds = directory.map((user) => user.userId).filter(Boolean);
+  const scope = await readAttendanceScope();
+  const directoryIds = directory.filter(scope.includes).map((user) => user.userId).filter(Boolean);
   const userIds = selected === null ? directoryIds : directoryIds.filter((id) => selected.includes(id));
   if (!userIds.length) {
     return { configured: true, users: 0, leaves: [], quotas: [] };
   }
-  const [links, staff] = await Promise.all([listLinks(), listStaff()]);
+  const staff = await listStaff();
   const personByUser = new Map(staff.filter((person) => person.dingtalkUserId && person.orgPersonId)
     .map((person) => [person.dingtalkUserId, person.orgPersonId]));
-  for (const link of links) personByUser.set(link.dingtalkUserId, link.personId);
+  for (const link of scope.links) personByUser.set(link.dingtalkUserId, link.personId);
   const { startMs } = dayBounds(startDate);
   const { endMs } = dayBounds(endDate);
   const leaveRows = await client.listLeaveStatus(userIds, startMs, endMs);
@@ -1049,7 +1051,8 @@ export async function pullLeaves(startDate, endDate, client = createDingClient()
 export async function pullLeaveAndOvertime(workDate, client = createDingClient()) {
   if (!client.configured()) return { configured: false };
   const pulled = await pullLeaves(workDate, workDate, client);
-  const links = await listLinks();
+  const scope = await readAttendanceScope();
+  const links = scope.links.filter(scope.includes);
   const overtime = [];
   for (const link of links) {
     try {
@@ -1087,14 +1090,14 @@ function emptyBoard(date) {
 }
 
 export async function saveBoardSnapshot(date, { historical = false } = {}) {
-  const users = await listDingUsers();
-  const links = await listLinks();
-  const userByPerson = new Map(links.map((link) => [link.personId, link.dingtalkUserId]));
-  const leaves = (await listLeaves({ date })).map((row) => ({
+  const scope = await readAttendanceScope();
+  const users = (await listDingUsers()).filter(scope.includes);
+  const userByPerson = new Map(scope.links.map((link) => [link.personId, link.dingtalkUserId]));
+  const leaves = (await listLeaves({ date })).filter(scope.includes).map((row) => ({
     ...row,
     dingtalkUserId: row.dingtalkUserId || userByPerson.get(row.personId) || ""
   }));
-  const punches = await listPunches({ date });
+  const punches = (await listPunches({ date })).filter(scope.includes);
   let boardUsers = users;
   if (historical) {
     const byId = new Map(users.map(user => [user.userId, user]));
@@ -1129,7 +1132,8 @@ function unpackTeam(raw) {
 export async function pullLate(workDate, client = createDingClient(), options = {}) {
   if (!client.configured()) return [];
   if (typeof client.listDayDetail !== "function" && typeof client.listUpdatedata !== "function") return [];
-  const directory = await listDingUsers();
+  const scope = await readAttendanceScope();
+  const directory = (await listDingUsers()).filter(scope.includes);
   const byUser = new Map(directory.map((user) => [user.userId, user]));
   let ids = directory.map((user) => user.userId).filter(Boolean);
   if (options.onlyOpen) {
@@ -1303,9 +1307,10 @@ export async function syncScheduledLeaves(today, client) {
 export async function archiveEffortMonth(yearMonth) {
   const month = /^\d{4}-\d{2}$/.test(String(yearMonth || "")) ? String(yearMonth) : "";
   if (!month) return { saved: false, month: "" };
-  const users = await listDingUsers();
+  const scope = await readAttendanceScope();
+  const users = (await listDingUsers()).filter(scope.includes);
   const byId = new Map(users.map((user) => [user.userId, user]));
-  const punches = (await listPunches({ month })).map((row) => {
+  const punches = (await listPunches({ month })).filter(scope.includes).map((row) => {
     const user = byId.get(row.dingtalkUserId) || {};
     return {
       ...row,
@@ -1317,8 +1322,8 @@ export async function archiveEffortMonth(yearMonth) {
     month,
     users,
     punches,
-    people: await loadRoster(),
-    links: await listLinks()
+    people: (await loadRoster()).filter((person) => scope.includes({ personId: person.id })),
+    links: scope.links.filter(scope.includes)
   });
   const saved = await saveEffortMonth(month, report);
   return { saved: true, month, updatedAt: shanghaiClock(saved.savedAt), hours: report.hours };

@@ -38,6 +38,7 @@ import {
   listOnboards,
   listRecruits,
   listStaff,
+  readAttendanceScope,
   readHrHome,
   listLeaves,
   listOvertime,
@@ -215,8 +216,8 @@ hrRouter.get("/board", async (req, res) => {
 hrRouter.get("/attendance", async (req, res) => {
   try {
     const { month, date, from, to } = req.query;
-    const punches = await listPunches({ month, date, from, to });
-    res.json({ ok: true, punches });
+    const [punches, scope] = await Promise.all([listPunches({ month, date, from, to }), readAttendanceScope()]);
+    res.json({ ok: true, punches: punches.filter(scope.includes) });
   } catch (err) {
     sendErr(res, err);
   }
@@ -253,7 +254,8 @@ hrRouter.delete("/links/:personId", async (req, res) => {
 
 hrRouter.get("/overtime", async (req, res) => {
   try {
-    res.json({ ok: true, overtime: await listOvertime({ month: req.query.month }) });
+    const [overtime, scope] = await Promise.all([listOvertime({ month: req.query.month }), readAttendanceScope()]);
+    res.json({ ok: true, overtime: overtime.filter(scope.includes) });
   } catch (err) {
     sendErr(res, err);
   }
@@ -261,7 +263,8 @@ hrRouter.get("/overtime", async (req, res) => {
 
 hrRouter.get("/timeoff", async (_req, res) => {
   try {
-    res.json({ ok: true, quotas: await listQuotas(), leaves: await listLeaves() });
+    const [quotas, leaves, scope] = await Promise.all([listQuotas(), listLeaves(), readAttendanceScope()]);
+    res.json({ ok: true, quotas: quotas.filter(scope.includes), leaves: leaves.filter(scope.includes) });
   } catch (err) {
     sendErr(res, err);
   }
