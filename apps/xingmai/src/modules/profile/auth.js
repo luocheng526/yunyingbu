@@ -634,6 +634,7 @@ function publicSession(session, currentSid, currentSession) {
     ip: normalizedIp(session.ip),
     time: shanghaiTime(Number(session.createdAt) || Date.now()),
     current: session.sid === currentSid || sameBrowser(session, currentSession),
+    legacy: !session.browserKey,
     kind: /iPhone|Android|iPad/i.test(String(session.device || "")) ? "phone" : "monitor"
   };
 }
@@ -676,6 +677,7 @@ async function managedLoginDevices(username) {
       department: person?.department || person?.center || "",
       device: session.device || "未知设备",
       ip: normalizedIp(session.ip),
+      legacy: !session.browserKey,
       time: shanghaiTime(Number(session.createdAt) || now)
     };
   });

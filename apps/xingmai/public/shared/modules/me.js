@@ -146,7 +146,10 @@
       ".me-page #me-session-search{width:min(280px,100%);margin:0;color:var(--xm-ui-text,#17233d);background:var(--xm-ui-surface,#fff);}" +
       ".me-page #me-session-search:focus-visible{outline:2px solid var(--xm-ui-primary,#1677ff);outline-offset:1px;}" +
       ".me-session-count{margin-left:auto;color:var(--xm-ui-text-secondary,#52617a);font-size:12px;}" +
-      ".me-session-table{overflow:auto;}" +
+      ".me-session-table-scroll{overflow:auto;}" +
+      ".me-legacy-sessions{margin-top:8px;border-top:1px solid var(--xm-ui-border,#e4ebf5);}" +
+      ".me-legacy-sessions > summary{padding:10px 2px;color:var(--xm-ui-text-secondary,#52617a);font-size:13px;font-weight:650;cursor:pointer;}" +
+      ".me-legacy-sessions > summary:focus-visible{outline:2px solid var(--xm-ui-primary,#1677ff);outline-offset:-2px;}" +
       ".me-session-table table{width:100%;min-width:620px;border-collapse:collapse;text-align:left;}" +
       ".me-session-table th{background:var(--xm-ui-surface-soft,#f6f8fc);color:var(--xm-ui-text-secondary,#52617a);white-space:nowrap;}" +
       ".me-session-table td{border-bottom:1px solid var(--xm-ui-border,#e4ebf5);}" +
@@ -505,13 +508,13 @@
         img.src = next;
       }
 
-      function deviceTable(items, managed) {
+      function deviceTable(items, managed, limit = managed ? 50 : 3) {
         const monitor = ico('<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/>', "#64748b", 18);
         const phone = ico('<rect x="8" y="3" width="8" height="18" rx="2"/><path d="M11 18h2"/>', "#64748b", 18);
         const now = UI.StatusBadge({ label: "当前设备", tone: "success" });
         const rows = [...(items || [])]
           .sort((a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)))
-          .slice(0, managed ? 50 : 3);
+          .slice(0, limit);
         if (!rows.length) {
           return UI.EmptyState({ title: "暂无登录记录", description: "登录后会显示真实设备" }).replace(
             'class="xm-ui-empty-state"',
@@ -547,6 +550,15 @@
             );
           })
           .join("");
+      }
+
+      function isLegacySession(item) {
+        return item.legacy === true && !item.current;
+      }
+
+      function legacySessionDisclosure(count, content, expanded) {
+        return '<details class="me-legacy-sessions"' + (expanded ? " open" : "") +
+          '><summary>未识别的旧会话（' + count + ' 条）</summary><div>' + content + '</div></details>';
       }
 
       function currentDeviceFallback() {
@@ -606,8 +618,13 @@
           if (!items.length) {
             items = currentDeviceFallback();
           }
-          root.querySelector("#device-list").innerHTML = deviceTable(items, false);
-          myDevices.innerHTML = deviceTable(items, true);
+          const devices = items.filter((item) => !isLegacySession(item));
+          const legacy = items.filter(isLegacySession);
+          const expanded = myDevices.querySelector(".me-legacy-sessions")?.open;
+          root.querySelector("#device-list").innerHTML = deviceTable(devices, false);
+          myDevices.innerHTML = deviceTable(devices, true) + (legacy.length
+            ? legacySessionDisclosure(legacy.length, deviceTable(legacy, true, legacy.length), expanded)
+            : "");
         });
       }
 
@@ -620,21 +637,8 @@
         managedDevices.hidden = scope !== "managed";
       }
 
-      function renderManagedSessions() {
-        const keyword = sessionSearch.value.trim().toLowerCase();
-        const rows = managedItems.filter(function (item) {
-          return [item.name, item.department, item.ip].some(function (value) {
-            return String(value || "").toLowerCase().includes(keyword);
-          });
-        });
-        sessionCount.textContent = "共 " + rows.length + " 条设备记录";
-        if (!rows.length) {
-          sessionTable.innerHTML = '<p class="me-session-status">' +
-            (keyword ? "没有匹配的登录设备" : "当前暂无有效登录会话") + "</p>";
-          return;
-        }
-        sessionTable.innerHTML =
-          '<table class="xm-ui-table" aria-label="成员登录设备"><thead><tr>' +
+      function managedDeviceTable(rows, label) {
+        return '<div class="me-session-table-scroll"><table class="xm-ui-table" aria-label="' + label + '"><thead><tr>' +
           '<th scope="col">成员</th><th scope="col">所属部门</th><th scope="col">设备 / 浏览器</th>' +
           '<th scope="col">登录 IP</th><th scope="col">登录时间</th></tr></thead><tbody>' +
           rows.map(function (item) {
@@ -642,7 +646,28 @@
               escapeHtml(item.department || "—") + '</td><td>' + escapeHtml(item.device) +
               '</td><td class="me-session-ip">' + escapeHtml(item.ip || "未记录") +
               '</td><td class="me-time">' + escapeHtml(item.time) + '</td></tr>';
-          }).join("") + "</tbody></table>";
+          }).join("") + "</tbody></table></div>";
+      }
+
+      function renderManagedSessions() {
+        const keyword = sessionSearch.value.trim().toLowerCase();
+        const rows = managedItems.filter(function (item) {
+          return [item.name, item.department, item.ip].some(function (value) {
+            return String(value || "").toLowerCase().includes(keyword);
+          });
+        });
+        const devices = rows.filter((item) => !isLegacySession(item));
+        const legacy = rows.filter(isLegacySession);
+        sessionCount.textContent = (legacy.length ? "已识别 " : "共 ") + devices.length + " 条设备记录";
+        if (!rows.length) {
+          sessionTable.innerHTML = '<p class="me-session-status">' +
+            (keyword ? "没有匹配的登录设备" : "当前暂无有效登录会话") + "</p>";
+          return;
+        }
+        sessionTable.innerHTML = (devices.length ? managedDeviceTable(devices, "成员登录设备") : "") +
+          (legacy.length
+            ? legacySessionDisclosure(legacy.length, managedDeviceTable(legacy, "成员未识别的旧会话"), Boolean(keyword))
+            : "");
       }
 
       async function loadManagedSessions() {

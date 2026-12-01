@@ -147,9 +147,11 @@ test("one row shows the latest valid login per browser and revokes the entire se
   const current = own.items.find((row) => row.current);
   assert.equal(current.sid, recent.sidCookie.slice("mk_sid=".length));
   assert.equal(current.ip, "192.0.2.3");
+  assert.ok(own.items.every((row) => row.legacy === false));
   assert.ok(own.items.every((row) => !("browserKey" in row)));
   const managed = await (await sessions(other.sidCookie, "/managed")).json();
   assert.equal(managed.items.length, 2);
+  assert.ok(managed.items.every((row) => row.legacy === false));
   assert.ok(managed.items.every((row) => !("sid" in row) && !("browserKey" in row)));
 
   const revoke = (cookie) => fetch(base + "/api/profile/sessions/" + current.sid, {
@@ -190,11 +192,13 @@ test("hydrated browser identities deduplicate only recognized sessions", async (
     const list = await sessions("mk_sid=browser-session-1");
     assert.match(list.headers.get("set-cookie"), /^mk_browser_id=/);
     const { items } = await list.json();
-    assert.deepEqual(items.map(({ sid, current }) => [sid, current]), [
-      ["browser-session-0", true],
-      ["browser-session-2", false],
-      ["browser-session-3", false]
+    assert.deepEqual(items.map(({ sid, current, legacy }) => [sid, current, legacy]), [
+      ["browser-session-0", true, false],
+      ["browser-session-2", false, true],
+      ["browser-session-3", false, true]
     ]);
+    const managed = await (await sessions("mk_sid=browser-session-1", "/managed")).json();
+    assert.deepEqual(managed.items.map((row) => row.legacy), [false, true, true]);
   } finally {
     resetStoreForTests();
   }
