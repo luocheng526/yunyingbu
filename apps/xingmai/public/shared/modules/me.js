@@ -710,19 +710,14 @@
       function fillWho(user) {
         currentUser = Object.assign({}, currentUser, user || {});
         user = currentUser;
-        const name = user.username || user.displayName || "";
-        const isLuo = name === "罗成";
+        const name = user.displayName || user.name || user.username || "";
+        const isLuo = user.username === "罗成";
         const dept = user.department || (isLuo ? "运营中心 / 运营一组" : "星脉集团/河西星脉甄选");
         const title = user.title || user.role || (isLuo ? "运营总监" : "");
         const no = user.employeeNo || (isLuo ? "EM0001" : "—");
         const manager = user.managerName || (isLuo ? "韩梦凯（运营副总）" : "—");
-        const created =
-          user.createdAt && !String(user.createdAt).startsWith("2026-01-01")
-            ? user.createdAt
-            : isLuo
-              ? "2021-04-12"
-              : user.createdAt || "—";
-        phoneRaw = user.phone || (isLuo ? "13800006608" : "");
+        const joinedOn = user.joinedOn || (isLuo ? "2021-04-12" : "");
+        phoneRaw = user.phone || user.staffPhone || (isLuo ? "13800006608" : "");
         let email = user.email || "";
         if (!email || /demo\.local/i.test(email)) {
           email = isLuo ? "luocheng@zhenxuan.com" : email || "—";
@@ -736,14 +731,16 @@
         root.querySelector("#who-no-2").textContent = no;
         root.querySelector("#who-dept-top").textContent = dept;
         root.querySelector("#who-dept").textContent = dept;
-        root.querySelector("#who-created").textContent = isLuo ? "2021-04-12（4年7个月）" : tenure(created);
+        root.querySelector("#who-created").textContent = tenure(joinedOn);
         phoneOpen = false;
         root.querySelector("#who-phone").textContent = maskPhone(phoneRaw);
         root.querySelector("#who-email").textContent = email;
         root.querySelector("#who-manager").textContent = manager;
         root.querySelector("#who-bio").textContent = user.subtitle || "专注电商运营增长 · 数据驱动 · 效率优先";
         root.querySelector("#edit-name").value = user.displayName || name;
-        root.querySelector("#edit-phone").value = user.phone || "";
+        const phoneInput = root.querySelector("#edit-phone");
+        phoneInput.value = user.phone || "";
+        phoneInput.placeholder = user.staffPhone ? "使用人事档案手机号" : "联系方式";
         root.querySelector("#edit-email").value = user.email || "";
         loadSessions();
         showAvatar(user.avatarUrl || readAvatarCache(name) || "/api/profile/avatar", name);
@@ -921,9 +918,6 @@
           const peoplePack = results[2].res && results[2].res.ok ? results[2].data : {};
           const board = results[3].res && results[3].res.ok ? results[3].data : {};
           const overlay = results[4].res && results[4].res.ok ? results[4].data : {};
-          if (overlay.identity) {
-            fillWho(overlay.identity);
-          }
           const person = ((peoplePack.people || []).filter(samePerson)[0]) || null;
           const boardRow = findBoardPerson(board);
           const aclMe = meAcl.me || meAcl;
@@ -1044,12 +1038,6 @@
       loadSessions();
       loadNotices();
       api("/api/profile").then(function (result) {
-        if (dead || !result.res || !result.res.ok) {
-          return;
-        }
-        fillWho(result.data.user || result.data);
-      });
-      api("/api/auth/me").then(function (result) {
         if (dead || !result.res || !result.res.ok) {
           return;
         }

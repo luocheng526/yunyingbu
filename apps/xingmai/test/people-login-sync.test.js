@@ -32,6 +32,73 @@ test("existing organization password works without an authentication row", async
   assert.equal((await response.json()).user.username, person.username);
 });
 
+test("personal profile reads the signed-in employee's imported archive and keeps account edits separate", async () => {
+  const { person } = await createPerson({
+    name: "档案测试成员", username: "archive-member", password: "Archive123!",
+    department: "测试运营部", role: "运营", employeeNo: "ORG-101", supervisor: "档案测试主管"
+  });
+  const signedIn = await login(person.username, "Archive123!");
+  const cookie = signedIn.headers.get("set-cookie").split(";")[0];
+  const pool = createMemoryPool();
+  const query = pool.query.bind(pool);
+  const archive = { job_number: "HR-101", phone: "13800000101", joined_on: "2024-03-08" };
+  let linkedArchive = [archive];
+  let legacyArchive = [];
+  let archiveReads = 0;
+  pool.query = (sql, params) => {
+    if (sql.includes("FROM hr_staff")) {
+      archiveReads += 1;
+      if (sql.includes("org_person_id IS NULL")) {
+        assert.deepEqual(params, [person.employeeNo, person.name]);
+        return Promise.resolve([legacyArchive]);
+      }
+      assert.deepEqual(params, [person.id]);
+      return Promise.resolve([linkedArchive]);
+    }
+    return query(sql, params);
+  };
+  setPoolForTests(pool);
+
+  assert.equal((await fetch(`${base}/api/profile`)).status, 401);
+  assert.equal(archiveReads, 0);
+  const profile = (options = {}) => fetch(`${base}/api/profile`, {
+    ...options, headers: { "Content-Type": "application/json", cookie }
+  });
+  const response = await profile();
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const data = await response.json();
+  assert.equal(data.name, person.name);
+  assert.equal(data.employeeNo, archive.job_number);
+  assert.equal(data.joinedOn, archive.joined_on);
+  assert.equal(data.staffPhone, archive.phone);
+  assert.equal(data.phone, "");
+  assert.equal(data.email, "");
+  assert.equal(data.department, "测试运营部");
+  assert.equal(data.role, "运营");
+  assert.equal(data.managerName, "档案测试主管");
+
+  const saved = await profile({ method: "PUT", body: JSON.stringify({
+    displayName: person.name, email: "test@example.com", phone: "13800000102"
+  }) });
+  assert.equal(saved.status, 200);
+  const edited = await saved.json();
+  assert.equal(edited.phone, "13800000102");
+  assert.equal(edited.staffPhone, archive.phone);
+  assert.equal(edited.joinedOn, archive.joined_on);
+
+  linkedArchive = [];
+  legacyArchive = [{ ...archive, job_number: person.employeeNo }];
+  assert.equal((await (await profile()).json()).staffPhone, archive.phone);
+  legacyArchive.push(legacyArchive[0]);
+  assert.equal((await (await profile()).json()).staffPhone, "");
+
+  await patchPerson(person.id, { username: "renamed-archive-member" });
+  const readsBeforeRename = archiveReads;
+  const oldSession = await (await profile()).json();
+  assert.equal(oldSession.staffPhone, undefined);
+  assert.equal(archiveReads, readsBeforeRename);
+});
+
 test("reset rejects the old authentication hash and survives authentication rehydration", async () => {
   const person = await member();
   addUserForTests({ username: person.username, displayName: person.name, password: "Original123!" });
