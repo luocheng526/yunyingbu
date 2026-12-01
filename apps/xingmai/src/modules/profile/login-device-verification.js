@@ -30,10 +30,19 @@ function mailbox(value) {
   return /^[a-z0-9][a-z0-9.!_%+'-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(text) && text.length <= 254 ? text : "";
 }
 
+export function loginDeviceVerificationEnabled(env = process.env) {
+  return env.LOGIN_DEVICE_VERIFICATION_ENABLED === "1" || Boolean(env.LOGIN_DEVICE_VERIFICATION_TEAM_SCOPE?.trim());
+}
+
 export function deviceVerificationPolicy({ username, owner, person, people = [], roleOf }, env = process.env) {
-  if (env.LOGIN_DEVICE_VERIFICATION_ENABLED !== "1") return null;
+  if (!loginDeviceVerificationEnabled(env)) return null;
   const role = person ? roleOf(person) : "";
   if (!owner && !PROTECTED_ROLES.has(role)) return null;
+  const managerName = owner ? "" : String(person.lineManager || (MANAGER_ROLES.has(role) ? person.name : "")).trim();
+  const teamScope = env.LOGIN_DEVICE_VERIFICATION_TEAM_SCOPE?.trim();
+  if (teamScope && (owner || !managerName || !teamScope.split(",").some((name) => name.trim() === managerName))) {
+    return null;
+  }
 
   let recipients;
   try {
@@ -43,7 +52,6 @@ export function deviceVerificationPolicy({ username, owner, person, people = [],
   }
   let recipientKey = "罗成";
   if (!owner) {
-    const managerName = String(person.lineManager || (MANAGER_ROLES.has(role) ? person.name : "")).trim();
     const matches = people.filter((row) => row.name === managerName);
     if (matches.length !== 1 || matches[0].status !== "在职" || !MANAGER_ROLES.has(roleOf(matches[0]))) {
       throw new LoginVerificationError(503, "该账号的经理验证邮箱尚未配置，请联系管理员");

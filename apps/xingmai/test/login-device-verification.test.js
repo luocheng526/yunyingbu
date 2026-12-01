@@ -5,13 +5,46 @@ import { createPerson, patchPerson } from "../src/modules/people/store.js";
 import {
   addUserForTests, resetStoreForTests, setLoginDeviceVerifierForTests
 } from "../src/modules/profile/auth.js";
-import { createLoginDeviceVerifier, loginSmtpEndpoint, makeLoginDeviceToken } from "../src/modules/profile/login-device-verification.js";
+import {
+  createLoginDeviceVerifier, deviceVerificationPolicy, loginSmtpEndpoint, makeLoginDeviceToken
+} from "../src/modules/profile/login-device-verification.js";
 
 const server = createApp().listen(0, "127.0.0.1");
 await new Promise((resolve) => server.once("listening", resolve));
 after(() => server.close());
 const base = `http://127.0.0.1:${server.address().port}`;
 const password = "TestDeviceVerification2026!";
+
+test("team rollout protects only selected managers and their protected staff", () => {
+  const people = [
+    { id: 1, name: "甲经理", username: "manager-a", status: "在职", role: "经理" },
+    { id: 2, name: "乙经理", username: "manager-b", status: "在职", role: "经理" }
+  ];
+  const env = {
+    LOGIN_DEVICE_VERIFICATION_ENABLED: "0",
+    LOGIN_DEVICE_VERIFICATION_TEAM_SCOPE: "甲经理, 乙经理 ",
+    LOGIN_DEVICE_VERIFICATION_FROM: "system@example.com",
+    LOGIN_DEVICE_VERIFICATION_RECIPIENTS: JSON.stringify({
+      "manager-a": "a@example.com",
+      "manager-b": "b@example.com"
+    })
+  };
+  function policy(person, override = env) {
+    return deviceVerificationPolicy({
+      person, people, username: person?.username || "罗成", owner: !person, roleOf: (row) => row.role
+    }, override);
+  }
+  const supervisor = { id: 3, username: "supervisor", role: "主管", lineManager: "乙经理" };
+  assert.equal(policy(people[0]).recipient, "a@example.com");
+  assert.equal(policy(people[1]).recipient, "b@example.com");
+  assert.equal(policy(supervisor).recipient, "b@example.com");
+  assert.equal(policy({ ...supervisor, lineManager: "罗成" }), null);
+  assert.equal(policy({ ...supervisor, role: "运营" }), null);
+  assert.equal(policy(null), null);
+  assert.equal(policy(null, { ...env, LOGIN_DEVICE_VERIFICATION_ENABLED: "1" }), null);
+  assert.equal(policy(supervisor, { ...env, LOGIN_DEVICE_VERIFICATION_TEAM_SCOPE: "" }), null);
+  assert.throws(() => policy(supervisor, { ...env, LOGIN_DEVICE_VERIFICATION_RECIPIENTS: "{}" }), { status: 503 });
+});
 
 test("login verification accepts encrypted SMTP endpoints without embedded credentials", () => {
   assert.deepEqual(loginSmtpEndpoint(""), { protocol: "smtps", url: "smtps://smtp.qq.com:465" });

@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { Router } from "express";
 import {
   createLoginDeviceVerifier, deviceVerificationPolicy, LOGIN_DEVICE_COOKIE, LoginVerificationError,
-  loginDeviceToken, makeLoginDeviceToken, TRUSTED_DEVICE_MS
+  loginDeviceToken, loginDeviceVerificationEnabled, makeLoginDeviceToken, TRUSTED_DEVICE_MS
 } from "./login-device-verification.js";
 
 let mysqlLib = null;
@@ -409,7 +409,7 @@ async function hydrateSessionsFromMysql() {
   }
   const now = Date.now();
   await query("DELETE FROM xm_sessions WHERE expires_at < ?", [now]);
-  if (process.env.LOGIN_DEVICE_VERIFICATION_ENABLED === "1") {
+  if (loginDeviceVerificationEnabled()) {
     try {
       await query("DELETE FROM xm_login_trusted_devices WHERE expires_at <= ?", [now]);
     } catch (error) {
