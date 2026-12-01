@@ -263,8 +263,15 @@ hrRouter.get("/overtime", async (req, res) => {
 
 hrRouter.get("/timeoff", async (_req, res) => {
   try {
-    const [quotas, leaves, scope] = await Promise.all([listQuotas(), listLeaves(), readAttendanceScope()]);
-    res.json({ ok: true, quotas: quotas.filter(scope.includes), leaves: leaves.filter(scope.includes) });
+    const [quotas, leaves, scope, users] = await Promise.all([
+      listQuotas(), listLeaves(), readAttendanceScope(), listDingUsers()
+    ]);
+    const names = new Map(users.map(({ userId, userName }) => [userId, userName]));
+    res.json({
+      ok: true,
+      quotas: quotas.filter(scope.includes),
+      leaves: leaves.filter(scope.includes).map((row) => ({ ...row, userName: names.get(row.dingtalkUserId) || "" }))
+    });
   } catch (err) {
     sendErr(res, err);
   }
