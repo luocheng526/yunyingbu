@@ -203,7 +203,8 @@ hrRouter.get("/board", async (req, res) => {
 
 hrRouter.get("/attendance", async (req, res) => {
   try {
-    const punches = await listPunches({ month: req.query.month, date: req.query.date });
+    const { month, date, from, to } = req.query;
+    const punches = await listPunches({ month, date, from, to });
     res.json({ ok: true, punches });
   } catch (err) {
     sendErr(res, err);
