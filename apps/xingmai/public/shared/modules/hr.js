@@ -654,7 +654,7 @@ async function readStaffWorkbook(file, departures) {
   return { name, rows, date1904 };
 }
 
-function staffImportMessage(root, state, departures, message, isError = false, failures = []) {
+function staffImportMessage(root, state, departures, message, isError = false, failures = [], limited = []) {
   if (!state.alive || !["staff", "org"].includes(state.tab)) return;
   const toolbar = root.querySelector(departures ? ".hr-staff-leave-tools" : ".hr-home-head");
   if (!toolbar) return;
@@ -668,12 +668,14 @@ function staffImportMessage(root, state, departures, message, isError = false, f
   }
   status.textContent = message;
   status.classList.toggle("is-error", isError);
-  if (failures.length) {
+  const restricted = limited.map(({ line, fields }) => ({ line, error: fields.join("、") + "需由有组织中心成员编辑权限的账号更新" }));
+  for (const [title, entries] of [["查看失败行及原因", failures], ["查看保留原值的组织字段", restricted]]) {
+    if (!entries.length) continue;
     const details = document.createElement("details");
     const label = document.createElement("summary");
-    label.textContent = "查看失败行及原因";
+    label.textContent = title;
     const rows = document.createElement("ul");
-    for (const { line, error } of failures) {
+    for (const { line, error } of entries) {
       const item = document.createElement("li");
       item.textContent = line + "（" + error + "）";
       rows.append(item);
@@ -689,7 +691,7 @@ async function importStaffFile(root, state, file, departures) {
   state.staffImporting = true;
   if (button) button.disabled = true;
   staffImportMessage(root, state, departures, "正在读取并导入花名册…");
-  const totals = { added: 0, updated: 0, unchanged: 0, failed: [] };
+  const totals = { added: 0, updated: 0, unchanged: 0, failed: [], limited: [] };
   let issue = "";
   let submitted = false;
   try {
@@ -721,6 +723,7 @@ async function importStaffFile(root, state, file, departures) {
       if (typeof result.added !== "number" || typeof result.updated !== "number") throw new Error("服务器没有返回导入结果");
       for (const key of ["added", "updated", "unchanged"]) totals[key] += result[key] || 0;
       totals.failed.push(...(result.failed || []));
+      totals.limited.push(...(result.limited || []));
       batch = [];
       size = 0;
     };
@@ -750,7 +753,9 @@ async function importStaffFile(root, state, file, departures) {
     }
     const hasResult = totals.added || totals.updated || totals.unchanged || totals.failed.length;
     const summary = hasResult ? `新增 ${totals.added} 人，更新 ${totals.updated} 人，未变更 ${totals.unchanged} 人，失败 ${totals.failed.length} 行` : "";
-    staffImportMessage(root, state, departures, [summary, issue].filter(Boolean).join("。"), Boolean(issue || totals.failed.length), totals.failed);
+    const restricted = totals.limited.length ? `${totals.limited.length} 行的组织字段因权限保留原值` : "";
+    staffImportMessage(root, state, departures, [summary, restricted, issue].filter(Boolean).join("。"),
+      Boolean(issue || totals.failed.length), totals.failed, totals.limited);
     state.staffImporting = false;
     if (button) button.disabled = false;
   }

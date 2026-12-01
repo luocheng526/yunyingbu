@@ -1,5 +1,6 @@
 import { dbMode, query } from "../profile/auth.js";
-import { matchOrganization, readOrganization, removeFromOrganization, saveOrganization, staffWithOrganization } from "./staff-roster.js";
+import { canEditRoster } from "../people/org-acl.js";
+import { matchOrganization, organizationPatch, readOrganization, removeFromOrganization, saveOrganization, staffWithOrganization } from "./staff-roster.js";
 
 export const HR_TABS = ["数据看板", "奋斗时长", "招聘管理", "员工管理", "考勤管理", "薪酬绩效", "培训发展", "组织架构"];
 export const GENDERS = ["男", "女"];
@@ -1458,7 +1459,9 @@ function rosterPatch(input) {
   }
   if (filled(input, "regularizedOn")) patch.regularizedOn = optionalDate(input.regularizedOn, "实际转正日期");
   if (filled(input, "graduatedOn")) {
-    const date = String(input.graduatedOn).trim();
+    let date = String(input.graduatedOn).normalize("NFKC").trim();
+    const month = /^(\d{4})\s*年\s*(0?[1-9]|1[0-2])\s*月(?:\s*\(已毕业\))?$/.exec(date);
+    if (month) date = `${month[1]}-${month[2].padStart(2, "0")}`;
     patch.graduatedOn = /^\d{4}(?:-(?:0[1-9]|1[0-2]))?$/.test(date) ? date : optionalDate(date, "毕业时间");
   }
   if (filled(input, "age")) {
@@ -1730,12 +1733,31 @@ function matchStaff(rows, input) {
   return null;
 }
 
+const organizationImportLabels = {
+  name: "姓名", status: "在职状态", role: "岗位", department: "部门", center: "部门",
+  board: "部门", lineManager: "部门", supervisor: "分组", reserve: "分组"
+};
+
+function restrictStaffImportPatch(patch, staff, people) {
+  const person = people.find((entry) => entry.id === staff.orgPersonId);
+  const shared = organizationPatch(patch, person, people);
+  const labels = [...new Set(Object.keys(shared).map((key) => organizationImportLabels[key] || "组织信息"))];
+  if (!labels.length) return [];
+  if (Object.hasOwn(shared, "status")) {
+    delete patch.leftOn;
+    delete patch.employmentStage;
+  }
+  for (const key of ["name", "status", "department", "position", "group"]) delete patch[key];
+  return labels;
+}
+
 export async function importStaff(entries = [], actor = "", { departures = false, rosterActor } = {}) {
   if (!Array.isArray(entries) || !entries.length) throw bad("没有可导入的行");
   if (entries.length > 400) throw bad("一次最多导入 400 人");
   return withStaffRoster(async (rows, people) => {
     const existing = currentStaff(rows, people);
-    const result = { added: 0, updated: 0, unchanged: 0, failed: [] };
+    const canEditOrganization = rosterActor === undefined || canEditRoster(rosterActor);
+    const result = { added: 0, updated: 0, unchanged: 0, failed: [], limited: [] };
     for (const [index, entry] of entries.entries()) {
       const input = departures ? { ...entry, status: "离职" } : entry || {};
       const line = clip(input.sourceRow, 96) || `第 ${index + 1} 条`;
@@ -1753,15 +1775,19 @@ export async function importStaff(entries = [], actor = "", { departures = false
         }
         const hit = matchStaff(existing, candidate);
         if (hit) {
+          const limited = !canEditOrganization && !departures && hit.orgPersonId
+            ? restrictStaffImportPatch(patch, hit, people) : [];
           if ((!hit.needsOrganization || rosterActor === undefined) && Object.entries(patch)
             .every(([key, value]) => (hit[key] ?? "") === (value ?? ""))) {
             result.unchanged += 1;
-            continue;
+          } else {
+            const saved = await updateStaffRecord(hit, patch, people, rosterActor, rosterActor !== undefined);
+            Object.assign(hit, saved);
+            result.updated += 1;
           }
-          const saved = await updateStaffRecord(hit, patch, people, rosterActor, rosterActor !== undefined);
-          Object.assign(hit, saved);
-          result.updated += 1;
+          if (limited.length) result.limited.push({ line, fields: limited });
         } else {
+          if (!canEditOrganization) throw bad("未匹配到已有员工。请核对姓名或工号，新增员工需要组织中心成员编辑权限", 403);
           const saved = await createStaffRecord(candidate, input, existing, people, rosterActor, patch);
           existing.push(saved);
           result.added += 1;

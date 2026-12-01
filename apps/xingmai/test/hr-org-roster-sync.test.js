@@ -102,6 +102,40 @@ test("人事查看权限可维护专属档案，共用字段沿用成员编辑�
   assert.deepEqual([saved.status, saved.note], ["在职", "人事记录"]);
 });
 
+test("在职模板保存有权维护的档案字段，逐行说明未改的组织字段", async (t) => {
+  const api = await openApi(t);
+  const { staff: employee } = await api("/hr/staff", { method: "POST", status: 201,
+    body: { name: "档案导入测试", position: "运营", department: "技术部", status: "试用期" } });
+  const { staff: other } = await api("/hr/staff", { method: "POST", status: 201,
+    body: { name: "状态导入测试", status: "试用期" } });
+  const rows = [
+    { name: employee.name, department: "后端部门", position: "主管", status: "转正", graduatedOn: "2024年7月（已毕业）", sourceRow: "甄选第 3 行" },
+    { name: other.name, status: "离职", leftOn: "2026-11-30", graduatedOn: "2023年9月", sourceRow: "甄选第 4 行" },
+    { name: "缺少组织记录", sourceRow: "甄选第 5 行" }
+  ];
+  const submit = (body) => api("/hr/staff/import", { method: "POST", body, hrOnly: true });
+  const result = await submit({ rows });
+  assert.deepEqual([result.added, result.updated, result.unchanged], [0, 2, 0]);
+  assert.deepEqual(result.limited, [
+    { line: "甄选第 3 行", fields: ["岗位", "部门"] },
+    { line: "甄选第 4 行", fields: ["在职状态"] }
+  ]);
+  assert.equal(result.failed.length, 1);
+  assert.equal(result.failed[0].line, "甄选第 5 行");
+  assert.match(result.failed[0].error, /未匹配到已有员工/);
+  const { staff } = await api("/hr/staff");
+  const saved = staff.find((row) => row.id === employee.id);
+  assert.deepEqual([saved.department, saved.position, saved.status, saved.employmentStage, saved.graduatedOn],
+    ["技术部", "运营", "在职", "转正", "2024-07"]);
+  const kept = staff.find((row) => row.id === other.id);
+  assert.deepEqual([kept.status, kept.leftOn, kept.employmentStage, kept.graduatedOn], ["在职", "", "试用期", "2023-09"]);
+  const retry = await submit({ rows });
+  assert.deepEqual([retry.updated, retry.unchanged, retry.limited.length], [0, 2, 2]);
+  const leave = await submit({ departures: true, rows: [{ name: saved.name, leftOn: "2026-11-30" }] });
+  assert.equal(leave.updated, 0);
+  assert.match(leave.failed[0].error, /组织中心的成员编辑权限/);
+});
+
 test("找不到组织成员的旧档案可核对后纳入，部门中原有分组格式仍可识别", async (t) => {
   const api = await openApi(t);
   const legacy = await createStaff({ name: "旧档案", department: "运营二组（甲组长）", note: "原档案" });
