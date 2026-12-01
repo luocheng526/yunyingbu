@@ -17,14 +17,25 @@ export function matchOrganization(staff, people) {
   return !job || !person.employeeNo || person.employeeNo === job ? person : null;
 }
 
+function legacyOperationsManager(department) {
+  const zone = /^(运营一[区區]|运营二[区區])(?:[（(].+[）)])?$/.exec(department)?.[1];
+  if (!zone) return "";
+  return zone.includes("一") ? "韩梦凯" : "沈子晗";
+}
+
+function canonicalDepartment(department) {
+  const manager = legacyOperationsManager(department);
+  return manager ? manager + "运营中心" : department;
+}
+
 export function staffWithOrganization(staff, person) {
-  if (!person) return { ...staff, group: staff.group || "", needsOrganization: true };
+  if (!person) return { ...staff, department: canonicalDepartment(staff.department), group: staff.group || "", needsOrganization: true };
   return {
     ...staff,
     orgPersonId: person.id,
     name: person.name,
     status: person.status,
-    department: person.department || person.center,
+    department: canonicalDepartment(person.department || person.center),
     position: person.role,
     group: person.supervisor || "",
     board: person.rosterBoard || person.board,
@@ -48,14 +59,13 @@ export function organizationPatch(staff, person, people) {
   if (Object.hasOwn(staff, "department") && staff.department !== person?.department) {
     const department = staff.department;
     const legacyGroup = /^(运营.+组)[（(]([^）)]+)[）)]$/.exec(department);
-    const legacyManager = /^(运营一[区區]|运营二[区區])(?:[（(].+[）)])?$/.exec(department);
+    const legacyManager = legacyOperationsManager(department);
     if (legacyGroup) {
       patch.supervisor = legacyGroup[2];
     } else if (legacyManager) {
-      const manager = legacyManager[1].includes("一") ? "韩梦凯" : "沈子晗";
       Object.assign(patch, {
-        department: manager + "运营中心", center: manager + "运营中心",
-        board: "ops", lineManager: manager, supervisor: ""
+        department: legacyManager + "运营中心", center: legacyManager + "运营中心",
+        board: "ops", lineManager: legacyManager, supervisor: ""
       });
     } else {
       patch.department = department;

@@ -308,9 +308,10 @@ const staffDepartureField = ["leftOn", "离职日期", "date"];
 const staffFields = [...staffRosterColumns, staffDepartureField, ...staffProfileFields];
 const staffStatusOptions = ["在职", "试用期", "待转正", "转正", "离职"];
 const staffFieldByKey = new Map(staffFields.map((field) => [field[0], field]));
+const operationsCenters = { 韩梦凯: "韩梦凯运营中心", 沈子晗: "沈子晗运营中心" };
 
 function staffDepartmentOptions(people = [], current = "") {
-  const departments = new Set(["韩梦凯运营中心", "沈子晗运营中心", "人事部", "技术部", "后端部门", "其他"]);
+  const departments = new Set([...Object.values(operationsCenters), "人事部", "技术部", "后端部门", "其他"]);
   for (const person of people) {
     if (!person.needsOrganization && person.department) departments.add(person.department);
   }
@@ -1106,15 +1107,14 @@ function node(title, sub, key, children, tone) {
  return '<div class="hr-org-chart' + branchClass + '">' + button +
   '<div class="hr-org-kids' + groupClass + '"' + groupAttributes + '>' + children + '</div></div>';
 }
-function zoneNodes(manager){var direct=members(manager,"direct"),keys=groups(manager),html=node("直属小组","在职 "+(direct.length+1),"g:"+manager,"",tones[0]);return keys.forEach(function(k,i){html+=node(k,"在职 "+members(manager,k).length,"g:"+k,"",tones[(i+1)%tones.length])}),html}function unit(manager){return order.filter(function(n){var p=by[n];return p.status!=="离职"&&operationsManagerOf(p)===manager}).length}var activeStaff = staff.filter(person => person.status !== "离职"); var tones=[["#e8f1ff","#2f6bff"],["#e9fbf1","#16a34a"],["#f3e8ff","#8b5cf6"],["#e7f8fb","#0891b2"],["#fff6e8","#f5a524"]],opsN=unit("韩梦凯")+unit("沈子晗"),chart='<div class="hr-org-chart"><button type="button" class="hr-org-co" data-org-dept="" aria-selected="'+(pick?"false":"true")+'"><i style="background:#2f6bff;color:#fff">'+O("people")+'</i><div><b>甄选</b><span>在职 '+activeStaff.length+'</span></div></button><div class="hr-org-kids">'+node("罗成","总监","luo",node(supportDepartments.tech,supportSummary("tech"),"tech","",tones[2])+node("运营部","在职 "+opsN,"ops",node("运营一区","韩梦凯","han",zoneNodes("韩梦凯"),tones[0])+node("运营二区","沈子晗","shen",zoneNodes("沈子晗"),tones[1]),tones[0])+node(supportDepartments.hr,supportSummary("hr"),"hr","",tones[3]),tones[4])+"</div></div>",main="quota"===view?'<div class="hr-empty">编制还没有录入。</div>':chart;
+function zoneNodes(manager){var direct=members(manager,"direct"),keys=groups(manager),html=node("直属小组","在职 "+(direct.length+1),"g:"+manager,"",tones[0]);return keys.forEach(function(k,i){html+=node(k,"在职 "+members(manager,k).length,"g:"+k,"",tones[(i+1)%tones.length])}),html}function unit(manager){return order.filter(function(n){var p=by[n];return p.status!=="离职"&&operationsManagerOf(p)===manager}).length}var activeStaff = staff.filter(person => person.status !== "离职"); var tones=[["#e8f1ff","#2f6bff"],["#e9fbf1","#16a34a"],["#f3e8ff","#8b5cf6"],["#e7f8fb","#0891b2"],["#fff6e8","#f5a524"]],hanN=unit("韩梦凯"),shenN=unit("沈子晗"),opsN=hanN+shenN,chart='<div class="hr-org-chart"><button type="button" class="hr-org-co" data-org-dept="" aria-selected="'+(pick?"false":"true")+'"><i style="background:#2f6bff;color:#fff">'+O("people")+'</i><div><b>甄选</b><span>在职 '+activeStaff.length+'</span></div></button><div class="hr-org-kids">'+node("罗成","总监","luo",node(supportDepartments.tech,supportSummary("tech"),"tech","",tones[2])+node("运营部","在职 "+opsN,"ops",node(operationsCenters.韩梦凯,"在职 "+hanN,"han",zoneNodes("韩梦凯"),tones[0])+node(operationsCenters.沈子晗,"在职 "+shenN,"shen",zoneNodes("沈子晗"),tones[1]),tones[0])+node(supportDepartments.hr,supportSummary("hr"),"hr","",tones[3]),tones[4])+"</div></div>",main="quota"===view?'<div class="hr-empty">编制还没有录入。</div>':chart;
 function pathOf(person) {
  const department = supportDepartmentOf(person);
  if (department) return supportDepartments[department];
  const manager = operationsManagerOf(person);
  if (manager) {
-  const zone = manager === "韩梦凯" ? "运营一区" : "运营二区";
   const direct = person.name === manager || blank(person.supervisor) || person.supervisor === manager;
-  return zone + " · " + (direct ? "直属" : person.supervisor);
+  return operationsCenters[manager] + " · " + (direct ? "直属" : person.supervisor);
  }
  return person.board === "hrTech" ? "待确认部门" : "其他部门";
 }
@@ -1134,7 +1134,7 @@ function picked(person) {
   ? manager === group && person.name !== group && (blank(person.supervisor) || person.supervisor === group)
   : person.name === group || person.supervisor === group;
 }
-var q=personQ.replace(/\s+/g,""),rows=order.map(function(n){return by[n]}).filter(function(p){return!("在职"===status&&"离职"===p.status)&&!("离职"===status&&"离职"!==p.status)&&(!pos||p.role===pos)&&(!q||(p.name+p.jobNumber).indexOf(q)>=0)&&picked(p)}).map(function(p){return{id:p.id,name:p.name,jobNumber:p.jobNumber||"",position:p.role||"—",department:pathOf(p),joinedOn:p.joinedOn||"",status:p.status||"在职"}}).sort(function(x,y){return x.department.localeCompare(y.department,"zh")||x.name.localeCompare(y.name,"zh")});return{active:activeStaff,total:activeStaff.length,rows:rows,posNames:[...new Set(staff.map(person => person.position).filter(Boolean))].sort((left,right) => left.localeCompare(right, "zh")),view:view,personQ:personQ,status:status,pos:pos,main:main,label:{"luo":"罗成","ops":"运营部","han":"运营一区","shen":"运营二区","tech":"技术部","hr":"人事部","other":"其他部门"}[pick]||(0===pick.indexOf("g:")?pick.slice(2)+" 组":"全部")}}const orgConnectionObservers = new WeakMap();
+var q=personQ.replace(/\s+/g,""),rows=order.map(function(n){return by[n]}).filter(function(p){return!("在职"===status&&"离职"===p.status)&&!("离职"===status&&"离职"!==p.status)&&(!pos||p.role===pos)&&(!q||(p.name+p.jobNumber).indexOf(q)>=0)&&picked(p)}).map(function(p){return{id:p.id,name:p.name,jobNumber:p.jobNumber||"",position:p.role||"—",department:pathOf(p),joinedOn:p.joinedOn||"",status:p.status||"在职"}}).sort(function(x,y){return x.department.localeCompare(y.department,"zh")||x.name.localeCompare(y.name,"zh")});return{active:activeStaff,total:activeStaff.length,rows:rows,posNames:[...new Set(staff.map(person => person.position).filter(Boolean))].sort((left,right) => left.localeCompare(right, "zh")),view:view,personQ:personQ,status:status,pos:pos,main:main,label:{"luo":"罗成","ops":"运营部","han":operationsCenters.韩梦凯,"shen":operationsCenters.沈子晗,"tech":"技术部","hr":"人事部","other":"其他部门"}[pick]||(0===pick.indexOf("g:")?pick.slice(2)+" 组":"全部")}}const orgConnectionObservers = new WeakMap();
 function stopOrgConnections(root) {
  orgConnectionObservers.get(root)?.disconnect();
  orgConnectionObservers.delete(root);

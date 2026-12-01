@@ -147,6 +147,19 @@ test("找不到组织成员的旧档案可核对后纳入，部门中原有分�
     [legacy.id, false, "甲组长", "助理", "原档案"]);
 });
 
+test("旧运营区档案统一显示运营中心名称，仍能同步到对应经理", async (t) => {
+  const api = await openApi(t);
+  const legacy = await createStaff({ name: "旧一区档案", department: "运营一区（韩梦凯）" });
+  await createStaff({ name: "旧二区档案", department: "运营二区（沈子晗）", status: "离职" });
+  const { staff: rows } = await api("/hr/staff");
+  assert.deepEqual(rows.map(({ department, needsOrganization }) => [department, needsOrganization]).sort(),
+    [["沈子晗运营中心", true], ["韩梦凯运营中心", true]]);
+  const { staff } = await api(`/hr/staff/${legacy.id}`, {
+    method: "PUT", body: { syncOrganization: true }
+  });
+  assert.deepEqual([staff.department, staff.lineManager, staff.needsOrganization], ["韩梦凯运营中心", "韩梦凯", false]);
+});
+
 test("招聘转入职时两边创建同一人员，重试保留原记录", async (t) => {
   const api = await openApi(t);
   const { recruit } = await api("/hr/recruits", {
