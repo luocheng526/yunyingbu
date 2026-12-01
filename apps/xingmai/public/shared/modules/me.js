@@ -509,7 +509,9 @@
         const monitor = ico('<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/>', "#64748b", 18);
         const phone = ico('<rect x="8" y="3" width="8" height="18" rx="2"/><path d="M11 18h2"/>', "#64748b", 18);
         const now = UI.StatusBadge({ label: "当前设备", tone: "success" });
-        const rows = (items || []).slice(0, managed ? 50 : 3);
+        const rows = [...(items || [])]
+          .sort((a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)))
+          .slice(0, managed ? 50 : 3);
         if (!rows.length) {
           return UI.EmptyState({ title: "暂无登录记录", description: "登录后会显示真实设备" }).replace(
             'class="xm-ui-empty-state"',
