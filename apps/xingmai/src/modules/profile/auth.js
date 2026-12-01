@@ -1029,10 +1029,54 @@ function clearSessionCookie(res, req) {
   res.setHeader("Set-Cookie", parts.join("; "));
 }
 
-function sendProfile(res, user) {
-  const profile = publicProfile(user);
+function sendProfile(res, user, details = {}) {
   res.set("Cache-Control", "private, no-store");
-  res.json({ ok: true, ...profile });
+  res.json({ ok: true, ...publicProfile(user), ...details });
+}
+
+async function employeeProfile(user) {
+  const roster = await import("../people/store.js");
+  try {
+    await roster.hydratePeopleRoster();
+  } catch (error) {
+    console.error("employee roster lookup failed", error.code || error.name);
+    return {};
+  }
+  const people = roster.listPeople().filter((person) => !person.demo);
+  const [person, duplicate] = people.filter((person) => person.username === user.username);
+  if (!person || duplicate || person.status !== "在职") return {};
+
+  let staff;
+  if (dbMode() === "mysql") {
+    try {
+      const [linked] = await query(
+        "SELECT job_number, phone, joined_on FROM hr_staff WHERE org_person_id = ?", [person.id]
+      );
+      if (linked.length === 1) staff = linked[0];
+      if (!linked.length && person.employeeNo && people.filter((row) => row.employeeNo === person.employeeNo).length === 1) {
+        const [legacy] = await query(
+          `SELECT job_number, phone, joined_on FROM hr_staff
+           WHERE org_person_id IS NULL AND job_number = ? AND person_name = ? LIMIT 2`,
+          [person.employeeNo, person.name]
+        );
+        if (legacy.length === 1) staff = legacy[0];
+      }
+    } catch (error) {
+      console.error("employee profile lookup failed", error.code || error.name);
+    }
+  }
+
+  const managerName = [person.managerName, person.supervisor, person.reserve, person.lineManager, person.director]
+    .find((name) => name && name !== person.name);
+  return {
+    name: person.name,
+    department: person.department || person.center || "",
+    role: person.role || "",
+    employeeNo: staff?.job_number || person.employeeNo || "",
+    joinedOn: staff?.joined_on || "",
+    staffPhone: staff?.phone || "",
+    managerName: managerName || ""
+  };
 }
 
 export function requireAuth(req, res, next) {
@@ -1199,19 +1243,26 @@ authRouter.get("/me", async (req, res) => {
 export const profileRouter = Router();
 profileRouter.use(requireAuth);
 
-profileRouter.get("/", (req, res) => {
-  sendProfile(res, req.user);
+profileRouter.get("/", async (req, res, next) => {
+  try {
+    sendProfile(res, req.user, await employeeProfile(req.user));
+  } catch (error) {
+    next(error);
+  }
 });
 
-profileRouter.put("/", async (req, res) => {
+profileRouter.put("/", async (req, res, next) => {
   const displayName = typeof req.body?.displayName === "string" ? req.body.displayName.trim() : "";
   const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
   const phone = typeof req.body?.phone === "string" ? req.body.phone.trim() : "";
-  req.user.displayName = displayName;
-  req.user.email = email;
-  req.user.phone = phone;
-  await persistUser(req.user);
-  sendProfile(res, req.user);
+  const fields = { displayName, email, phone };
+  try {
+    await persistUser({ ...req.user, ...fields });
+    Object.assign(req.user, fields);
+    sendProfile(res, req.user, await employeeProfile(req.user));
+  } catch (error) {
+    next(error);
+  }
 });
 
 profileRouter.post("/password", async (req, res) => {

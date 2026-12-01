@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 
 export const LOGIN_DEVICE_COOKIE = "mk_login_device";
 export const TRUSTED_DEVICE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -142,7 +144,14 @@ export function createLoginDeviceVerifier({ findTrusted, saveTrusted, sendCode =
   };
 }
 
-function sendLoginCode({ from, recipient, username, code }) {
+async function sendLoginCode({ from, recipient, username, code }) {
+  const credentialsFile = process.env.LOGIN_DEVICE_VERIFICATION_SMTP_NETRC || "";
+  if (!isAbsolute(credentialsFile)) throw new Error("Missing QQ SMTP credential file");
+  const credentials = await stat(credentialsFile);
+  if (!credentials.isFile() || (credentials.mode & 0o077) !== 0) {
+    throw new Error("QQ SMTP credential file must be private");
+  }
+
   const subject = Buffer.from("星脉甄选登录验证码").toString("base64");
   const body = Buffer.from(
     "账号 " + username + " 正在登录星脉甄选。\n" +
@@ -151,13 +160,17 @@ function sendLoginCode({ from, recipient, username, code }) {
   ).toString("base64").match(/.{1,76}/g).join("\r\n");
   const message = [
     "From: " + from, "To: " + recipient, "Subject: =?UTF-8?B?" + subject + "?=",
+    "Date: " + new Date().toUTCString(), "Message-ID: <" + randomBytes(16).toString("hex") + "@" + from.split("@").at(-1) + ">",
     "MIME-Version: 1.0", 'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64", "", body, ""
   ].join("\r\n");
   return new Promise((resolve, reject) => {
-    const child = spawn("/usr/sbin/sendmail", ["-i", "-f", from, recipient], {
-      stdio: ["pipe", "ignore", "ignore"], timeout: 10_000, killSignal: "SIGKILL"
-    });
+    const child = spawn("/usr/bin/curl", [
+      "--disable", "--silent", "--noproxy", "*", "--proto", "=smtps",
+      "--connect-timeout", "5", "--max-time", "12", "--ssl-reqd",
+      "--url", "smtps://smtp.qq.com:465", "--netrc-file", credentialsFile,
+      "--mail-from", from, "--mail-rcpt", recipient, "--upload-file", "-"
+    ], { stdio: ["pipe", "ignore", "ignore"], timeout: 13_000, killSignal: "SIGKILL" });
     child.once("error", reject);
     child.once("close", (status) => status === 0 ? resolve() : reject(new Error("Mail submission failed")));
     child.stdin.once("error", reject);

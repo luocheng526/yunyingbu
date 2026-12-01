@@ -6,15 +6,18 @@
 
 ## 上线配置
 
-1. 先配置并验证系统发信中继。应用通过 `/usr/sbin/sendmail` 提交邮件，发送账号和 SMTP 凭据由中继服务管理。确认发件地址获准发信，罗成和需要接收验证码的经理能够实际收到邮件。
+1. 为专用的 QQ 发件邮箱开启 IMAP/SMTP，并生成授权码。应用通过服务器的 `/usr/bin/curl` 与 `smtp.qq.com:465` 建立 TLS 连接后发送邮件。发件地址与 SMTP 登录账号使用同一个 QQ 邮箱。收件邮箱正常收信即可。
 2. 确认经理归属和邮箱映射，按组织中心显示的登录账号填写经理键。罗成使用固定键 `罗成`。收件地址使用管理员维护的配置。
 3. 在服务的私有环境文件中配置以下项目。示例地址仅供说明。
 
 ```dotenv
 LOGIN_DEVICE_VERIFICATION_ENABLED=0
-LOGIN_DEVICE_VERIFICATION_FROM=notifications@example.com
+LOGIN_DEVICE_VERIFICATION_FROM=sender@qq.com
+LOGIN_DEVICE_VERIFICATION_SMTP_NETRC=/etc/mengkai-qq-smtp.netrc
 LOGIN_DEVICE_VERIFICATION_RECIPIENTS='{"罗成":"owner@example.com","manager-login":"manager@example.com"}'
 ```
+
+SMTP 凭据文件应由服务账号 `mengkai` 读取，权限设为 `0600`。文件格式为 `machine smtp.qq.com login sender@qq.com password YOUR_SMTP_AUTHORIZATION_CODE`。授权码只填写在服务器私有配置里。
 
 4. 确认生产应用使用 MySQL、站点通过 HTTPS 提供登录，并完成收信确认后，将开关设为 `1`，走版本发布中心的服务重启流程。用新浏览器分别验收罗成和一个主管账号，检查验证码收件人和登录成功后的再次登录。
 5. 自动化登录客户端需要处理登录接口返回的 HTTP 202 验证步骤，或使用已通过验证的浏览器登录。验证码发送故障需要临时恢复原登录流程时，可把开关设为 `0` 后通过发布流程重启服务。
