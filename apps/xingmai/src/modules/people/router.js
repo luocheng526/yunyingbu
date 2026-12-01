@@ -13,6 +13,7 @@ import {
   listGrants,
   listPeople,
   listShops,
+  openPersonAccount,
   patchPerson,
   patchPeoplePasswords,
   peopleRosterPersistMode,
@@ -467,6 +468,18 @@ peopleRouter.post("/remove", async (req, res) => {
   sendResult(res, await removePeople(req.body?.ids), false);
 });
 
+peopleRouter.post("/:id/account", async (req, res) => {
+  const actor = await requireRosterEditor(req, res);
+  if (!actor) return;
+  await hydratePeopleRoster();
+  const person = findListedPerson(req.params.id);
+  if (!person) return res.status(404).json({ ok: false, error: "人员不存在" });
+  if (!canEditLogin(actor, person)) return res.status(403).json({ ok: false, error: "没有该成员的开通账号权限" });
+  const result = await openPersonAccount(person.id, req.body || {});
+  if (!result.ok) return sendResult(res, result, false);
+  res.json({ ok: true, person: loginViewOf(actor, result.person) });
+});
+
 peopleRouter.patch("/:id", async (req, res) => {
   const actor = await resolveActor(req);
   await hydratePeopleRoster();
@@ -478,7 +491,12 @@ peopleRouter.patch("/:id", async (req, res) => {
   const input = req.body && typeof req.body === "object" ? req.body : {};
   const loginInput = {};
   const rest = {};
+  const status = String(input.status || input.状态 || "").trim();
+  if (status && status !== found.status) {
+    return res.status(409).json({ ok: false, error: "请在智能人事办理入职或离职" });
+  }
   Object.keys(input).forEach((key) => {
+    if (key === "status" || key === "状态") return;
     if (key === "username" || key === "password") {
       loginInput[key] = input[key];
     } else {
@@ -501,7 +519,10 @@ peopleRouter.post("/", async (req, res) => {
     return;
   }
   await hydratePeopleRoster();
-  const result = await createPerson(req.body || {});
+  const input = req.body || {};
+  const status = String(input.status || input.状态 || "").trim();
+  if (status && status !== "在职") return res.status(409).json({ ok: false, error: "请在智能人事办理离职" });
+  const result = await createPerson(input);
   if (!result.ok) {
     res.status(result.statusCode).json({ ok: false, error: result.error });
     return;

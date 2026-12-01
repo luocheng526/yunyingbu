@@ -1756,18 +1756,18 @@ function newStaff(input, actor, person) {
   };
 }
 
-export async function createStaff(input = {}, actor = "", { rosterActor } = {}) {
+export async function createStaff(input = {}, actor = "", { rosterActor, employmentEditor } = {}) {
   const row = newStaff(input, actor);
-  return withStaffRoster((rows, people) => createStaffRecord(row, input, rows, people, rosterActor));
+  return withStaffRoster((rows, people) => createStaffRecord(row, input, rows, people, { rosterActor, employmentEditor }));
 }
 
-async function createStaffRecord(row, input, rows, people, rosterActor, patch = { ...staffPatch(input), ...staffDetailsPatch(input) }) {
+async function createStaffRecord(row, input, rows, people, { rosterActor, employmentEditor }, patch = { ...staffPatch(input), ...staffDetailsPatch(input) }) {
   if (rosterActor === undefined) return writeStaff(row);
   const person = matchOrganization(row, people);
   const existing = person
     ? rows.find((entry) => entry.orgPersonId === person.id)
     : matchStaff(rows.filter((entry) => !entry.orgPersonId), row);
-  const saved = await saveOrganization(person ? patch : row, person, people, rosterActor);
+  const saved = await saveOrganization(person ? patch : row, person, people, rosterActor, { employmentEditor });
   rememberStaffOrganization(people, saved);
   const updated = existing
     ? await saveStaffRow(existing.id, { ...patch, orgPersonId: saved.id })
@@ -1775,7 +1775,7 @@ async function createStaffRecord(row, input, rows, people, rosterActor, patch = 
   return staffWithOrganization(updated, saved);
 }
 
-export async function updateStaff(id, input = {}, _actor = "", { replace = false, rosterActor } = {}) {
+export async function updateStaff(id, input = {}, _actor = "", { replace = false, rosterActor, employmentEditor } = {}) {
   const key = Number(id);
   const patch = { ...(replace ? staffFrom(input) : staffPatch(input)), ...staffDetailsPatch(input) };
   // Explicit clearing is separate from import's merge-only blank values.
@@ -1788,14 +1788,18 @@ export async function updateStaff(id, input = {}, _actor = "", { replace = false
     }
   }
   return withStaffRoster((rows, people) =>
-    updateStaffRecord(rows.find((entry) => entry.id === key), patch, people, rosterActor, input.syncOrganization === true));
+    updateStaffRecord(rows.find((entry) => entry.id === key), patch, people, { rosterActor, employmentEditor, syncOrganization: input.syncOrganization === true }));
 }
 
-async function updateStaffRecord(row, patch, people, rosterActor, syncOrganization) {
+async function updateStaffRecord(row, patch, people, { rosterActor, employmentEditor, syncOrganization }) {
   const person = row?.orgPersonId ? people.find((entry) => entry.id === row.orgPersonId) : null;
   if (!row || (row.orgPersonId && !person)) throw bad("记录不存在", 404);
+  if (patch.status && patch.status !== (person?.status || row.status) && employmentEditor === false) {
+    throw bad("需要智能人事编辑权限才能办理在离职", 403);
+  }
+  if (patch.status === "在职" && (person?.status || row.status) === "离职") patch.leftOn = "";
   const shared = !person && syncOrganization ? { ...row, ...patch } : patch;
-  const saved = person || syncOrganization ? await saveOrganization(shared, person, people, rosterActor) : null;
+  const saved = person || syncOrganization ? await saveOrganization(shared, person, people, rosterActor, { employmentEditor }) : null;
   if (saved) rememberStaffOrganization(people, saved);
   if (patch.status === "在职" && !patch.leftOn) patch.leftOn = "";
   const updated = await saveStaffRow(row.id, saved ? { ...patch, orgPersonId: saved.id } : patch);
@@ -1833,20 +1837,22 @@ const organizationImportLabels = {
   board: "部门", lineManager: "部门", supervisor: "分组", reserve: "分组"
 };
 
-function restrictStaffImportPatch(patch, staff, people) {
+function restrictStaffImportPatch(patch, staff, people, employmentEditor) {
   const person = people.find((entry) => entry.id === staff.orgPersonId);
   const shared = organizationPatch(patch, person, people);
+  if (employmentEditor) delete shared.status;
   const labels = [...new Set(Object.keys(shared).map((key) => organizationImportLabels[key] || "组织信息"))];
   if (!labels.length) return [];
   if (Object.hasOwn(shared, "status")) {
     delete patch.leftOn;
     delete patch.employmentStage;
   }
-  for (const key of ["name", "status", "department", "position", "group"]) delete patch[key];
+  for (const key of ["name", "department", "position", "group"]) delete patch[key];
+  if (!employmentEditor) delete patch.status;
   return labels;
 }
 
-export async function importStaff(entries = [], actor = "", { departures = false, rosterActor } = {}) {
+export async function importStaff(entries = [], actor = "", { departures = false, rosterActor, employmentEditor = rosterActor === undefined || canEditRoster(rosterActor) } = {}) {
   if (!Array.isArray(entries) || !entries.length) throw bad("没有可导入的行");
   if (entries.length > 400) throw bad("一次最多导入 400 人");
   return withStaffRoster(async (rows, people) => {
@@ -1871,19 +1877,19 @@ export async function importStaff(entries = [], actor = "", { departures = false
         const hit = matchStaff(existing, candidate);
         if (hit) {
           const limited = !canEditOrganization && !departures && hit.orgPersonId
-            ? restrictStaffImportPatch(patch, hit, people) : [];
+            ? restrictStaffImportPatch(patch, hit, people, employmentEditor) : [];
           if ((!hit.needsOrganization || rosterActor === undefined) && Object.entries(patch)
             .every(([key, value]) => (hit[key] ?? "") === (value ?? ""))) {
             result.unchanged += 1;
           } else {
-            const saved = await updateStaffRecord(hit, patch, people, rosterActor, rosterActor !== undefined);
+            const saved = await updateStaffRecord(hit, patch, people, { rosterActor, employmentEditor, syncOrganization: rosterActor !== undefined });
             Object.assign(hit, saved);
             result.updated += 1;
           }
           if (limited.length) result.limited.push({ line, fields: limited });
         } else {
-          if (!canEditOrganization) throw bad("未匹配到已有员工。请核对姓名或工号，新增员工需要组织中心成员编辑权限", 403);
-          const saved = await createStaffRecord(candidate, input, existing, people, rosterActor, patch);
+          if (rosterActor !== undefined && !employmentEditor) throw bad("未匹配到已有员工。请核对姓名或工号，新增员工需要智能人事编辑权限", 403);
+          const saved = await createStaffRecord(candidate, input, existing, people, { rosterActor, employmentEditor }, patch);
           existing.push(saved);
           result.added += 1;
         }

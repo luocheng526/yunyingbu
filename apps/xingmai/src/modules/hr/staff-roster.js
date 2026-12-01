@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { canEditRoster } from "../people/org-acl.js";
 import { createPerson, hydratePeopleRoster, listPeople, patchPerson, removePeople } from "../people/store.js";
 
@@ -105,17 +104,20 @@ function requireResult(result) {
   return result;
 }
 
-export async function saveOrganization(staff, person, people, actor) {
+export async function saveOrganization(staff, person, people, actor, { employmentEditor = canEditRoster(actor) } = {}) {
   const patch = organizationPatch(staff, person, people);
   if (person && !Object.keys(patch).length) return person;
-  requireEditor(actor);
+  if ((!person || Object.hasOwn(patch, "status")) && !employmentEditor) {
+    throw Object.assign(new Error("需要智能人事编辑权限才能新增员工或办理在离职"), { statusCode: 403 });
+  }
+  if (person && Object.keys(patch).some((key) => key !== "status")) requireEditor(actor);
   if (person) return requireResult(await patchPerson(person.id, patch)).person;
   if (listPeople().some((entry) =>
     entry.name === staff.name || entry.username === staff.name || (staff.jobNumber && entry.employeeNo === staff.jobNumber))) {
     throw Object.assign(new Error("组织中心已有同名人员，请核对工号后再同步"), { statusCode: 409 });
   }
-  return requireResult(await createPerson({
-    ...patch, name: staff.name, employeeNo: staff.jobNumber || "", password: randomBytes(24).toString("base64url")
+  return requireResult(await createPerson({ ...patch, name: staff.name, employeeNo: staff.jobNumber || "" }, {
+    deferAccount: true
   })).person;
 }
 

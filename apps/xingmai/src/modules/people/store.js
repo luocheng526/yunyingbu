@@ -89,6 +89,7 @@ export const SHOP_KINDS = ["店铺", "店群"];
 export const INITIAL_PASSWORD = "ChangeMe123!";
 
 function withLogin(person) {
+  if (person.accountPending === true) return { ...person, username: "", password: "" };
   const name = String(person.name || "").trim();
   const username = String(person.username || name).trim() || name;
   const password = String(person.password || INITIAL_PASSWORD).trim() || INITIAL_PASSWORD;
@@ -207,6 +208,7 @@ function saveLoginOverlay() {
 }
 
 function rememberLogin(person) {
+  if (person.accountPending === true) return;
   loginOverlay[String(person.id)] = {
     username: person.username,
     password: person.password,
@@ -217,6 +219,7 @@ function rememberLogin(person) {
 
 function applyLoginOverlay() {
   for (const person of people) {
+    if (person.accountPending === true) continue;
     const saved = loginOverlay[String(person.id)];
     if (!saved) {
       continue;
@@ -873,7 +876,7 @@ export function reconcilePeople() {
   return { employedNoGrant, grantOnLeft };
 }
 
-function applyCreatePerson(input) {
+function applyCreatePerson(input, { deferAccount = false } = {}) {
   const line = applyOrgLine(input || {});
   const name = line.name;
   const role = line.role || "运营";
@@ -906,8 +909,10 @@ function applyCreatePerson(input) {
     employeeNo,
     department,
     managerId,
-    username: usernameRaw || name,
-    password: passwordRaw || INITIAL_PASSWORD
+    ...(deferAccount ? { accountPending: true } : {
+      username: usernameRaw || name,
+      password: passwordRaw || INITIAL_PASSWORD
+    })
   };
   assignRosterBoard(person, boardFromInput(input));
   stampOrgLine(person, line, { skipEmpty: true });
@@ -916,8 +921,8 @@ function applyCreatePerson(input) {
   return { ok: true, person: presentPerson(person) };
 }
 
-export async function createPerson(input) {
-  const result = applyCreatePerson(input);
+export async function createPerson(input, options) {
+  const result = applyCreatePerson(input, options);
   if (result.ok) {
     await persistPeopleRoster();
   }
@@ -943,7 +948,7 @@ export async function importPeople(rows, board) {
     const department = org.department;
     const role = org.role || "运营";
     const center = org.center;
-    const status = String(item.状态 || item.status || "").trim() || "在职";
+    const status = String(item.状态 || item.status || "").trim();
     const username = String(item.账号 || item.username || "").trim();
     const password = String(item.登录密码 || item.password || "").trim();
     let boardId = boardFromInput(item, importBoard);
@@ -967,6 +972,10 @@ export async function importPeople(rows, board) {
         found = matches[0];
         boardId = boardOf(found);
       }
+    }
+    if (status && status !== (found?.status || "在职")) {
+      failed.push({ line, error: "请在智能人事办理入职或离职" });
+      return;
     }
     if (found) {
       const result = applyPatchPerson(found.id, {
@@ -1021,6 +1030,9 @@ function applyPatchPerson(id, input) {
   const found = findPerson(id);
   if (!found) {
     return { ok: false, statusCode: 404, error: "人员不存在" };
+  }
+  if (found.accountPending === true && (Object.hasOwn(input, "username") || Object.hasOwn(input, "password"))) {
+    return { ok: false, statusCode: 409, error: "请使用开通账号填写新人的账号和初始密码" };
   }
   if (typeof input.status === "string" && input.status.trim()) {
     const status = input.status.trim();
@@ -1106,6 +1118,37 @@ export async function patchPerson(id, input) {
   return result;
 }
 
+export async function openPersonAccount(id, input = {}) {
+  const person = findPerson(id);
+  if (!person) return { ok: false, statusCode: 404, error: "人员不存在" };
+  if (person.accountPending !== true || person.status !== "在职") {
+    return { ok: false, statusCode: 409, error: "只有在职且待开账号的成员可以开通" };
+  }
+  const username = typeof input.username === "string" ? input.username.trim() : "";
+  const password = typeof input.password === "string" ? input.password.trim() : "";
+  if (!username || username.length > 40) return { ok: false, statusCode: 400, error: "请输入 1–40 个字符的账号" };
+  if (password.length < 6 || password.length > 128) return { ok: false, statusCode: 400, error: "初始密码为 6–128 位" };
+  const loginName = username.toLowerCase();
+  if (["罗成", "管理员", "luocheng"].includes(loginName) || people.some((row) => row.id !== person.id &&
+    String(row.username || row.name).trim().toLowerCase() === loginName)) {
+    return { ok: false, statusCode: 400, error: "账号已被占用" };
+  }
+  const previous = { ...person };
+  Object.assign(person, { username, password, accountPending: false });
+  rememberLogin(person);
+  try {
+    await persistPeopleRoster();
+  } catch (error) {
+    Object.assign(person, previous);
+    delete person.username;
+    delete person.password;
+    delete loginOverlay[String(person.id)];
+    saveLoginOverlay();
+    throw error;
+  }
+  return { ok: true, person: presentPerson(person) };
+}
+
 export async function patchPeoplePasswords(ids, password) {
   const next = typeof password === "string" ? password.trim() : "";
   if (!next) {
@@ -1121,7 +1164,7 @@ export async function patchPeoplePasswords(ids, password) {
   const updated = [];
   for (const id of list) {
     const found = findPerson(id);
-    if (!found) {
+    if (!found || found.accountPending === true) {
       continue;
     }
     found.password = next;

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { dbMode } from "../profile/auth.js";
+import { canEditRoster } from "../people/org-acl.js";
 import { rosterTemplates } from "./roster-template.js";
 import { createDingClient, dingCallsEnabled, readDingEnv } from "./dingtalk.js";
 import { startDingStream } from "./stream.js";
@@ -113,6 +114,14 @@ async function viewerAllowed(req) {
   const allowed = canSeeHr(req.user, people, users);
   accessCache.set(key, { at: Date.now(), allowed });
   return allowed;
+}
+
+async function staffWriteOptions(req) {
+  const { navVisibility } = await import("../people/site-acl.js");
+  const rosterActor = req.user.username;
+  const visibility = navVisibility(rosterActor);
+  const employmentEditor = visibility.configured ? Boolean(visibility.paths["/hr"]?.edit) : canEditRoster(rosterActor);
+  return { rosterActor, employmentEditor };
 }
 
 hrRouter.get("/access", async (req, res) => {
@@ -378,7 +387,7 @@ hrRouter.post("/staff/import", async (req, res) => {
   try {
     const { rows, departures } = req.body || {};
     res.json({ ok: true, ...(await importStaff(rows, actorName(req), {
-      departures: departures === true, rosterActor: req.user.username
+      ...(await staffWriteOptions(req)), departures: departures === true
     })) });
   } catch (err) {
     sendErr(res, err);
@@ -395,7 +404,7 @@ hrRouter.post("/staff/sync", async (req, res) => {
 
 hrRouter.post("/staff", async (req, res) => {
   try {
-    const person = await createStaff(req.body || {}, actorName(req), { rosterActor: req.user.username });
+    const person = await createStaff(req.body || {}, actorName(req), await staffWriteOptions(req));
     res.status(201).json({ ok: true, staff: person });
   } catch (err) {
     sendErr(res, err);
@@ -406,7 +415,7 @@ hrRouter.put("/staff/:id", async (req, res) => {
   try {
     const body = req.body || {};
     const person = await updateStaff(req.params.id, body, actorName(req), {
-      replace: body.replace === true, rosterActor: req.user.username
+      ...(await staffWriteOptions(req)), replace: body.replace === true
     });
     res.json({ ok: true, staff: person });
   } catch (err) {
@@ -424,7 +433,7 @@ hrRouter.delete("/staff/:id", async (req, res) => {
 
 hrRouter.post("/recruits/:id/join", async (req, res) => {
   try {
-    res.json({ ok: true, ...(await registerRecruitJoin(req.params.id, actorName(req), { rosterActor: req.user.username })) });
+    res.json({ ok: true, ...(await registerRecruitJoin(req.params.id, actorName(req), await staffWriteOptions(req))) });
   } catch (err) {
     sendErr(res, err);
   }

@@ -5,8 +5,9 @@ import express from "express";
 import { hrRouter } from "../src/modules/hr/router.js";
 import { createStaff, resetHrStore } from "../src/modules/hr/store.js";
 import { peopleRouter } from "../src/modules/people/router.js";
-import { resetSiteAcl } from "../src/modules/people/site-acl.js";
+import { resetSiteAcl, savePersonSiteAcl } from "../src/modules/people/site-acl.js";
 import { resetPeopleStore } from "../src/modules/people/store.js";
+import { authRouter } from "../src/modules/profile/auth.js";
 
 test.beforeEach(() => {
   resetPeopleStore();
@@ -24,6 +25,7 @@ async function openApi(t) {
   });
   app.use("/api/people", peopleRouter);
   app.use("/api/hr", hrRouter);
+  app.use("/api/auth", authRouter);
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -39,7 +41,7 @@ async function openApi(t) {
   };
 }
 
-test("组织中心新增、调岗、调组、离职和删除后，智能人事读取相同人员", async (t) => {
+test("组织中心维护岗位和分组，在离职状态由智能人事更新", async (t) => {
   const api = await openApi(t);
   const legacy = await createStaff({ name: "同步测试", phone: "13800000000", salary: "保留档案" });
   const { person } = await api("/people", {
@@ -51,8 +53,13 @@ test("组织中心新增、调岗、调组、离职和删除后，智能人事�
   assert.equal(linked.orgPersonId, person.id);
   assert.equal(linked.group, "甲组长");
   await api(`/people/${person.id}`, {
-    method: "PATCH", body: { name: "改名测试", status: "离职", role: "助理", supervisor: "乙组长" }
+    method: "PATCH", body: { status: "离职" }, status: 409
   });
+  const csv = await api("/people/import", { method: "POST", body: { rows: [{ name: person.name, 状态: "离职" }] } });
+  assert.match(csv.failed[0].error, /智能人事/);
+  await api(`/people/${person.id}`, { method: "PATCH", body: { name: "改名测试", role: "助理", supervisor: "乙组长" } });
+  await api(`/hr/staff/${legacy.id}`, { method: "PUT", body: { status: "离职", leftOn: "2026-12-01" } });
+  assert.equal((await api("/people")).people.find((row) => row.id === person.id).status, "离职");
   const { staff: [departed] } = await api("/hr/staff?status=离职");
   assert.deepEqual(
     [departed.id, departed.name, departed.position, departed.group, departed.phone, departed.salary],
@@ -73,7 +80,9 @@ test("智能人事新增、分组、离职导入和删除使用组织中心名�
   const member = await getMember();
   assert.equal(member.supervisor, "甲组长");
   assert.equal(Object.hasOwn(member, "note"), false);
-  assert.notEqual(member.password, "ChangeMe123!");
+  assert.equal(member.accountPending, true);
+  assert.equal(member.username, "");
+  assert.equal(member.password, "");
   await api(`/hr/staff/${staff.id}`, {
     method: "PUT", body: { status: "试用期", group: "乙组长", position: "助理" }
   });
@@ -133,7 +142,36 @@ test("在职模板保存有权维护的档案字段，逐行说明未改的组�
   assert.deepEqual([retry.updated, retry.unchanged, retry.limited.length], [0, 2, 2]);
   const leave = await submit({ departures: true, rows: [{ name: saved.name, leftOn: "2026-11-30" }] });
   assert.equal(leave.updated, 0);
-  assert.match(leave.failed[0].error, /组织中心的成员编辑权限/);
+  assert.match(leave.failed[0].error, /智能人事编辑权限/);
+});
+
+test("人事编辑可建档和办理在离职，组织中心显式开通后才能登录", async (t) => {
+  const api = await openApi(t);
+  await api("/people", { method: "POST", status: 201, body: { name: "人事测试", department: "人事部" } });
+  const full = { see: true, enter: true, edit: true };
+  await savePersonSiteAcl("罗成", "人事测试", { modules: { hr: { ...full, features: { "hr.staff": full } } } });
+  const { staff } = await api("/hr/staff", { method: "POST", status: 201, hrOnly: true,
+    body: { name: "账号流程测试", department: "技术部", position: "助理" } });
+  const getMember = async () => (await api("/people")).people.find((row) => row.id === staff.orgPersonId);
+  const login = (username, password, status) => api("/auth/login", { method: "POST", status, body: { username, password } });
+  const path = `/people/${staff.orgPersonId}/account`;
+  assert.deepEqual([(await getMember()).accountPending, (await getMember()).username], [true, ""]);
+  await login(staff.name, "ChangeMe123!", 401);
+  await api(path, { method: "POST", hrOnly: true, status: 403, body: { username: "new-member", password: "Test-only987!" } });
+  await api(`/people/${staff.orgPersonId}`, { method: "PATCH", status: 409, body: { password: "Test-only987!" } });
+  await api(path, { method: "POST", status: 400, body: { username: "luocheng", password: "Test-only987!" } });
+  assert.equal((await getMember()).accountPending, true);
+  await api(path, { method: "POST", body: { username: "new-member", password: "Test-only987!" } });
+  assert.deepEqual([(await getMember()).accountPending, (await getMember()).username], [false, "new-member"]);
+  await login("new-member", "Test-only987!", 200);
+  await api(path, { method: "POST", status: 409, body: { username: "other-member", password: "Test-only987!" } });
+  await api(`/hr/staff/${staff.id}`, { method: "PUT", hrOnly: true, body: { status: "离职", leftOn: "2026-12-01" } });
+  assert.equal((await getMember()).status, "离职");
+  await login("new-member", "Test-only987!", 401);
+  await api(`/hr/staff/${staff.id}`, { method: "PUT", hrOnly: true, body: { status: "在职" } });
+  assert.equal((await getMember()).status, "在职");
+  assert.equal((await api("/hr/staff")).staff.find(row => row.id === staff.id).leftOn, "");
+  await login("new-member", "Test-only987!", 200);
 });
 
 test("找不到组织成员的旧档案可核对后纳入，部门中原有分组格式仍可识别", async (t) => {
