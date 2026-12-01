@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setPoolForTests } from "../src/modules/profile/auth.js";
 import { createDingClient } from "../src/modules/hr/dingtalk.js";
 import { startDingStream } from "../src/modules/hr/stream.js";
-import { pullLeaves } from "../src/modules/hr/sync.js";
-import { listLeaves, listQuotas, replaceLeavesInRange, replaceQuotas, resetHrStore, saveDingUsers } from "../src/modules/hr/store.js";
+import { pullLeaves, readStoredBoard, syncScheduledLeaves } from "../src/modules/hr/sync.js";
+import { createStaff, latestSync, listLeaves, listQuotas, replaceLeavesInRange, replaceQuotas, resetHrStore, saveDingUsers } from "../src/modules/hr/store.js";
 
 test("定向审批同步只拉相关员工，保留其他员工请假和已存调休余额", async () => {
   resetHrStore();
@@ -45,6 +46,71 @@ test("定向审批同步只拉相关员工，保留其他员工请假和已存�
   await pullLeaves(day, day, client, { userIds: ["unknown"] });
   await pullLeaves(day, day, client);
   assert.deepEqual(calls.slice(2), [["leave", ["first", "second"]], ["quota", ["first", "second"]]]);
+});
+
+test("定时请假同步补齐最近两周，随后覆盖昨天和今天，同日只查询一次", async () => {
+  resetHrStore();
+  const today = "2026-12-01";
+  const tomorrow = "2026-12-02";
+  const name = "请假同步测试员工";
+  await saveDingUsers([{ userId: "one", userName: name, department: "技术部" }]);
+  const staff = await createStaff({ name, dingtalkUserId: "one", department: "技术部" }, "测试", { rosterActor: "罗成" });
+  await replaceLeavesInRange(["one"], "2026-11-17 00:00", "2026-11-17 23:59", [
+    { dingtalkUserId: "one", startAt: "2026-11-17 09:00", endAt: "2026-11-17 18:00", recordKey: "older-record" }
+  ]);
+  const calls = [];
+  const client = {
+    configured: () => true,
+    async listLeaveStatus(ids, from, to) {
+      calls.push([ids, from, to]);
+      if (calls.length > 1) throw new Error("模拟钉钉读取失败");
+      return [{ userid: "one", leave_code: "comp", leave_name: "调休",
+        start_time: Date.parse(`${today}T09:00:00+08:00`), end_time: Date.parse(`${today}T18:00:00+08:00`) }];
+    },
+    async listVacationTypes() { return []; },
+    async listVacationQuota() { assert.fail("定时请假任务不需要查询余额"); }
+  };
+
+  await syncScheduledLeaves(today, client);
+  await syncScheduledLeaves(today, client);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 2), [["one"], Date.parse("2026-11-18T00:00:00+08:00")]);
+  assert.equal((await listLeaves({ date: today }))[0].personId, staff.orgPersonId);
+  assert.equal((await listLeaves({ date: "2026-11-17" }))[0].recordKey, "older-record");
+  assert.equal(Boolean((await latestSync("attendance-leave")).ok), true);
+  assert.equal((await readStoredBoard(today)).saved, true);
+
+  await syncScheduledLeaves(tomorrow, client);
+  await syncScheduledLeaves(tomorrow, client);
+  assert.equal(calls[1][1], Date.parse(`${today}T00:00:00+08:00`));
+  assert.equal(calls.length, 2);
+  assert.equal(Boolean((await latestSync("attendance-leave")).ok), false);
+  assert.equal((await listLeaves({ date: today }))[0].leaveName, "调休");
+});
+
+test("请假写入失败时回滚整个替换", async (t) => {
+  resetHrStore();
+  const actions = [];
+  const connection = {
+    async beginTransaction() { actions.push("begin"); },
+    async query(sql) {
+      if (sql.startsWith("DELETE")) actions.push("delete");
+      else {
+        actions.push("insert");
+        throw Error("insert failure");
+      }
+    },
+    async commit() { actions.push("commit"); },
+    async rollback() { actions.push("rollback"); },
+    release() { actions.push("release"); }
+  };
+  setPoolForTests({ async query() { return [[]]; }, async getConnection() { return connection; } });
+  t.after(() => { setPoolForTests(null); resetHrStore(); });
+  const startAt = "2026-12-01 09:00";
+  const endAt = "2026-12-01 18:00";
+  await assert.rejects(replaceLeavesInRange(["employee"], startAt, endAt,
+    [{ dingtalkUserId: "employee", recordKey: "one", startAt, endAt }], { clearUnattributed: false }), /insert failure/);
+  assert.deepEqual(actions, ["begin", "delete", "insert", "rollback", "release"]);
 });
 
 test("暂停时考勤请求和 Stream 连接均不会访问钉钉", async (t) => {

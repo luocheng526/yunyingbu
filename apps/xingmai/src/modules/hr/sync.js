@@ -6,6 +6,7 @@ import {
   listLeaves,
   listLinks,
   listPunches,
+  listStaff,
   markLatePunches,
   readBoardPunches,
   readBoardStamp,
@@ -972,21 +973,26 @@ function leaveTypesFor(client, userIds) {
   return pending;
 }
 
-export async function pullLeaves(startDate, endDate, client = createDingClient(), { userIds: selected = null } = {}) {
+export async function pullLeaves(startDate, endDate, client = createDingClient(), {
+  userIds: selected = null,
+  refreshBalances = selected === null
+} = {}) {
   if (!client.configured()) return { configured: false, leaves: [], quotas: [] };
   let directory = await listDingUsers();
   if (!directory.length) directory = await refreshDirectory(client);
   const directoryIds = directory.map((user) => user.userId).filter(Boolean);
   const userIds = selected === null ? directoryIds : directoryIds.filter((id) => selected.includes(id));
   if (!userIds.length) {
-    return { configured: true, leaves: [], quotas: [] };
+    return { configured: true, users: 0, leaves: [], quotas: [] };
   }
-  const links = await listLinks();
-  const personByUser = new Map(links.map((link) => [link.dingtalkUserId, link.personId]));
+  const [links, staff] = await Promise.all([listLinks(), listStaff()]);
+  const personByUser = new Map(staff.filter((person) => person.dingtalkUserId && person.orgPersonId)
+    .map((person) => [person.dingtalkUserId, person.orgPersonId]));
+  for (const link of links) personByUser.set(link.dingtalkUserId, link.personId);
   const { startMs } = dayBounds(startDate);
   const { endMs } = dayBounds(endDate);
   const leaveRows = await client.listLeaveStatus(userIds, startMs, endMs);
-  const typeName = await leaveTypesFor(client, directoryIds);
+  const typeName = leaveRows.length || refreshBalances ? await leaveTypesFor(client, directoryIds) : new Map();
   const known = new Set(userIds);
   const leaves = [];
   for (const row of leaveRows) {
@@ -996,7 +1002,7 @@ export async function pullLeaves(startDate, endDate, client = createDingClient()
     const named = String(row.leave_name || row.leaveName || "").trim();
     const start = leaveMs(row.start_time);
     const end = leaveMs(row.end_time);
-    if (!start || !end) continue;
+    if (!start || !end || start > end) throw new Error("钉钉返回的请假起止时间无效");
     leaves.push({
       personId: personByUser.get(userId) || 0,
       dingtalkUserId: userId,
@@ -1010,8 +1016,7 @@ export async function pullLeaves(startDate, endDate, client = createDingClient()
   }
   await replaceLeavesInRange(userIds, `${startDate} 00:00`, `${endDate} 23:59`, leaves, { clearUnattributed: selected === null });
 
-  // Approval events update leave records; full sync still refreshes balances.
-  if (selected !== null) return { configured: true, leaves, quotas: [] };
+  if (!refreshBalances) return { configured: true, users: userIds.length, leaves, quotas: [] };
 
   const compTypes = [...typeName.entries()].filter(([, name]) => name.includes("调休"));
   const quotas = [];
@@ -1037,7 +1042,7 @@ export async function pullLeaves(startDate, endDate, client = createDingClient()
     }
   }
   if (compTypes.length) await replaceQuotas(quotas);
-  return { configured: true, leaves, quotas };
+  return { configured: true, users: userIds.length, leaves, quotas };
 }
 
 export async function pullLeaveAndOvertime(workDate, client = createDingClient()) {
@@ -1084,7 +1089,7 @@ export async function saveBoardSnapshot(date, { historical = false } = {}) {
   const users = await listDingUsers();
   const links = await listLinks();
   const userByPerson = new Map(links.map((link) => [link.personId, link.dingtalkUserId]));
-  const leaves = (await listLeaves()).map((row) => ({
+  const leaves = (await listLeaves({ date })).map((row) => ({
     ...row,
     dingtalkUserId: row.dingtalkUserId || userByPerson.get(row.personId) || ""
   }));
@@ -1276,6 +1281,24 @@ export async function archiveYesterday(client = createDingClient()) {
   return archiveDay(addDays(shanghaiToday(), -1), "daily", client);
 }
 
+export async function syncScheduledLeaves(today, client) {
+  const kind = "attendance-leave";
+  const lastRun = await latestSync(kind);
+  if (lastRun?.workDate === today) return;
+  const earliest = addDays(today, -13);
+  const from = lastRun?.ok && lastRun.workDate >= earliest && lastRun.workDate < today ? lastRun.workDate : earliest;
+  try {
+    const result = await pullLeaves(from, today, client, { refreshBalances: false });
+    if (!result.users) throw new Error(result.configured ? "钉钉通讯录为空" : "钉钉还没配置");
+    for (let date = from; date <= today; date = addDays(date, 1)) {
+      await saveBoardSnapshot(date, { historical: date < today });
+    }
+    await recordSync(kind, today, true, `${from} 至 ${today}，同步请假 ${result.leaves.length} 条`);
+  } catch (error) {
+    await recordSync(kind, today, false, String(error.message || "请假记录未同步"));
+  }
+}
+
 export async function archiveEffortMonth(yearMonth) {
   const month = /^\d{4}-\d{2}$/.test(String(yearMonth || "")) ? String(yearMonth) : "";
   if (!month) return { saved: false, month: "" };
@@ -1356,6 +1379,7 @@ export function startScheduler(client = createDingClient({ scheduled: true }), {
           await recordSync(kind, workDate, false, String(err.message || "打卡结果没有留档").slice(0, 180));
         }
       }
+      if (!fullSync) await syncScheduledLeaves(today, client);
     }
     if (shouldPullYesterday(parts, await latestSync("effort"), yesterday)) {
       try {

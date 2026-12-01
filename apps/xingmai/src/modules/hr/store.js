@@ -1,4 +1,4 @@
-import { dbMode, query } from "../profile/auth.js";
+import { dbMode, getPool, query } from "../profile/auth.js";
 import { canEditRoster } from "../people/org-acl.js";
 import { canonicalDepartment, matchOrganization, organizationPatch, readOrganization, removeFromOrganization, saveOrganization, staffWithOrganization } from "./staff-roster.js";
 
@@ -996,24 +996,34 @@ export async function replaceLeavesInRange(userIds, startAt, endAt, rows, { clea
   const end = clip(endAt, 32);
   const clean = (rows || []).map(leaveRow).filter((row) => row.recordKey && row.dingtalkUserId);
   if (dbMode() === "mysql") {
-    if (ids.length && start && end) {
-      await query(
-        `DELETE FROM hr_leave_records WHERE dingtalk_userid IN (${ids.map(() => "?").join(",")}) AND start_at <= ? AND end_at >= ?`,
-        [...ids, end, start]
-      );
-    }
-    if (clearUnattributed && start && end) {
-      await query("DELETE FROM hr_leave_records WHERE dingtalk_userid = '' AND start_at <= ? AND end_at >= ?", [end, start]);
-    }
-    for (const row of clean) {
-      await query(
-        `INSERT INTO hr_leave_records
-          (person_id, dingtalk_userid, leave_code, leave_name, start_at, end_at, duration, record_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE dingtalk_userid = VALUES(dingtalk_userid), leave_name = VALUES(leave_name),
-           start_at = VALUES(start_at), end_at = VALUES(end_at), duration = VALUES(duration)`,
-        [row.personId, row.dingtalkUserId, row.leaveCode, row.leaveName, row.startAt, row.endAt, row.duration, row.recordKey]
-      );
+    const connection = await (await getPool()).getConnection();
+    try {
+      await connection.beginTransaction();
+      if (ids.length && start && end) {
+        await connection.query(
+          `DELETE FROM hr_leave_records WHERE dingtalk_userid IN (${ids.map(() => "?").join(",")}) AND start_at <= ? AND end_at >= ?`,
+          [...ids, end, start]
+        );
+      }
+      if (clearUnattributed && start && end) {
+        await connection.query("DELETE FROM hr_leave_records WHERE dingtalk_userid = '' AND start_at <= ? AND end_at >= ?", [end, start]);
+      }
+      for (const row of clean) {
+        await connection.query(
+          `INSERT INTO hr_leave_records
+            (person_id, dingtalk_userid, leave_code, leave_name, start_at, end_at, duration, record_key)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE person_id = VALUES(person_id), dingtalk_userid = VALUES(dingtalk_userid),
+             leave_name = VALUES(leave_name), start_at = VALUES(start_at), end_at = VALUES(end_at), duration = VALUES(duration)`,
+          [row.personId, row.dingtalkUserId, row.leaveCode, row.leaveName, row.startAt, row.endAt, row.duration, row.recordKey]
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
     return listLeaves();
   }
@@ -2091,13 +2101,20 @@ function attendanceTodos(today, staff, punches, leaves, users) {
   const punchNameByUser = new Map(todayPunches.filter((row) => row.dingtalkUserId && row.userName)
     .map((row) => [row.dingtalkUserId, row.userName]));
   const directory = new Map(users.map((row) => [row.userId, row.userName]));
-  const userByPerson = new Map([...todayPunches, ...todayLeaves].filter((row) => row.personId && row.dingtalkUserId)
-    .map((row) => [row.personId, row.dingtalkUserId]));
+  const userByPerson = new Map(staff.filter((row) => row.orgPersonId && row.dingtalkUserId)
+    .map((row) => [row.orgPersonId, row.dingtalkUserId]));
+  const personByUser = new Map([...userByPerson].map(([personId, userId]) => [userId, personId]));
+  for (const row of [...todayPunches, ...todayLeaves]) {
+    if (!row.personId || !row.dingtalkUserId) continue;
+    userByPerson.set(row.personId, row.dingtalkUserId);
+    personByUser.set(row.dingtalkUserId, row.personId);
+  }
 
   function add(map, row) {
-    const userId = row.dingtalkUserId || userByPerson.get(row.personId);
-    const name = staffById.get(row.personId) || staffNameByUser.get(userId) || row.userName || punchNameByUser.get(userId) || directory.get(userId);
-    const key = userId ? `ding:${userId}` : row.personId ? `org:${row.personId}` : punchKey(row);
+    const personId = row.personId || personByUser.get(row.dingtalkUserId);
+    const userId = row.dingtalkUserId || userByPerson.get(personId);
+    const name = staffById.get(personId) || staffNameByUser.get(userId) || row.userName || punchNameByUser.get(userId) || directory.get(userId);
+    const key = personId ? `org:${personId}` : userId ? `ding:${userId}` : punchKey(row);
     if (key) map.set(key, name || map.get(key) || "未命名");
   }
 
@@ -2111,6 +2128,7 @@ function attendanceTodos(today, staff, punches, leaves, users) {
   }
   for (const key of absent.keys()) late.delete(key);
   for (const row of todayLeaves) add(leave, row);
+  for (const key of leave.keys()) absent.delete(key);
   return [["late", "迟到", late], ["absent", "旷工", absent], ["leave", "请假", leave]].map(([kind, title, people]) => ({
     kind, title: `${title} ${people.size} 人`, when: "今天",
     names: [...people.values()].sort((left, right) => left.localeCompare(right, "zh"))

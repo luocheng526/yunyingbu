@@ -13,12 +13,16 @@ test("待办按人分别统计迟到、旷工和当日请假，未打卡单独�
   });
   const home = buildHrHome({
     today: day,
-    staff: [{ orgPersonId: 42, name: "旧请假记录员工", joinedOn: "2026-09-03" }],
+    staff: [
+      { orgPersonId: 42, name: "旧请假记录员工", joinedOn: "2026-09-03" },
+      { orgPersonId: 43, name: "已请假员工", dingtalkUserId: "approved" }
+    ],
     punches: [
       punch("late-1", "迟到甲", "Late"), punch("late-1", "迟到甲", "Late"),
       punch("late-2", "迟到乙", "SeriousLate"),
       punch("absent", "旷工甲", "Absenteeism", { label: "旷工迟到", lateMinutes: 90 }),
       punch("absent", "旷工甲", "Late"),
+      punch("approved", "已请假员工", "Absenteeism"),
       punch("missing", "未打卡甲", "NotSigned", { label: "未打卡" }),
       punch("yesterday", "昨日迟到", "Late", { workDate: previousDay }),
       punch("off-duty", "下班打卡", "Late", { checkType: "OffDuty" })
@@ -28,16 +32,17 @@ test("待办按人分别统计迟到、旷工和当日请假，未打卡单独�
       { dingtalkUserId: "leave-1", startAt: `${previousDay} 14:00`, endAt: `${day} 12:00` },
       { dingtalkUserId: "leave-1", startAt: `${day} 14:00`, endAt: `${day} 18:00` },
       { personId: 42, startAt: day },
+      { personId: 43, dingtalkUserId: "approved-previous-account", startAt: day },
       { dingtalkUserId: "future", startAt: followingDay }
     ],
     users: [{ userId: "leave-1", userName: "当天请假" }],
     recruits: [{ name: "待入职员工", expectedJoin: followingDay }]
   });
   assert.deepEqual(attendance(home).map(({ kind, title }) => [kind, title]),
-    [["late", "迟到 2 人"], ["absent", "旷工 1 人"], ["leave", "请假 3 人"]]);
+    [["late", "迟到 2 人"], ["absent", "旷工 1 人"], ["leave", "请假 4 人"]]);
   assert.deepEqual(new Set(home.todos[0].names), new Set(["迟到甲", "迟到乙"]));
   assert.deepEqual(home.todos[1].names, ["旷工甲"]);
-  assert.deepEqual(new Set(home.todos[2].names), new Set(["迟到甲", "当天请假", "旧请假记录员工"]));
+  assert.deepEqual(new Set(home.todos[2].names), new Set(["迟到甲", "当天请假", "旧请假记录员工", "已请假员工"]));
   assert.deepEqual(home.todos.slice(3).map(({ kind }) => kind), ["probation", "recruit"]);
 });
 
