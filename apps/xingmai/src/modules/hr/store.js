@@ -886,13 +886,22 @@ export async function replaceQuotas(rows) {
   return listQuotas();
 }
 
-export async function listLeaves() {
+function leaveCoversDay(leave, day) {
+  const start = String(leave.startAt || "").slice(0, 10);
+  const end = String(leave.endAt || "").slice(0, 10) || start;
+  return Boolean(start) && start <= day && end >= day;
+}
+
+export async function listLeaves({ date = "" } = {}) {
   await ensureHrSchema();
+  const day = date ? mustDate(date, "日期") : "";
   if (dbMode() === "mysql") {
-    const rows = await rowsOf("SELECT * FROM hr_leave_records ORDER BY start_at DESC");
+    const where = day ? " WHERE start_at <> '' AND start_at < ? AND COALESCE(NULLIF(end_at, ''), start_at) >= ?" : "";
+    const rows = await rowsOf(`SELECT * FROM hr_leave_records${where} ORDER BY start_at DESC`, day ? [shiftDate(day, 1), day] : []);
     return rows.map(mapLeave);
   }
-  return memory.leaves.map((row) => ({ ...row })).sort((a, b) => String(b.startAt).localeCompare(String(a.startAt)));
+  return memory.leaves.filter((row) => !day || leaveCoversDay(row, day))
+    .map((row) => ({ ...row })).sort((a, b) => String(b.startAt).localeCompare(String(a.startAt)));
 }
 
 function leaveRow(row) {
@@ -2005,9 +2014,48 @@ function bandShare(rows, bands) {
   });
 }
 
+function attendanceTodos(today, staff, punches, leaves, users) {
+  const todayPunches = punches.filter((row) => row.workDate === today);
+  const todayLeaves = leaves.filter((row) => leaveCoversDay(row, today));
+  const late = new Map();
+  const absent = new Map();
+  const leave = new Map();
+  const staffById = new Map(staff.filter((row) => row.orgPersonId).map((row) => [row.orgPersonId, row.name]));
+  const staffNameByUser = new Map(staff.filter((row) => row.dingtalkUserId).map((row) => [row.dingtalkUserId, row.name]));
+  const punchNameByUser = new Map(todayPunches.filter((row) => row.dingtalkUserId && row.userName)
+    .map((row) => [row.dingtalkUserId, row.userName]));
+  const directory = new Map(users.map((row) => [row.userId, row.userName]));
+  const userByPerson = new Map([...todayPunches, ...todayLeaves].filter((row) => row.personId && row.dingtalkUserId)
+    .map((row) => [row.personId, row.dingtalkUserId]));
+
+  function add(map, row) {
+    const userId = row.dingtalkUserId || userByPerson.get(row.personId);
+    const name = staffById.get(row.personId) || staffNameByUser.get(userId) || row.userName || punchNameByUser.get(userId) || directory.get(userId);
+    const key = userId ? `ding:${userId}` : row.personId ? `org:${row.personId}` : punchKey(row);
+    if (key) map.set(key, name || map.get(key) || "未命名");
+  }
+
+  for (const row of todayPunches) {
+    if (row.timeResult === "Absenteeism" || /旷工/.test(row.label || "")) {
+      add(absent, row);
+    } else if (row.checkType !== "OffDuty" && row.timeResult !== "NotSigned" &&
+        (["Late", "SeriousLate"].includes(row.timeResult) || /迟到/.test(row.label || "") || Number(row.lateMinutes) > 0)) {
+      add(late, row);
+    }
+  }
+  for (const key of absent.keys()) late.delete(key);
+  for (const row of todayLeaves) add(leave, row);
+  return [["late", "迟到", late], ["absent", "旷工", absent], ["leave", "请假", leave]].map(([kind, title, people]) => ({
+    kind, title: `${title} ${people.size} 人`, when: "今天",
+    names: [...people.values()].sort((left, right) => left.localeCompare(right, "zh"))
+  }));
+}
+
 export function buildHrHome({
   staff = [],
   punches = [],
+  leaves = [],
+  users = [],
   recruits = [],
   interviews = [],
   effort = null,
@@ -2062,12 +2110,10 @@ export function buildHrHome({
       rate: base ? round1((leftSoFar / base) * 100) : 0
     };
   });
-  const lateNames = [...new Set(punches.filter((row) => row.workDate === today && (Number(row.lateMinutes) > 0 || /迟到/.test(`${row.label || ""}${row.timeResult || ""}`))).map((row) => row.userName || "未命名"))];
   const probation = activePeople.filter((row) => row.joinedOn && shiftDate(row.joinedOn, 90) >= today && shiftDate(row.joinedOn, 90) <= shiftDate(today, 7));
   const pendingJoin = recruits.filter((row) => !row.joined && row.expectedJoin && row.expectedJoin >= today && row.expectedJoin <= shiftDate(today, 7));
-  const todos = [];
+  const todos = attendanceTodos(today, people, punches, leaves, users);
   if (probation.length) todos.push({ kind: "probation", title: `${probation.length} 名员工试用期即将结束`, when: "7天内", names: probation.map((row) => row.name) });
-  if (lateNames.length) todos.push({ kind: "late", title: `${lateNames.length} 条考勤异常待处理`, when: "今天", names: lateNames });
   if (pendingJoin.length) todos.push({ kind: "recruit", title: `${pendingJoin.length} 个入职流程待审批`, when: "7天内", names: pendingJoin.map((row) => row.name) });
   const effortTeams = Array.isArray(effort?.teams) ? effort.teams : [];
   const teams = effortTeams.length
@@ -2150,9 +2196,11 @@ export function buildHrHome({
 export async function readHrHome({ range = "30", today, hour, viewer = "" } = {}) {
   const clock = homeToday();
   const day = today || clock.today;
-  const [staff, punches, recruits, interviews, effort] = await Promise.all([
+  const [staff, punches, leaves, users, recruits, interviews, effort] = await Promise.all([
     listStaff(),
     listPunches({ from: shiftDate(day, -6), to: day }),
+    listLeaves({ date: day }),
+    listDingUsers(),
     listRecruits({ month: day.slice(0, 7) }),
     listInterviews(),
     readEffortMonth(day.slice(0, 7)).catch(() => null)
@@ -2160,6 +2208,8 @@ export async function readHrHome({ range = "30", today, hour, viewer = "" } = {}
   return buildHrHome({
     staff,
     punches,
+    leaves,
+    users,
     recruits,
     interviews,
     effort: effort?.report || null,

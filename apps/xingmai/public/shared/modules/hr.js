@@ -202,10 +202,14 @@
       : empty("还没有在职人员"));
 
     const todos = view.todos || [];
-    card("[data-todos]", "待办事项（" + todos.length + "）", todos.length ?
-      '<div class="hr-dashboard-todos">' + todos.map((todo, index) =>
-        '<button type="button" data-dashboard-detail="' + index + '"><strong>' + a(todo.title) + '</strong><span>' + a(todo.when) + ' · 查看名单 ›</span></button>'
-      ).join("") + '</div>' : empty("暂无待办"));
+    const pendingTodos = todos.filter((todo) => todo.names?.length).length;
+    card("[data-todos]", "待办事项（" + pendingTodos + "）", todos.length ?
+      '<div class="hr-dashboard-todos">' + todos.map((todo, index) => {
+        const content = '<strong>' + a(todo.title) + '</strong><span>' + a(todo.when);
+        return todo.names?.length
+          ? '<button type="button" data-dashboard-detail="' + index + '">' + content + ' · 查看名单 ›</span></button>'
+          : '<div class="hr-dashboard-todo-empty">' + content + ' · 暂无记录</span></div>';
+      }).join("") + '</div>' : empty("暂无待办"));
 
     const teams = view.teams || [];
     const teamMax = Math.max(1, ...teams.map((team) => Number(team.value) || 0));
@@ -1491,8 +1495,8 @@ var g,v=state.status;if("staff"===n||"org"===n)g=o("/api/hr/staff");else{var x=t
   .hr-dept-dot { width: 7px; height: 7px; border-radius: 50%; }
 
   .hr-dashboard-todos, .hr-dashboard-ranks, .hr-demographics { display: grid; align-content: space-evenly; flex: 1; min-width: 0; margin: 0; padding: 0; }
-  .hr-dashboard-todos { align-content: start; gap: 6px; }
-  .hr-dashboard-todos button {
+  .hr-dashboard-todos { align-content: start; gap: 6px; min-height: 0; overflow-y: auto; }
+  .hr-dashboard-todos :is(button, .hr-dashboard-todo-empty) {
     display: grid;
     gap: 1px;
     min-width: 0;
@@ -1504,7 +1508,9 @@ var g,v=state.status;if("staff"===n||"org"===n)g=o("/api/hr/staff");else{var x=t
     color: var(--hr-ink);
     font-size: 11px;
   }
-  .hr-dashboard-todos button span { color: var(--hr-muted); }
+  .hr-dashboard-todos button { cursor: pointer; }
+  .hr-dashboard-todos .hr-dashboard-todo-empty { background: var(--hr-surface); }
+  .hr-dashboard-todos span { color: var(--hr-muted); }
   .hr-dashboard-ranks li { display: grid; grid-template-columns: 20px minmax(0, 1fr) max-content; align-items: center; gap: 7px; font-size: 12px; }
   .hr-dashboard-ranks li div > span { display: block; color: var(--hr-muted); }
   .hr-dashboard-rank-number { display: grid; width: 18px; height: 18px; place-items: center; border-radius: 5px; background: var(--hr-tint); color: var(--hr-primary); font-size: 11px; font-weight: 700; }
@@ -1593,7 +1599,7 @@ var g,v=state.status;if("staff"===n||"org"===n)g=o("/api/hr/staff");else{var x=t
     .xm-ui-scope .hr-dashboard .xm-ui-stat-card__note { line-height: 1.2; }
     .hr-dashboard-grid { grid-template-rows: minmax(145px, 1.05fr) minmax(172px, 1fr); }
     .hr-dashboard-todos { gap: 4px; }
-    .hr-dashboard-todos button { padding-block: 4px; line-height: 1.25; }
+    .hr-dashboard-todos :is(button, .hr-dashboard-todo-empty) { padding-block: 4px; line-height: 1.25; }
     .hr-demographics { gap: 1px; }
     .hr-demographic { gap: 2px; padding-block: 1px; }
     .hr-demographic h3 { line-height: 14px; }
