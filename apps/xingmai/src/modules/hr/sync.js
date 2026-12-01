@@ -1,3 +1,4 @@
+import { dbMode } from "../profile/auth.js";
 import { createDingClient, dingCallsEnabled, readDingEnv } from "./dingtalk.js";
 import {
   latestSync,
@@ -1361,8 +1362,8 @@ export async function runDaily(workDate, client = createDingClient()) {
 
 let timer = null;
 
-export function startScheduler(client = createDingClient({ scheduled: true }), { afterDaily } = {}) {
-  if (timer) return;
+export function startScheduler(client = createDingClient({ scheduled: true }), { afterDaily, requireMysql = true } = {}) {
+  if (timer || (requireMysql && String(process.env.XM_DB || "").toLowerCase() === "memory")) return;
   const tick = async () => {
     if (!dingCallsEnabled(process.env, { scheduled: true }) || !client.configured()) return;
     const fullSync = dingCallsEnabled();
@@ -1409,9 +1410,11 @@ export function startScheduler(client = createDingClient({ scheduled: true }), {
   // Align checks to wall-clock quarter hours so the first daily run starts at 10:00.
   const interval = 15 * 60 * 1000;
   const scheduleCheck = () => {
-    timer = setTimeout(scheduleCheck, interval - (Date.now() % interval));
+    // The database holds today's completed runs. Starting before it is ready can repeat them.
+    const waitingForMysql = requireMysql && dbMode() !== "mysql";
+    timer = setTimeout(scheduleCheck, waitingForMysql ? 1000 : interval - (Date.now() % interval));
     timer.unref?.();
-    check();
+    if (!waitingForMysql) check();
   };
   scheduleCheck();
 }

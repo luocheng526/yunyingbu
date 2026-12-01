@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { setPoolForTests } from "../src/modules/profile/auth.js";
 import { createDingClient } from "../src/modules/hr/dingtalk.js";
 import { startDingStream } from "../src/modules/hr/stream.js";
-import { pullLeaves, readStoredBoard, syncScheduledLeaves } from "../src/modules/hr/sync.js";
+import { pullLeaves, readStoredBoard, startScheduler, stopScheduler, syncScheduledLeaves } from "../src/modules/hr/sync.js";
 import { createStaff, latestSync, listLeaves, listQuotas, replaceLeavesInRange, replaceQuotas, resetHrStore, saveDingUsers } from "../src/modules/hr/store.js";
 
 test("定向审批同步只拉相关员工，保留其他员工请假和已存调休余额", async () => {
@@ -111,6 +111,50 @@ test("请假写入失败时回滚整个替换", async (t) => {
   await assert.rejects(replaceLeavesInRange(["employee"], startAt, endAt,
     [{ dingtalkUserId: "employee", recordKey: "one", startAt, endAt }], { clearUnattributed: false }), /insert failure/);
   assert.deepEqual(actions, ["begin", "delete", "insert", "rollback", "release"]);
+});
+
+test("服务重启时先等 MySQL，按持久化记录跳过已完成的当天同步", async (t) => {
+  resetHrStore();
+  const prior = process.env.DINGTALK_CALLS;
+  process.env.DINGTALK_CALLS = "daily";
+  t.after(() => {
+    stopScheduler();
+    setPoolForTests(null);
+    resetHrStore();
+    if (prior === undefined) delete process.env.DINGTALK_CALLS;
+    else process.env.DINGTALK_CALLS = prior;
+  });
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-01T15:09:53+08:00") });
+  const external = [];
+  const client = {
+    configured: () => true,
+    async listUsers() { external.push("通讯录"); return []; },
+    async listAttendance() { external.push("打卡"); return []; },
+    async listLeaveStatus() { external.push("请假"); return []; }
+  };
+  let completedTicks = 0;
+  startScheduler(client, { afterDaily: () => { completedTicks += 1; } });
+  const drain = () => new Promise(resolve => setImmediate(resolve));
+  await drain();
+  assert.deepEqual(external, []);
+  assert.equal(completedTicks, 0);
+
+  const persisted = new Map([
+    ["today", "2026-12-01"], ["daily", "2026-11-30"], ["attendance-leave", "2026-12-01"],
+    ["effort", "2026-11-30"], ["effort-month", "2026-11"]
+  ]);
+  const reads = [];
+  setPoolForTests({ async query(sql, [kind] = []) {
+    if (!sql.includes("SELECT * FROM hr_sync_runs WHERE run_kind")) return [[]];
+    reads.push(kind);
+    const date = persisted.get(kind);
+    return [date ? [{ run_kind: kind, work_date: date, ok_flag: 1 }] : []];
+  } });
+  t.mock.timers.tick(1000);
+  await drain();
+  assert.deepEqual(reads, ["today", "daily", "attendance-leave", "effort", "effort-month"]);
+  assert.deepEqual(external, []);
+  assert.equal(completedTicks, 1);
 });
 
 test("暂停时考勤请求和 Stream 连接均不会访问钉钉", async (t) => {

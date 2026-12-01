@@ -117,7 +117,7 @@ test("每月一号10点在每日任务后回查上月，已有30天打卡结果�
     async listVacationTypes() { return []; }
   };
   let finished;
-  startScheduler(client, { afterDaily: (options) => { finished = recheckPreviousMonth(options); return finished; } });
+  startScheduler(client, { requireMysql: false, afterDaily: (options) => { finished = recheckPreviousMonth(options); return finished; } });
   const drain = () => new Promise(resolve => setImmediate(resolve));
   await drain();
   t.mock.timers.tick(59_999);
