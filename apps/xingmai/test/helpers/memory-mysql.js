@@ -15,7 +15,8 @@ export function createMemoryPool() {
     data_cards: [],
     data_events: [],
     notes: [],
-    xm_sessions: []
+    xm_sessions: [],
+    xm_me_browser_sessions: []
   };
   const auto = {
     han_tasks: 1,
@@ -248,10 +249,29 @@ export function createMemoryPool() {
       return [{ affectedRows: 1 }, undefined];
     }
     if (s.startsWith("DELETE FROM xm_sessions WHERE sid")) {
-      const sid = params[0];
+      const sids = Array.isArray(params[0]) ? params[0] : [params[0]];
       const before = tables.xm_sessions.length;
-      tables.xm_sessions = tables.xm_sessions.filter((row) => row.sid !== sid);
+      tables.xm_sessions = tables.xm_sessions.filter((row) => !sids.includes(row.sid));
       return [{ affectedRows: before - tables.xm_sessions.length }, undefined];
+    }
+    if (s.startsWith("INSERT INTO xm_me_browser_sessions")) {
+      const [sid, browser_key, expires_at] = params;
+      const existing = tables.xm_me_browser_sessions.find((row) => row.sid === sid);
+      const row = { sid, browser_key, expires_at };
+      if (existing) Object.assign(existing, row);
+      else tables.xm_me_browser_sessions.push(row);
+      return [{ affectedRows: 1 }, undefined];
+    }
+    if (s.startsWith("SELECT sid, browser_key FROM xm_me_browser_sessions")) {
+      return [tables.xm_me_browser_sessions.filter((row) => row.expires_at >= params[0]).map(clone), undefined];
+    }
+    if (s.startsWith("DELETE FROM xm_me_browser_sessions")) {
+      const sids = Array.isArray(params[0]) ? params[0] : [params[0]];
+      const before = tables.xm_me_browser_sessions.length;
+      tables.xm_me_browser_sessions = tables.xm_me_browser_sessions.filter((row) =>
+        s.includes("WHERE expires_at") ? row.expires_at >= params[0] : !sids.includes(row.sid)
+      );
+      return [{ affectedRows: before - tables.xm_me_browser_sessions.length }, undefined];
     }
     if (s.startsWith("INSERT INTO notes")) {
       const [text, created_at] = params;

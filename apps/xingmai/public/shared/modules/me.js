@@ -397,7 +397,7 @@
         '<div class="me-pane" data-me-pane="devices">' +
         UI.ContentCard({
           title: "登录设备管理",
-          description: "查看有效登录会话及登录时的 IP 地址。",
+          description: "同一浏览器显示最近一次有效登录及其 IP 地址。",
           content:
             '<div class="me-device-switch" id="me-device-switch" role="group" aria-label="登录设备范围" hidden>' +
             '<button type="button" aria-pressed="true" data-device-scope="own">我的设备</button>' +
@@ -627,7 +627,7 @@
             return String(value || "").toLowerCase().includes(keyword);
           });
         });
-        sessionCount.textContent = "共 " + rows.length + " 个有效会话";
+        sessionCount.textContent = "共 " + rows.length + " 条设备记录";
         if (!rows.length) {
           sessionTable.innerHTML = '<p class="me-session-status">' +
             (keyword ? "没有匹配的登录设备" : "当前暂无有效登录会话") + "</p>";

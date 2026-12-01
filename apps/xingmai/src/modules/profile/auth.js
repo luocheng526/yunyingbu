@@ -161,6 +161,12 @@ export const SCHEMA_SQL = [
     created_at BIGINT NOT NULL,
     expires_at BIGINT NOT NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS xm_me_browser_sessions (
+    sid VARCHAR(128) NOT NULL PRIMARY KEY,
+    browser_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_at BIGINT NOT NULL,
+    KEY ix_browser_session_expires (expires_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS xm_me_notices (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     username VARCHAR(64) NOT NULL,
@@ -231,6 +237,8 @@ export async function query(sql, params = []) {
 const scryptAsync = promisify(scrypt);
 
 export const COOKIE_NAME = "mk_sid";
+const BROWSER_COOKIE = "mk_browser_id";
+const BROWSER_COOKIE_MS = 180 * 24 * 60 * 60 * 1000;
 export const DEMO_USERNAME = "罗成";
 export const DEMO_INITIAL_PASSWORD = "ChangeMe123!";
 
@@ -451,6 +459,16 @@ async function hydrateSessionsFromMysql() {
   } catch (err) {
     console.error("device hydrate failed", err);
   }
+  try {
+    await query("DELETE FROM xm_me_browser_sessions WHERE expires_at < ?", [now]);
+    const [browserRows] = await query("SELECT sid, browser_key FROM xm_me_browser_sessions WHERE expires_at >= ?", [now]);
+    for (const row of browserRows) {
+      const session = sessions.get(String(row.sid));
+      if (session) session.browserKey = row.browser_key;
+    }
+  } catch (error) {
+    console.error("Browser sessions hydrate failed", error.code || error.name);
+  }
 }
 
 async function persistSession(sid, username, createdAt, expiresAt) {
@@ -468,16 +486,23 @@ async function persistSession(sid, username, createdAt, expiresAt) {
   );
 }
 
-async function dropSession(sid) {
-  if (dbMode() !== "mysql" || !sid) {
+async function dropSessions(sids) {
+  if (dbMode() !== "mysql" || !sids.length) {
     return;
   }
-  await query("DELETE FROM xm_sessions WHERE sid = ?", [sid]);
+  const where = sids.length === 1 ? "sid = ?" : "sid IN (?)";
+  const params = sids.length === 1 ? sids : [sids];
+  await query(`DELETE FROM xm_sessions WHERE ${where}`, params);
   try {
     await ensureDeviceTable();
-    await query("DELETE FROM xm_me_devices WHERE sid = ?", [sid]);
+    await query(`DELETE FROM xm_me_devices WHERE ${where}`, params);
   } catch (err) {
     console.error("device delete failed", err);
+  }
+  try {
+    await query(`DELETE FROM xm_me_browser_sessions WHERE ${where}`, params);
+  } catch (error) {
+    console.error("Browser sessions cleanup failed", error.code || error.name);
   }
 }
 
@@ -582,14 +607,29 @@ function liveSessionsFor(username) {
   return out;
 }
 
-function publicSession(session, currentSid) {
+function latestBrowserSessions(newestFirst) {
+  const seen = new Set();
+  return newestFirst.filter(({ username, browserKey }) => {
+    if (!browserKey) return true;
+    const key = username + ":" + browserKey;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function sameBrowser(left, right) {
+  return Boolean(left?.browserKey && left.browserKey === right?.browserKey && left.username === right.username);
+}
+
+function publicSession(session, currentSid, currentSession) {
   return {
     sid: session.sid,
     device: session.device || "未知设备",
     city: session.city || session.ip || "未知地点",
     ip: normalizedIp(session.ip),
     time: shanghaiTime(Number(session.createdAt) || Date.now()),
-    current: session.sid === currentSid,
+    current: session.sid === currentSid || sameBrowser(session, currentSession),
     kind: /iPhone|Android|iPad/i.test(String(session.device || "")) ? "phone" : "monitor"
   };
 }
@@ -622,19 +662,19 @@ async function managedLoginDevices(username) {
     if (!owner && (session.username === username || isDeviceOwner(session.username) || person?.lineManager !== manager.name)) {
       continue;
     }
-    active.push({
+    active.push(session);
+  }
+  active.sort((a, b) => b.createdAt - a.createdAt);
+  const items = latestBrowserSessions(active).map((session) => {
+    const person = members.get(session.username);
+    return {
       name: person?.name || resolveUser(session.username)?.displayName || session.username,
       department: person?.department || person?.center || "",
       device: session.device || "未知设备",
       ip: normalizedIp(session.ip),
-      createdAt: session.createdAt
-    });
-  }
-  active.sort((a, b) => b.createdAt - a.createdAt);
-  const items = active.map(({ createdAt, ...item }) => ({
-    ...item,
-    time: shanghaiTime(Number(createdAt) || now)
-  }));
+      time: shanghaiTime(Number(session.createdAt) || now)
+    };
+  });
   return { scope: owner ? "all" : "team", items };
 }
 
@@ -654,6 +694,19 @@ async function persistDevice(sid, session) {
        expires_at = VALUES(expires_at)`,
     [sid, session.username, session.ua || "", session.ip || "", session.device || "", session.city || "", session.createdAt, session.expiresAt]
   );
+}
+
+async function persistBrowserSession(sid, session) {
+  if (dbMode() !== "mysql") return;
+  try {
+    await query(
+      `INSERT INTO xm_me_browser_sessions (sid, browser_key, expires_at) VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE browser_key = VALUES(browser_key), expires_at = VALUES(expires_at)`,
+      [sid, session.browserKey, session.expiresAt]
+    );
+  } catch (error) {
+    console.error("Browser session storage failed", error.code || error.name);
+  }
 }
 
 function makeNotice(username, kind, title, detail) {
@@ -1060,6 +1113,17 @@ function cookieSecure(req) {
   return proto === "https" || req.secure === true;
 }
 
+function browserCookie(req) {
+  const key = parseCookies(req)[BROWSER_COOKIE];
+  return /^[a-f0-9]{64}$/.test(key || "") ? key : "";
+}
+
+function setBrowserCookie(res, req, key) {
+  res.cookie(BROWSER_COOKIE, key, {
+    httpOnly: true, secure: cookieSecure(req), sameSite: "lax", path: "/api", maxAge: BROWSER_COOKIE_MS
+  });
+}
+
 function setSessionCookie(res, req, sid, maxAgeSec) {
   const parts = [
     `${COOKIE_NAME}=${encodeURIComponent(sid)}`,
@@ -1242,34 +1306,43 @@ authRouter.post("/login", async (req, res) => {
   const remember = Boolean(req.body?.remember);
   const maxAgeMs = remember ? SESSION_MS_REMEMBER : SESSION_MS_DEFAULT;
   const expiresAt = createdAt + maxAgeMs;
-  const others = liveSessionsFor(user.username);
+  const previousSid = parseCookies(req)[COOKIE_NAME];
+  const previous = currentUser(req)?.username === user.username ? sessions.get(previousSid) : null;
+  const browserKey = browserCookie(req) || previous?.browserKey || randomBytes(32).toString("hex");
+  if (previous && !previous.browserKey) {
+    previous.browserKey = browserKey;
+    await persistBrowserSession(previousSid, previous);
+  }
   const session = {
     username: user.username,
     createdAt,
     expiresAt,
+    browserKey,
     ua: String((req.headers && req.headers["user-agent"]) || "").slice(0, 512),
     ip,
     device: parseDevice(req.headers && req.headers["user-agent"]),
     city: location?.label.slice(0, 64) || ""
   };
+  await Promise.all([
+    persistSession(sid, user.username, createdAt, expiresAt).catch((error) => console.error("session persist failed", error)),
+    persistDevice(sid, session).catch((error) => console.error("device persist failed", error)),
+    persistBrowserSession(sid, session)
+  ]);
+  const others = liveSessionsFor(user.username);
   sessions.set(sid, session);
   setSessionCookie(res, req, sid, Math.floor(maxAgeMs / 1000));
-  persistSession(sid, user.username, createdAt, expiresAt).catch(function (err) {
-    console.error("session persist failed", err);
-  });
-  persistDevice(sid, session).catch(function (err) {
-    console.error("device persist failed", err);
-  });
+  setBrowserCookie(res, req, browserKey);
   const securityNotice = await remoteLoginNotice(session, location, others).catch((error) => {
     console.error("Login location storage failed", error.code || error.name);
     return null;
   });
-  if (others.length) {
+  const otherDevices = latestBrowserSessions(others).filter((other) => !sameBrowser(other, session));
+  if (otherDevices.length) {
     await addNotice(
       user.username,
       "multi",
       "多客户端登录",
-      "本账号已有 " + others.length + " 个在线会话，本次从 " + session.device + "（" + (session.city || ip || "未知地点") + "）登录"
+      "本账号已有 " + otherDevices.length + " 台其他设备在线，本次从 " + session.device + "（" + (session.city || ip || "未知地点") + "）登录"
     );
   }
   await resolveDesk(user);
@@ -1280,7 +1353,7 @@ authRouter.post("/logout", (req, res) => {
   const sid = parseCookies(req)[COOKIE_NAME];
   if (sid) {
     sessions.delete(sid);
-    dropSession(sid).catch(function (err) {
+    dropSessions([sid]).catch(function (err) {
       console.error("session delete failed", err);
     });
   }
@@ -1406,29 +1479,24 @@ profileRouter.post("/avatar", async (req, res) => {
 
 profileRouter.get("/sessions", (req, res) => {
   const currentSid = parseCookies(req)[COOKIE_NAME] || "";
-  if (currentSid) {
-    let session = sessions.get(currentSid);
-    if (!session || session.username !== req.user.username) {
-      session = {
-        username: req.user.username,
-        createdAt: Date.now(),
-        expiresAt: Date.now() + SESSION_MS_DEFAULT,
-        ua: "",
-        ip: "",
-        device: "",
-        city: ""
-      };
-      sessions.set(currentSid, session);
+  const currentSession = sessions.get(currentSid);
+  if (currentSession) {
+    const currentBrowser = browserCookie(req);
+    if (!currentSession.browserKey) {
+      currentSession.browserKey = currentBrowser || randomBytes(32).toString("hex");
+      void persistBrowserSession(currentSid, currentSession);
     }
-    if (!session.device) {
-      session.ua = String((req.headers && req.headers["user-agent"]) || session.ua || "");
-      session.device = parseDevice(session.ua);
-      persistDevice(currentSid, session).catch(function (err) {
+    if (!currentBrowser) setBrowserCookie(res, req, currentSession.browserKey);
+    if (!currentSession.device) {
+      currentSession.ua = String((req.headers && req.headers["user-agent"]) || currentSession.ua || "");
+      currentSession.device = parseDevice(currentSession.ua);
+      persistDevice(currentSid, currentSession).catch(function (err) {
         console.error("device backfill failed", err);
       });
     }
   }
-  const items = liveSessionsFor(req.user.username).map((item) => publicSession(item, currentSid));
+  const items = latestBrowserSessions(liveSessionsFor(req.user.username))
+    .map((item) => publicSession(item, currentSid, currentSession));
   res.set("Cache-Control", "private, no-store");
   res.json({ ok: true, currentSid, items });
 });
@@ -1447,26 +1515,34 @@ profileRouter.get("/sessions/managed", async (req, res) => {
   }
 });
 
-profileRouter.delete("/sessions/:sid", (req, res) => {
+profileRouter.delete("/sessions/:sid", async (req, res) => {
   const currentSid = parseCookies(req)[COOKIE_NAME] || "";
   const sid = String(req.params.sid || "");
   if (!sid) {
     res.status(400).json({ ok: false, error: "缺少会话" });
     return;
   }
-  if (sid === currentSid) {
+  const session = sessions.get(sid);
+  if (sid === currentSid || sameBrowser(session, sessions.get(currentSid))) {
     res.status(400).json({ ok: false, error: "不能退出当前设备" });
     return;
   }
-  const session = sessions.get(sid);
   if (!session || session.username !== req.user.username) {
     res.status(404).json({ ok: false, error: "会话不存在" });
     return;
   }
-  sessions.delete(sid);
-  dropSession(sid).catch(function (err) {
-    console.error("session delete failed", err);
-  });
+  const sids = [sid];
+  for (const [otherSid, other] of sessions) {
+    if (otherSid !== sid && sameBrowser(session, other)) sids.push(otherSid);
+  }
+  try {
+    await dropSessions(sids);
+  } catch (error) {
+    console.error("Session delete failed", error.code || error.name);
+    res.status(503).json({ ok: false, error: "暂时无法退出此设备，请重试" });
+    return;
+  }
+  for (const removedSid of sids) sessions.delete(removedSid);
   res.json({ ok: true });
 });
 
