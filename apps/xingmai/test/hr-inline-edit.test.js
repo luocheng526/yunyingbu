@@ -65,13 +65,30 @@ test('在职资料和离职导入共用同一份员工档案', async () => {
   assert.equal(cleared.age, null);
 });
 
-test('发现无效的花名册行时先报出表格行号', async () => {
+test('花名册报出每个失败行，其他有效行仍按姓名合并', async () => {
   resetHrStore();
-  await assert.rejects(importStaff([
-    { name: '第一人' },
-    { name: '第二人', age: '-1', sourceRow: '甄选第 4 行' }
-  ]), /甄选第 4 行.*年龄/);
-  assert.deepEqual(await listStaff(), []);
+  const original = await createStaff({ name: '第一人', phone: '13800000001', salary: '旧薪资' });
+  const untouched = await createStaff({ name: '未导入员工' });
+  const entries = [
+    { name: '第一人', salary: '新薪资', phone: '' },
+    { name: '第二人', age: '-1', sourceRow: '甄选第 4 行' },
+    { name: '第三人', birthday: '2026-02-31', sourceRow: '甄选第 5 行' },
+    { emergencyName: '缺姓名的记录', sourceRow: '甄选第 6 行' },
+    { name: '第四人', age: '25' }
+  ];
+  const result = await importStaff(entries);
+  assert.deepEqual([result.added, result.updated, result.unchanged], [1, 1, 0]);
+  assert.deepEqual(result.failed.map((row) => row.line), ['甄选第 4 行', '甄选第 5 行', '甄选第 6 行']);
+  assert.match(result.failed[0].error, /年龄/);
+  assert.match(result.failed[1].error, /出生日期/);
+  assert.match(result.failed[2].error, /姓名/);
+  const staff = await listStaff();
+  assert.equal(staff.length, 3);
+  const saved = staff.find((row) => row.id === original.id);
+  assert.deepEqual([saved.name, saved.salary, saved.phone], ['第一人', '新薪资', '13800000001']);
+  assert.ok(staff.some((row) => row.id === untouched.id));
+  const retry = await importStaff(entries);
+  assert.deepEqual([retry.added, retry.updated, retry.unchanged], [0, 0, 2]);
 });
 
 test('职级、司龄和合同到期日独立保存，原有编辑表单不会清除它们', async () => {

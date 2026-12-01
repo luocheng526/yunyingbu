@@ -1660,19 +1660,21 @@ function newStaff(input, actor, person) {
 
 export async function createStaff(input = {}, actor = "", { rosterActor } = {}) {
   const row = newStaff(input, actor);
-  return withStaffRoster(async (rows, people) => {
-    if (rosterActor === undefined) return writeStaff(row);
-    const person = matchOrganization(row, people);
-    const existing = person
-      ? rows.find((entry) => entry.orgPersonId === person.id)
-      : matchStaff(rows.filter((entry) => !entry.orgPersonId), row);
-    const patch = { ...staffPatch(input), ...staffDetailsPatch(input) };
-    const saved = await saveOrganization(person ? patch : row, person, people, rosterActor);
-    const updated = existing
-      ? await saveStaffRow(existing.id, { ...patch, orgPersonId: saved.id })
-      : await writeStaff({ ...row, orgPersonId: saved.id });
-    return staffWithOrganization(updated, saved);
-  });
+  return withStaffRoster((rows, people) => createStaffRecord(row, input, rows, people, rosterActor));
+}
+
+async function createStaffRecord(row, input, rows, people, rosterActor, patch = { ...staffPatch(input), ...staffDetailsPatch(input) }) {
+  if (rosterActor === undefined) return writeStaff(row);
+  const person = matchOrganization(row, people);
+  const existing = person
+    ? rows.find((entry) => entry.orgPersonId === person.id)
+    : matchStaff(rows.filter((entry) => !entry.orgPersonId), row);
+  const saved = await saveOrganization(person ? patch : row, person, people, rosterActor);
+  rememberStaffOrganization(people, saved);
+  const updated = existing
+    ? await saveStaffRow(existing.id, { ...patch, orgPersonId: saved.id })
+    : await writeStaff({ ...row, orgPersonId: saved.id });
+  return staffWithOrganization(updated, saved);
 }
 
 export async function updateStaff(id, input = {}, _actor = "", { replace = false, rosterActor } = {}) {
@@ -1687,19 +1689,25 @@ export async function updateStaff(id, input = {}, _actor = "", { replace = false
       else if (field === "tenureMonths" || (field !== "employmentStage" && rosterFields.includes(field))) patch[field] = null;
     }
   }
-  return withStaffRoster(async (rows, people) => {
-    const row = rows.find((entry) => entry.id === key);
-    const person = row?.orgPersonId ? people.find((entry) => entry.id === row.orgPersonId) : null;
-    if (!row || (row.orgPersonId && !person)) throw bad("记录不存在", 404);
-    const shared = { ...patch };
-    if (!person && input.syncOrganization === true) Object.assign(shared, row, patch);
-    const saved = person || input.syncOrganization === true
-      ? await saveOrganization(shared, person, people, rosterActor)
-      : null;
-    if (patch.status === "在职" && !patch.leftOn) patch.leftOn = "";
-    const updated = await saveStaffRow(key, saved ? { ...patch, orgPersonId: saved.id } : patch);
-    return staffWithOrganization(updated, saved);
-  });
+  return withStaffRoster((rows, people) =>
+    updateStaffRecord(rows.find((entry) => entry.id === key), patch, people, rosterActor, input.syncOrganization === true));
+}
+
+async function updateStaffRecord(row, patch, people, rosterActor, syncOrganization) {
+  const person = row?.orgPersonId ? people.find((entry) => entry.id === row.orgPersonId) : null;
+  if (!row || (row.orgPersonId && !person)) throw bad("记录不存在", 404);
+  const shared = !person && syncOrganization ? { ...row, ...patch } : patch;
+  const saved = person || syncOrganization ? await saveOrganization(shared, person, people, rosterActor) : null;
+  if (saved) rememberStaffOrganization(people, saved);
+  if (patch.status === "在职" && !patch.leftOn) patch.leftOn = "";
+  const updated = await saveStaffRow(row.id, saved ? { ...patch, orgPersonId: saved.id } : patch);
+  return staffWithOrganization(updated, saved);
+}
+
+function rememberStaffOrganization(people, person) {
+  const index = people.findIndex((entry) => entry.id === person.id);
+  if (index === -1) people.push(person);
+  else people[index] = person;
 }
 
 function matchStaff(rows, input) {
@@ -1722,36 +1730,48 @@ function matchStaff(rows, input) {
   return null;
 }
 
-export async function importStaff(rows = [], actor = "", { departures = false, rosterActor } = {}) {
-  if (!Array.isArray(rows) || !rows.length) throw bad("没有可导入的行");
-  if (rows.length > 400) throw bad("一次最多导入 400 人");
-  const validRows = rows.filter((input) => clip(input?.name, 64))
-    .map((input) => departures ? { ...input, status: "离职" } : input);
-  for (const input of validRows) {
-    try {
-      staffFrom(input);
-      staffDetailsPatch(input);
-    } catch (error) {
-      throw bad((clip(input.sourceRow, 96) || "导入行") + "：" + error.message);
+export async function importStaff(entries = [], actor = "", { departures = false, rosterActor } = {}) {
+  if (!Array.isArray(entries) || !entries.length) throw bad("没有可导入的行");
+  if (entries.length > 400) throw bad("一次最多导入 400 人");
+  return withStaffRoster(async (rows, people) => {
+    const existing = currentStaff(rows, people);
+    const result = { added: 0, updated: 0, unchanged: 0, failed: [] };
+    for (const [index, entry] of entries.entries()) {
+      const input = departures ? { ...entry, status: "离职" } : entry || {};
+      const line = clip(input.sourceRow, 96) || `第 ${index + 1} 条`;
+      try {
+        const candidate = newStaff(input, actor);
+        const patch = { ...staffPatch(input), ...staffDetailsPatch(input) };
+        for (const [field, label] of Object.entries({ joinedOn: "入职时间", birthday: "出生日期",
+          regularizedOn: "实际转正日期", leftOn: "离职日期", graduatedOn: "毕业时间" })) {
+          const value = patch[field];
+          if (!value || value.length < 10) continue;
+          const date = new Date(value + "T00:00:00Z");
+          if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+            throw bad(`${label}不是有效日期`);
+          }
+        }
+        const hit = matchStaff(existing, candidate);
+        if (hit) {
+          if ((!hit.needsOrganization || rosterActor === undefined) && Object.entries(patch)
+            .every(([key, value]) => (hit[key] ?? "") === (value ?? ""))) {
+            result.unchanged += 1;
+            continue;
+          }
+          const saved = await updateStaffRecord(hit, patch, people, rosterActor, rosterActor !== undefined);
+          Object.assign(hit, saved);
+          result.updated += 1;
+        } else {
+          const saved = await createStaffRecord(candidate, input, existing, people, rosterActor, patch);
+          existing.push(saved);
+          result.added += 1;
+        }
+      } catch (error) {
+        result.failed.push({ line, error: error.statusCode && error.statusCode < 500 ? error.message : "写入失败，请重试" });
+      }
     }
-  }
-  const existing = await listStaff();
-  let added = 0;
-  let updated = 0;
-  for (const input of validRows) {
-    const hit = matchStaff(existing, input);
-    if (hit) {
-      const saved = await updateStaff(hit.id, rosterActor === undefined ? input : { ...input, syncOrganization: true }, actor, { rosterActor });
-      Object.assign(hit, saved);
-      updated += 1;
-    } else {
-      const saved = await createStaff(input, actor, { rosterActor });
-      existing.push(saved);
-      added += 1;
-    }
-  }
-  if (!added && !updated) throw bad("没有可导入的行");
-  return { added, updated };
+    return result;
+  });
 }
 
 async function opsPunchPeople() {

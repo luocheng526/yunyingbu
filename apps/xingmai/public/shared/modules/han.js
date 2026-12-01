@@ -678,7 +678,7 @@
               '<button type="button" class="han-export-btn" id="han-export">导出</button>' +
               '<label class="han-import-btn">导入原始数据<input id="han-import" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden /></label>' +
               '<button type="button" class="han-tpl-btn" id="han-tpl">下载模板</button>') +
-          "</div>" +
+          '</div><p class="msg status han-sheet-msg" id="prod-msg" role="status"></p>' +
           (summaryView
             ? ""
             : '<div class="han-rules" id="han-rules">' +
@@ -712,8 +712,7 @@
           '<span class="han-muted">拖动移动 · 拖表头右边调列宽 · 拖行底调行高 · 点复位回到原始大小 · 双击格子编辑 · 双击主图看大图</span></div>' +
           '<div class="han-sheet-viewport" data-han-sheet>' +
           '<div class="han-sheet-pan"><table class="han-sheet" id="han-sheet">' +
-          "<thead></thead><tbody></tbody></table></div></div></div>" +
-          '<p class="msg status han-sheet-msg" id="prod-msg"></p>',
+          "<thead></thead><tbody></tbody></table></div></div></div>",
         teamTabsHtml(team) + '<div id="han-shop-tabs"></div>',
         summaryView
           ? ""
@@ -1272,52 +1271,59 @@
         }
       }
 
-      function onImported(json) {
-        if (dead) return;
-        const n = (json.created || []).length;
-        msg.textContent = json.ok
-          ? "已按本店规则导入" + n + "条" + (json.skipped ? "，跳过" + json.skipped + "条" : "")
-          : json.error || "导入失败";
-        if (json.ok) return load();
-      }
-
-      function onImport(e) {
+      async function onImport(e) {
         const file = e.target.files && e.target.files[0];
         e.target.value = "";
-        if (!file) return;
-        const name = file.name || "";
-        if (/\.xlsx$/i.test(name)) {
-          const url =
-            "/api/han/products/import-file?team=" +
-            encodeURIComponent(team) +
-            "&store=" +
-            encodeURIComponent(shop) +
-            "&filename=" +
-            encodeURIComponent(name);
-          fetch(url, {
+        if (!file || e.target.disabled) return;
+        e.target.disabled = true;
+        msg.textContent = "正在导入商品数据…";
+        try {
+          let url = "/api/han/products/import";
+          let contentType = "application/json";
+          let body;
+          if (/\.xlsx$/i.test(file.name)) {
+            url += "-file?" + new URLSearchParams({ team, store: shop, filename: file.name });
+            contentType = "application/octet-stream";
+            body = file;
+          } else if (/\.csv$/i.test(file.name)) {
+            const bytes = await file.arrayBuffer();
+            let csv;
+            try {
+              csv = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            } catch {
+              csv = new TextDecoder("gb18030").decode(bytes);
+            }
+            body = JSON.stringify({ team, store: shop, csv });
+          } else {
+            throw new Error("请选择 .xlsx 或 .csv 数据文件");
+          }
+          const response = await fetch(url, {
             method: "POST",
             credentials: "same-origin",
-            headers: { "Content-Type": "application/octet-stream" },
-            body: file,
-          })
-            .then(function (res) {
-              return res.json();
-            })
-            .then(onImported)
-            .catch(function (err) {
-              if (!dead) msg.textContent = String(err);
-            });
-          return;
+            headers: { "Content-Type": contentType },
+            body,
+          });
+          const result = await response.json().catch(() => null);
+          if (!response.ok || !result?.ok) {
+            throw new Error(result?.error || (response.status === 413 ? "文件内容过多，请分批导入" : "导入失败，请重试"));
+          }
+          if (dead) return;
+          const count = result.created?.length || 0;
+          const skipped = result.skipped || 0;
+          if (!count && !skipped) {
+            msg.textContent = "没有可导入的商品，请先填写模板";
+            return;
+          }
+          const summary = "导入完成，新增 " + count + " 条，失败 " + skipped + " 条";
+          const issues = (result.errors || []).slice(0, 3).map(({ spu, error }) =>
+            (spu ? spu + "：" : "") + (error === "name or spu required" ? "缺少商品名称、SPU 或 SKU" : error));
+          msg.textContent = [summary, ...issues].join("。");
+          if (count) await load().catch(() => { if (!dead) msg.textContent += "。列表刷新失败，请刷新页面核对"; });
+        } catch (error) {
+          if (!dead) msg.textContent = error.message || "导入失败，请重试";
+        } finally {
+          e.target.disabled = false;
         }
-        const reader = new FileReader();
-        reader.onload = function () {
-          jsonFetch("/api/han/products/import", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ team: team, store: shop, csv: String(reader.result || "") }),
-          }).then(onImported);
-        };
-        reader.readAsText(file, "utf-8");
       }
 
       const viewport = root.querySelector("[data-han-sheet]");

@@ -291,21 +291,21 @@
     if (key === "levels" && (name === "from" || name === "to")) {
       return levelSelect(key, index, name, value);
     }
-    return (
-      '<input class="xm-ui-select" style="width:100%;box-sizing:border-box" data-list="' +
+    var attributes = ' class="xm-ui-select" style="width:100%;box-sizing:border-box" data-list="' +
       esc(key) +
       '" data-i="' +
       index +
       '" data-f="' +
       esc(name) +
-      '" value="' +
-      esc(value) +
       '" placeholder="' +
       esc(placeholder) +
       '" aria-label="' +
       esc(placeholder) +
-      '">'
-    );
+      '"';
+    if (String(value).includes("\n")) {
+      return '<textarea rows="2"' + attributes + '>\n' + esc(value) + '</textarea>';
+    }
+    return '<input' + attributes + ' value="' + esc(value) + '">';
   }
 
   function tableCard(title, key, headers, fields, placeholders) {
@@ -653,19 +653,44 @@
     return board;
   }
 
+  function importRows(text) {
+    var source = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    var first = source.split("\n").find(function (line) { return line.trim() && !line.trim().startsWith("#"); }) || "";
+    var delimiter = first.includes("\t") ? "\t" : first.includes(",") ? "," : "，";
+    var rows = [], row = [], value = "", quoted = false;
+    for (var index = 0; index < source.length; index++) {
+      var char = source[index];
+      if (char === '"' && quoted && source[index + 1] === '"') {
+        value += char;
+        index++;
+      } else if (char === '"' && (quoted || !value)) {
+        quoted = !quoted;
+      } else if (!quoted && (char === delimiter || char === "\n")) {
+        row.push(value.trim());
+        value = "";
+        if (char === "\n") {
+          rows.push(row);
+          row = [];
+        }
+      } else {
+        value += char;
+      }
+    }
+    if (quoted) throw new Error("CSV 中有未闭合的引号");
+    row.push(value.trim());
+    rows.push(row);
+    return rows;
+  }
+
   function parseLines(text, section) {
     var current = section && section !== "all" ? section : "";
     var parsed = { kpis: [], ranks: [], intros: [], levels: [], goals: [], stars: [] };
-    String(text || "")
-      .replace(/^\uFEFF/, "")
-      .split(/\r?\n/)
-      .forEach(function (line) {
-        var raw = line.trim();
-        if (!raw) {
+    importRows(text).forEach(function (cells) {
+        if (!cells.some(Boolean)) {
           return;
         }
-        if (raw.charAt(0) === "#") {
-          var title = raw.slice(1).trim();
+        if (cells[0].charAt(0) === "#") {
+          var title = cells[0].slice(1).trim();
           if (title === "指标" || title === "KPI") {
             current = "kpis";
           } else if (title.indexOf("排名") >= 0) {
@@ -681,18 +706,14 @@
           }
           return;
         }
-        var cells = raw.split(/[,\t，]/).map(function (cellText) { return cellText.trim(); });
-        if (/^(姓名|名次|指标|奋斗时长|BI)/.test(cells[0])) {
-          return;
-        }
         if (current === "kpis") {
           var key = KPI_KEYS.filter(function (item) { return KPI_META[item].label === cells[0]; })[0];
-          if (key) {
+          if (key && (cells[1] || cells[2])) {
             parsed.kpis.push({ key: key, value: cells[1] || "", delta: cells[2] || "" });
           }
           return;
         }
-        if (!parsed[current]) {
+        if (!parsed[current] || ["姓名", "名次", "指标"].includes(cells[0])) {
           return;
         }
         var fields = SECTIONS[current];
@@ -781,15 +802,25 @@
 
   function applyParsed(root, parsed, section) {
     var current = collect(root);
+    state.board = current;
+    var count = Object.keys(parsed).reduce(function (total, key) { return total + parsed[key].length; }, 0);
+    if (!count) {
+      state.error = true;
+      state.msg = "没有识别到可导入的数据，请先填写模板";
+      paint(root);
+      return;
+    }
     if (section && section !== "all") {
-      current[section] = (current[section] || []).concat(parsed[section] || []);
+      current[section] = filledRows(current[section], SECTIONS[section]).concat(parsed[section] || []);
     } else {
       if (parsed.kpis.length) {
         var byKey = {};
         current.kpis.forEach(function (item) { byKey[item.key] = item; });
         parsed.kpis.forEach(function (item) {
           if (byKey[item.key]) {
-            byKey[item.key].value = item.value;
+            if (item.value) {
+              byKey[item.key].value = item.value;
+            }
             if (item.delta) {
               byKey[item.key].delta = item.delta;
             }
@@ -798,17 +829,27 @@
       }
       Object.keys(SECTIONS).forEach(function (key) {
         if ((parsed[key] || []).length) {
-          current[key] = (current[key] || []).concat(parsed[key]);
+          current[key] = filledRows(current[key], SECTIONS[key]).concat(parsed[key]);
         }
       });
     }
-    state.board = current;
     state.view = "board";
     state.entry = "form";
     state.batchKey = "";
     state.error = false;
-    state.msg = "已写入页面，点保存本月后才会留下";
+    state.msg = "已导入 " + count + " 项，请点「保存本月」提交";
     paint(root);
+  }
+
+  function importText(root, text, section) {
+    try {
+      applyParsed(root, parseLines(text, section), section);
+    } catch (error) {
+      remember(root);
+      state.error = true;
+      state.msg = error.message || "无法读取导入文件";
+      paint(root);
+    }
   }
 
   function buttonId(event) {
@@ -882,7 +923,7 @@
     if (apply && state.admin) {
       var section = apply[1];
       var paste = root.querySelector('[data-paste="' + section + '"]');
-      applyParsed(root, parseLines(paste ? paste.value : "", section), section);
+      importText(root, paste ? paste.value : "", section);
       return;
     }
     var pick = id.match(/^meet-pick-(ranks|intros|levels|goals|stars)$/);
@@ -902,7 +943,7 @@
       return;
     }
     if (id === "meet-template" || id === "meet-template-side") {
-      download("月度大会导入模板.csv", templateText(), "text/csv;charset=utf-8");
+      download("月度大会导入模板.csv", "\uFEFF" + templateText(), "text/csv;charset=utf-8");
       return;
     }
     if ((id === "meet-import" || id === "meet-import-side") && state.admin) {
@@ -995,11 +1036,20 @@
             paint(root);
             return;
           }
-          var reader = new FileReader();
-          reader.onload = function () {
-            applyParsed(root, parseLines(String(reader.result || ""), file), file);
-          };
-          reader.readAsText(picked, "utf-8");
+          picked.arrayBuffer().then(function (bytes) {
+            var text;
+            try {
+              text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            } catch (_) {
+              text = new TextDecoder("gb18030").decode(bytes);
+            }
+            importText(root, text, file);
+          }).catch(function () {
+            remember(root);
+            state.error = true;
+            state.msg = "无法读取导入文件";
+            paint(root);
+          });
         });
         root.addEventListener("click", function (event) {
           onClick(root, event);
