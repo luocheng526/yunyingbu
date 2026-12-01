@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { resetPeopleStore, patchPerson } from '../src/modules/people/store.js';
 import { resetWorkStore, getSettings } from '../src/modules/work/store.js';
-import { resetOrgMemo, saveDiaryRest } from '../src/modules/work/diary.js';
+import { obligationBundle, resetDiaryStore, resetOrgMemo, saveDiaryRest, saveDiarySettings } from '../src/modules/work/diary.js';
 import { resetCenterRecords, record, records, writeRecord, exportCenterRecords, importCenterRecords, DEFAULT_SETTINGS } from '../src/modules/work/center-db.js';
 import { organizationContext } from '../src/modules/work/center-access.js';
 import { resetTaskStore, importTasks, setTaskNotifier } from '../src/modules/work/tasks.js';
@@ -171,3 +171,70 @@ test('new reminder rules validate input and status endpoint requires director ri
     assert.equal(response.status, 200); assert.ok((await response.json()).unbound.length);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+for (const scheduleFails of [false, true]) {
+  test(scheduleFails ? '失败批次当天只运行一次，待核对人员不催交' : '17:50只同步一次，催交和页面复用当日数据', async t => {
+    const env = { DINGTALK_CLIENT_ID: 'test-key', DINGTALK_CLIENT_SECRET: 'test-secret' };
+    for (const [key, value] of Object.entries(env)) {
+      const saved = process.env[key];
+      process.env[key] = value;
+      t.after(() => {
+        if (saved === undefined) delete process.env[key];
+        else process.env[key] = saved;
+      });
+    }
+    t.after(() => {
+      resetDiaryStore();
+      setDingTransport();
+    });
+    await saveSettings(director, { revision: 0, reportMembers: ['4', '8'], weekdays: [0, 1, 2, 3, 4, 5, 6], deadline: '18:00' });
+    const policy = await saveDiarySettings(director, { delivery: { useSchedule: true, useLeave: true, operatorPersonId: 4 } }, true);
+    assert.equal(policy.ok, true);
+    const paths = [];
+    setDingTransport(async url => {
+      const endpoint = new URL(url).pathname;
+      if (endpoint.endsWith('/accessToken')) return { json: async () => ({ accessToken: 'test-token' }) };
+      paths.push(endpoint);
+      if (endpoint.endsWith('/listbyusers')) {
+        if (scheduleFails) return { json: async () => ({ errcode: 500 }) };
+        return { json: async () => ({ errcode: 0, result: { schedules: [
+          { userid: 'ding-test-4', is_rest: 'N' }, { userid: 'ding-test-8', is_rest: 'N' }
+        ] } }) };
+      }
+      assert.ok(endpoint.endsWith('/getleavestatus'));
+      return { json: async () => ({ errcode: 0, result: { leave_status: [
+        { userid: 'ding-test-8', duration_percent: 100 }
+      ] } }) };
+    });
+    const reminders = [];
+    const options = { send: async userid => { reminders.push(userid); return 'work'; } };
+    const date = '2026-11-23';
+    const ctx = await organizationContext();
+    const page = await centerData(director, { date });
+    assert.equal(page.people.find(p => p.id === '4').required, true);
+    assert.deepEqual((await dailyReminderPlan(ctx, at('18:00'))).filter(p => ['4', '8'].includes(p.personId)), []);
+    await runWorkReminders(at('17:49:59'), options);
+    assert.deepEqual(paths, []);
+
+    await runWorkReminders(at('17:50:00'), options);
+    assert.deepEqual(paths, ['/topapi/attendance/schedule/listbyusers', '/topapi/attendance/getleavestatus']);
+    const saved = exportCenterRecords();
+    resetCenterRecords();
+    importCenterRecords(saved);
+    const savedAttendance = await obligationBundle(date);
+    assert.equal(savedAttendance.attendance.get(4).pending, scheduleFails);
+    assert.equal(savedAttendance.attendance.get(8).exempt, true);
+    await runWorkReminders(at('18:00'), options);
+    await runWorkReminders(at('18:15'), options);
+    await centerData(director, { date });
+    assert.equal(paths.length, 2);
+    assert.deepEqual(reminders, scheduleFails ? [] : ['ding-test-4']);
+
+    await saveBinds([{ personId: 8, userid: 'rebound' }]);
+    assert.equal((await obligationBundle(date)).attendance.get(8).pending, true);
+    assert.equal((await obligationBundle(date)).attendance.get(8).exempt, false);
+    assert.equal((await obligationBundle(date)).attendance.get(4).pending, scheduleFails);
+    assert.equal((await obligationBundle('2026-11-22')).attendance.get(8).pending, true);
+    assert.equal(paths.length, 2);
+  });
+}

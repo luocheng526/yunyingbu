@@ -3,7 +3,8 @@ import { dbMode } from '../profile/auth.js';
 import { organizationContext } from './center-access.js';
 import { record, records, day } from './center-db.js';
 import { eligibility } from './center-reporting.js';
-import { readyDiary } from './diary.js';
+import { readyDiary, syncDiaryAttendance } from './diary.js';
+import { attendanceSnapshotStatus } from './attendance-snapshot.js';
 import { dingUserOf, shanghaiNow, workLink } from './dingtalk.js';
 import { reminderTasks, retryTaskNotices } from './tasks.js';
 
@@ -12,6 +13,7 @@ import { noticeCard } from './notice-cards.js';
 export { deliverReminder };
 
 const MINUTE = 60000;
+const ATTENDANCE_LEAD_MINUTES = 10;
 const time = value => Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value || '') ? value : value + '+08:00');
 const labelTime = value => String(value || '').replace('T', ' ');
 const terminal = task => ['已完成', '已取消'].includes(task.status);
@@ -61,7 +63,10 @@ export async function dailyReminderPlan(ctx, now = new Date()) {
   if (!ctx.config.dailyReminders || clock.hm < ctx.config.deadline) return [];
   const [required, daily] = await Promise.all([eligibility(ctx, clock.date), records('daily')]);
   const submitted = new Set(daily.filter(r => r.date === clock.date && r.submittedAt).map(r => String(r.personId)));
-  return ctx.active.filter(p => required.get(p.id)?.required && !submitted.has(p.id)).map(p => {
+  return ctx.active.filter(p => {
+    const attendance = required.get(p.id);
+    return attendance?.required && !attendance.pending && !submitted.has(p.id);
+  }).map(p => {
     const url = new URL(workLink('reports'));
     url.searchParams.set('date', clock.date); url.searchParams.set('compose', '1');
     return { id: keyOf(['daily_missing', p.id, clock.date]), reminderKind: 'daily_missing',
@@ -69,6 +74,11 @@ export async function dailyReminderPlan(ctx, now = new Date()) {
       title: '今天的日报还没提交', text: `${clock.date} 的日报尚未提交，截止时间为 ${ctx.config.deadline}，请及时提交。`,
       url: url.toString(), button: '去填日报', card: noticeCard('daily_missing', { recipientName: p.name, date: clock.date, deadline: ctx.config.deadline, url: url.toString() }) };
   });
+}
+
+export function attendanceSyncDue(deadline, now = new Date()) {
+  const minutes = hm => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+  return minutes(shanghaiNow(now).hm) >= Math.max(0, minutes(deadline) - ATTENDANCE_LEAD_MINUTES);
 }
 
 let running = null, timer = null;
@@ -82,6 +92,10 @@ async function runCycle(now, options) {
   const currentTime = () => new Date(now.getTime() + Date.now() - started);
   await readyDiary();
   const ctx = await organizationContext();
+  if (attendanceSyncDue(ctx.config.deadline, now)) {
+    try { await syncDiaryAttendance(shanghaiNow(now).date); }
+    catch { console.error('工作汇报排班和请假快照保存失败'); }
+  }
   const taskPlan = taskReminderPlan(await reminderTasks(), ctx, now);
   const dailyPlan = await dailyReminderPlan(ctx, now);
   const result = { candidates: taskPlan.length + dailyPlan.length, sent: 0, failed: 0, blocked: 0, skipped: 0, cancelled: 0 };
@@ -117,5 +131,6 @@ export async function reminderStatus(ctx) {
     .map(n => ({ title: n.title, personName: n.personName, statusLabel: labels[n.deliveryStatus] || '待发送',
       lastAttemptAt: n.lastAttemptAt, createdAt: n.createdAt, attempts: n.attempts, sentAt: n.sentAt, nextAttemptAt: n.nextAttemptAt }));
   return { ok: true, active: ctx.active.length, bound: ctx.active.length - unbound.length, unbound, recent,
+    attendanceSync: await attendanceSnapshotStatus(shanghaiNow().date),
     rule: `北京时间：截止前 ${ctx.config.dueSoonMinutes} 分钟提醒；持续逾期 / 验收超时每日 ${ctx.config.repeatReminderAt} 催办；日报 ${ctx.config.deadline} 催交。` };
 }

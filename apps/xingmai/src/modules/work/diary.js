@@ -2,6 +2,7 @@
 import { dbMode, query } from "../profile/auth.js";
 import { listGrants, listPeople, listShops, hydratePeopleRoster } from "../people/store.js";
 import { hydrateOrgStores } from "../people/org-board.js";
+import { attendanceSnapshotStatus, savedAttendance, syncAttendanceSnapshot } from "./attendance-snapshot.js";
 import {
   claimReminder,
   confirmedBinds,
@@ -9,7 +10,6 @@ import {
   dingPublic,
   discoverAgent,
   inRemindWindow,
-  loadAttendance,
   probeAttendance,
   readyDing,
   releaseReminder,
@@ -495,17 +495,23 @@ function reportsByPersonOn(date) {
   return map;
 }
 
-export async function obligationBundle(date, options = {}) {
+function attendanceRequest(date, people) {
+  const { useSchedule, useLeave, operatorPersonId } = policy.delivery;
+  return { date, people, useSchedule, useLeave, operatorPersonId };
+}
+
+export async function syncDiaryAttendance(date) {
+  await readyDiary();
+  if ((!policy.delivery.useSchedule && !policy.delivery.useLeave) || !dingPublic().app) return;
+  if ((await attendanceSnapshotStatus(date)).status !== "waiting") return;
+  const bundle = await orgBundle();
+  return syncAttendanceSnapshot(attendanceRequest(date, bundle.people));
+}
+
+export async function obligationBundle(date) {
   await readyDiary();
   const bundle = await orgBundle();
-  const attendance = await loadAttendance({
-    date,
-    people: bundle.people,
-    useSchedule: policy.delivery.useSchedule,
-    useLeave: policy.delivery.useLeave,
-    operatorPersonId: Number(policy.delivery.operatorPersonId) || 0,
-    fresh: Boolean(options.fresh)
-  });
+  const attendance = await savedAttendance(attendanceRequest(date, bundle.people));
   return { bundle, reportsByPerson: reportsByPersonOn(date), attendance };
 }
 
@@ -1266,7 +1272,7 @@ export async function noteMemberAdded(personId) {
 
 export async function reminderTargets(date) {
   await readyDiary();
-  const packed = await obligationBundle(date, { fresh: true });
+  const packed = await obligationBundle(date);
   const roster = await rosterReader();
   const targets = [];
   for (const person of packed.bundle.people) {
