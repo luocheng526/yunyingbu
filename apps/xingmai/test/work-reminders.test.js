@@ -10,6 +10,7 @@ import { resetTaskStore, importTasks, setTaskNotifier } from '../src/modules/wor
 import { saveSettings, saveDaily, centerData } from '../src/modules/work/center.js';
 import { saveBinds, resetDingStore, setDingTransport } from '../src/modules/work/dingtalk.js';
 import { taskReminderPlan, dailyReminderPlan, deliverReminder, runWorkReminders, reminderStatus } from '../src/modules/work/reminders.js';
+import { deliverDailyNotices } from '../src/modules/work/notice-delivery.js';
 import { workRouter } from '../src/modules/work/router.js';
 
 const director = { username: '罗成' }, operator = { username: '张文静' };
@@ -142,18 +143,36 @@ test('completion during queue processing cancels send; stale failure does not re
   assert.equal(next.candidates, 0); assert.equal(calls, 0);
 });
 
-test('scheduler uses new daily records and DingTalk transport and does not send duplicate legacy reminders', async () => {
-  await saveSettings(director, { revision: 0, reportMembers: ['4'], weekdays: [0,1,2,3,4,5,6] });
-  process.env.DINGTALK_NOTIFY_WEBHOOK = 'https://oapi.dingtalk.com/robot/send?access_token=test-token-12345';
+test('scheduler sends one private work notification for all eligible daily recipients', async t => {
+  await saveSettings(director, { revision: 0, reportMembers: ['4', '8'], weekdays: [0, 1, 2, 3, 4, 5, 6] });
+  const env = { DINGTALK_CLIENT_ID: 'test-key', DINGTALK_CLIENT_SECRET: 'test-secret', DINGTALK_AGENT_ID: '123' };
+  for (const [key, value] of Object.entries(env)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  t.after(() => setDingTransport());
   const sent = [];
-  setDingTransport(async (_url, options) => { sent.push(JSON.parse(options.body)); return { json: async () => ({ errcode: 0 }) }; });
-  try {
-    assert.equal((await runWorkReminders(at('18:30'))).sent, 1);
-    assert.equal((await runWorkReminders(at('18:31'))).sent, 0);
-    assert.equal(sent.length, 1); assert.deepEqual(sent[0].at.atUserIds, ['ding-test-4']);
-    assert.match(sent[0].markdown.text, /tab=reports/);
-    const status = await reminderStatus(await organizationContext()); assert.equal(status.recent[0].statusLabel, '钉钉已受理');
-  } finally { delete process.env.DINGTALK_NOTIFY_WEBHOOK; setDingTransport(); }
+  setDingTransport(async (url, options) => {
+    const route = new URL(url).pathname;
+    if (route.endsWith('/accessToken')) return { json: async () => ({ accessToken: 'test-token' }) };
+    assert.equal(route, '/topapi/message/corpconversation/asyncsend_v2');
+    sent.push(JSON.parse(options.body));
+    return { json: async () => ({ errcode: 0, task_id: 5678 }) };
+  });
+  assert.equal((await runWorkReminders(at('18:30'))).sent, 2);
+  assert.equal((await runWorkReminders(at('18:31'))).sent, 0);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].userid_list.split(',').sort(), ['ding-test-4', 'ding-test-8']);
+  assert.equal(sent[0].to_all_user, false);
+  assert.doesNotMatch(JSON.stringify(sent[0].msg), /接收人|张文静/);
+  assert.match(sent[0].msg.oa.message_url, /tab=reports/);
+  const receipts = (await records('notice')).filter(notice => notice.sentAt);
+  assert.equal(receipts.length, 2);
+  assert.ok(receipts.every(notice => notice.providerTaskId === '5678'));
 });
 
 test('new reminder rules validate input and status endpoint requires director rights', async () => {
@@ -207,7 +226,7 @@ for (const scheduleFails of [false, true]) {
       ] } }) };
     });
     const reminders = [];
-    const options = { send: async userid => { reminders.push(userid); return 'work'; } };
+    const options = { sendBatch: async userids => { reminders.push(...userids); return 'test-receipt'; } };
     const date = '2026-11-23';
     const ctx = await organizationContext();
     const page = await centerData(director, { date });
@@ -238,3 +257,48 @@ for (const scheduleFails of [false, true]) {
     assert.equal(paths.length, 2);
   });
 }
+
+test('daily batch retries only unresolved current recipients after backoff', async () => {
+  const first = item({ id: 'daily:test:first', personId: '4', reminderKind: 'daily_missing' });
+  const second = item({ id: 'daily:test:second', personId: '8', reminderKind: 'daily_missing' });
+  const invalid = item({ id: 'daily:test:invalid', personId: '5', reminderKind: 'daily_missing' });
+  let now = at('18:00');
+  let secondSubmitted = false;
+  const sends = [];
+  const options = {
+    now: () => now,
+    resolveUser: personId => personId === '5' ? 'unintended,recipient' : 'ding-' + personId,
+    isCurrent: async candidate => candidate !== second || !secondSubmitted,
+    sendBatch: async userids => {
+      sends.push(userids);
+      if (sends.length === 1) throw new Error('temporarily unavailable');
+      return 'receipt';
+    }
+  };
+  assert.deepEqual(await deliverDailyNotices([first, second, invalid], options),
+    { sent: 0, failed: 2, blocked: 1, skipped: 0, cancelled: 0 });
+  now = at('18:00:30');
+  assert.equal((await deliverDailyNotices([first, second, invalid], options)).skipped, 3);
+  secondSubmitted = true;
+  now = at('18:01');
+  assert.equal((await deliverDailyNotices([first, second, invalid], options)).sent, 1);
+  assert.deepEqual(sends, [['ding-4', 'ding-8'], ['ding-4']]);
+  assert.equal((await record(first.id)).providerTaskId, 'receipt');
+  assert.equal((await record(second.id)).sentAt, undefined);
+  assert.equal((await record(invalid.id)).attempts, 0);
+});
+
+test('daily work notifications split eligible recipients into groups of at most 100', async () => {
+  const items = Array.from({ length: 102 }, (_, index) =>
+    item({ id: 'daily:limit:' + index, personId: String(index), reminderKind: 'daily_missing' }));
+  const batches = [];
+  const result = await deliverDailyNotices(items, {
+    resolveUser: personId => personId === '0' ? '' : 'ding-' + personId,
+    isCurrent: async () => true,
+    sendBatch: async userids => { batches.push(userids); return 'receipt-' + batches.length; }
+  });
+  assert.equal(result.sent, 101);
+  assert.equal(result.blocked, 1);
+  assert.deepEqual(batches.map(users => users.length), [100, 1]);
+  assert.equal(new Set(batches.flat()).size, 101);
+});

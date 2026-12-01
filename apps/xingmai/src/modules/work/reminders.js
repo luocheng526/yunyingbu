@@ -8,7 +8,7 @@ import { attendanceSnapshotStatus } from './attendance-snapshot.js';
 import { dingUserOf, shanghaiNow, workLink } from './dingtalk.js';
 import { reminderTasks, retryTaskNotices } from './tasks.js';
 
-import { deliverNotice as deliverReminder } from './notice-delivery.js';
+import { deliverDailyNotices, deliverNotice as deliverReminder } from './notice-delivery.js';
 import { noticeCard } from './notice-cards.js';
 export { deliverReminder };
 
@@ -99,15 +99,19 @@ async function runCycle(now, options) {
   const taskPlan = taskReminderPlan(await reminderTasks(), ctx, now);
   const dailyPlan = await dailyReminderPlan(ctx, now);
   const result = { candidates: taskPlan.length + dailyPlan.length, sent: 0, failed: 0, blocked: 0, skipped: 0, cancelled: 0 };
-  for (const item of [...taskPlan, ...dailyPlan]) {
-    const isCurrent = async () => {
-      if (item.taskId) return taskReminderPlan(await reminderTasks(item.taskId), ctx, currentTime()).some(next => next.id === item.id);
-      if (day(currentTime()) !== item.workDate) return false;
-      return !(await record(`daily:${item.personId}:${item.workDate}`))?.submittedAt;
-    };
+  for (const item of taskPlan) {
+    const isCurrent = async () => taskReminderPlan(await reminderTasks(item.taskId), ctx, currentTime()).some(next => next.id === item.id);
     try { result[await deliverReminder(item, { ...options, now: currentTime(), isCurrent })]++; }
     catch { result.failed++; console.error('工作提醒记录失败，将在下一轮重试', item.id); }
   }
+  const dailyResult = await deliverDailyNotices(dailyPlan, {
+    ...options, now: currentTime,
+    async isCurrent(item) {
+      if (day(currentTime()) !== item.workDate) return false;
+      return !(await record(`daily:${item.personId}:${item.workDate}`))?.submittedAt;
+    }
+  });
+  for (const [state, count] of Object.entries(dailyResult)) result[state] += count;
   result.events = await retryTaskNotices(ctx, { ...options, now: currentTime() });
   return result;
 }

@@ -836,6 +836,7 @@ async function sendCorpCard(userid, title, markdown, url, button, card = null) {
   const accepted = await oapi("/topapi/message/corpconversation/asyncsend_v2", {
     agent_id: Number(agentId) || agentId,
     userid_list: userid,
+    to_all_user: false,
     msg: { msgtype: "oa", oa: cardOA({ ...(card || legacyCard(title, markdown, url, button, '')),
       url: url || WORK_URL, button: button || '去处理' }) }
   });
@@ -846,6 +847,11 @@ async function sendCorpCard(userid, title, markdown, url, button, card = null) {
 export function sendPrivateWorkNotice(userid, title, markdown, url, button) {
   if (!userid) throw dingFail("员工尚未绑定钉钉");
   return sendCorpCard(userid, title, markdown, url, button);
+}
+
+export function sendBatchWorkNotice(userids, item) {
+  const card = item.card ? { ...item.card, recipientName: "" } : undefined;
+  return sendCorpCard(userids.join(","), item.title, item.text, item.url, item.button, card);
 }
 
 export async function sendTaskNotice(userid, title, markdown, url, button = "去处理", name = "", card = null) {
