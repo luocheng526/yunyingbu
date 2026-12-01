@@ -1,5 +1,6 @@
 import { promisify } from "node:util";
 import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import { Router } from "express";
 
 let mysqlLib = null;
@@ -398,9 +399,6 @@ async function hydrateSessionsFromMysql() {
   }
   const now = Date.now();
   await query("DELETE FROM xm_sessions WHERE expires_at < ?", [now]);
-  await query(
-    "DELETE FROM xm_sessions WHERE sid NOT IN (SELECT sid FROM (SELECT sid FROM xm_sessions ORDER BY expires_at DESC LIMIT 8) keep)"
-  );
   const [rows] = await query(
     "SELECT sid, username, created_at, expires_at FROM xm_sessions WHERE expires_at >= ?",
     [now]
@@ -501,15 +499,19 @@ async function ensureAvatarTable() {
   avatarTableReady = true;
 }
 
+function normalizedIp(value) {
+  const ip = String(value || "").trim();
+  const ipv4 = ip.replace(/^::ffff:/i, "");
+  return isIP(ipv4) === 4 ? ipv4 : isIP(ip) === 6 ? ip : "";
+}
+
 function requestIp(req) {
-  const forwarded = String((req && req.headers && req.headers["x-forwarded-for"]) || "")
-    .split(",")[0]
-    .trim();
-  if (forwarded) {
-    return forwarded.slice(0, 64);
+  const peer = normalizedIp(req?.socket?.remoteAddress);
+  // Nginx overwrites X-Real-IP before forwarding to the loopback listener.
+  if (peer === "127.0.0.1" || peer === "::1") {
+    return normalizedIp(req.headers?.["x-real-ip"]) || peer;
   }
-  const addr = req && req.socket && req.socket.remoteAddress;
-  return String(addr || "").slice(0, 64);
+  return peer;
 }
 
 function shanghaiTime(ms) {
@@ -580,11 +582,55 @@ function publicSession(session, currentSid) {
     sid: session.sid,
     device: session.device || "未知设备",
     city: session.city || session.ip || "未知地点",
-    ip: session.ip || "",
+    ip: normalizedIp(session.ip),
     time: shanghaiTime(Number(session.createdAt) || Date.now()),
     current: session.sid === currentSid,
     kind: /iPhone|Android|iPad/i.test(String(session.device || "")) ? "phone" : "monitor"
   };
+}
+
+function isDeviceOwner(username) {
+  return username === "罗成" || username.toLowerCase() === "luocheng";
+}
+
+async function managedLoginDevices(username) {
+  const roster = await import("../people/store.js");
+  await roster.hydratePeopleRoster();
+  const members = new Map();
+  const names = new Map();
+  for (const person of roster.listPeople()) {
+    if (person.demo) continue;
+    members.set(person.username, members.has(person.username) ? null : person);
+    names.set(person.name, (names.get(person.name) || 0) + 1);
+  }
+  const owner = isDeviceOwner(username);
+  const manager = members.get(username);
+  if (!owner && (manager?.status !== "在职" || manager.role !== "经理" || names.get(manager.name) !== 1)) {
+    return null;
+  }
+
+  const now = Date.now();
+  const active = [];
+  for (const session of sessions.values()) {
+    if (session.expiresAt <= now) continue;
+    const person = members.get(session.username);
+    if (!owner && (session.username === username || isDeviceOwner(session.username) || person?.lineManager !== manager.name)) {
+      continue;
+    }
+    active.push({
+      name: person?.name || resolveUser(session.username)?.displayName || session.username,
+      department: person?.department || person?.center || "",
+      device: session.device || "未知设备",
+      ip: normalizedIp(session.ip),
+      createdAt: session.createdAt
+    });
+  }
+  active.sort((a, b) => b.createdAt - a.createdAt);
+  const items = active.map(({ createdAt, ...item }) => ({
+    ...item,
+    time: shanghaiTime(Number(createdAt) || now)
+  }));
+  return { scope: owner ? "all" : "team", items };
 }
 
 async function persistDevice(sid, session) {
@@ -1177,18 +1223,31 @@ profileRouter.get("/sessions", (req, res) => {
       };
       sessions.set(currentSid, session);
     }
-    if (!session.device || !session.ip) {
+    if (!session.device) {
       session.ua = String((req.headers && req.headers["user-agent"]) || session.ua || "");
-      session.ip = requestIp(req) || session.ip || "";
       session.device = parseDevice(session.ua);
-      session.city = requestCity(req);
       persistDevice(currentSid, session).catch(function (err) {
         console.error("device backfill failed", err);
       });
     }
   }
   const items = liveSessionsFor(req.user.username).map((item) => publicSession(item, currentSid));
+  res.set("Cache-Control", "private, no-store");
   res.json({ ok: true, currentSid, items });
+});
+
+profileRouter.get("/sessions/managed", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const result = await managedLoginDevices(req.user.username);
+    if (!result) {
+      res.status(403).json({ ok: false, error: "无权查看他人的登录设备" });
+      return;
+    }
+    res.json({ ok: true, ...result });
+  } catch {
+    res.status(503).json({ ok: false, error: "登录设备暂时无法读取" });
+  }
 });
 
 profileRouter.delete("/sessions/:sid", (req, res) => {

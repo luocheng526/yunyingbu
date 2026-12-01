@@ -138,6 +138,22 @@
       ".me-dev:first-child{border-top:0;}" +
       ".me-dev-n{display:inline-flex;align-items:center;gap:8px;font-weight:700;flex-wrap:wrap;}" +
       ".me-city,.me-time{color:var(--xm-ui-text-muted,#8b98ad);white-space:nowrap;}" +
+      ".me-device-switch{display:flex;flex-wrap:wrap;gap:4px;padding:4px;width:fit-content;margin:0 0 10px;border-radius:9px;background:var(--xm-ui-surface-soft,#f6f8fc);}" +
+      ".me-device-switch[hidden]{display:none;}" +
+      ".me-device-switch button{border:0;border-radius:6px;background:transparent;color:var(--xm-ui-text-secondary,#52617a);font:inherit;font-size:13px;padding:6px 12px;cursor:pointer;}" +
+      ".me-device-switch button[aria-pressed=true]{background:var(--xm-ui-surface,#fff);color:var(--xm-ui-primary,#1677ff);font-weight:700;box-shadow:0 1px 4px #17335c1a;}" +
+      ".me-session-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;}" +
+      ".me-page #me-session-search{width:min(280px,100%);margin:0;color:var(--xm-ui-text,#17233d);background:var(--xm-ui-surface,#fff);}" +
+      ".me-page #me-session-search:focus-visible{outline:2px solid var(--xm-ui-primary,#1677ff);outline-offset:1px;}" +
+      ".me-session-count{margin-left:auto;color:var(--xm-ui-text-secondary,#52617a);font-size:12px;}" +
+      ".me-session-table{overflow:auto;}" +
+      ".me-session-table table{width:100%;min-width:620px;border-collapse:collapse;text-align:left;}" +
+      ".me-session-table th{background:var(--xm-ui-surface-soft,#f6f8fc);color:var(--xm-ui-text-secondary,#52617a);white-space:nowrap;}" +
+      ".me-session-table td{border-bottom:1px solid var(--xm-ui-border,#e4ebf5);}" +
+      ".me-session-ip{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;}" +
+      ".me-session-status{margin:0;padding:16px 0;color:var(--xm-ui-text-secondary,#52617a);font-size:13px;}" +
+      "@media(max-width:900px){#xm-content .me-page:has(.me-pane.on[data-me-pane=devices]){overflow:auto;}.me-pane.on[data-me-pane=devices]{flex:0 0 auto;overflow:visible;}}" +
+      "@media(max-width:600px){#device-list-all .me-dev{grid-template-columns:minmax(0,1fr) auto;}#device-list-all .me-dev-n{grid-column:1/-1;}#device-list-all .me-time,#device-list-all .me-session-ip{white-space:normal;overflow-wrap:anywhere;}}" +
       ".me-page input:not([type=file]){display:block;width:100%;margin:0 0 8px;padding:8px 12px;border:1px solid var(--xm-ui-border-strong,#d7e2f0);border-radius:8px;font:inherit;font-size:13px;background:#fff;box-sizing:border-box;}" +
       ".me-page .status{min-height:0;margin:0 0 4px;font-size:13px;}" +
       ".me-page .status.error{color:var(--xm-ui-red,#e5484d);}" +
@@ -381,8 +397,17 @@
         '<div class="me-pane" data-me-pane="devices">' +
         UI.ContentCard({
           title: "登录设备管理",
-          description: "当前登录过的设备。可退出非本机会话。",
-          content: '<div id="device-list-all"></div>'
+          description: "查看有效登录会话及登录时的 IP 地址。",
+          content:
+            '<div class="me-device-switch" id="me-device-switch" role="group" aria-label="登录设备范围" hidden>' +
+            '<button type="button" aria-pressed="true" data-device-scope="own">我的设备</button>' +
+            '<button type="button" aria-pressed="false" data-device-scope="managed">团队设备</button></div>' +
+            '<div id="device-list-all"></div>' +
+            '<div id="me-managed-devices" hidden><div class="me-session-tools">' +
+            '<input id="me-session-search" type="search" aria-label="搜索姓名、部门或 IP" placeholder="搜索姓名、部门或 IP">' +
+            UI.button({ id: "me-session-refresh", label: "刷新", size: "small", variant: "secondary" }) +
+            '<span id="me-session-count" class="me-session-count" aria-live="polite"></span></div>' +
+            '<div id="me-session-table" class="me-session-table" aria-live="polite"></div></div>'
         }) +
         "</div>" +
         '<div class="me-pane" data-me-pane="logs">' +
@@ -399,6 +424,15 @@
       let currentUser = {};
       let phoneRaw = "";
       let phoneOpen = false;
+      const deviceSwitch = root.querySelector("#me-device-switch");
+      const myDevices = root.querySelector("#device-list-all");
+      const managedDevices = root.querySelector("#me-managed-devices");
+      const sessionSearch = root.querySelector("#me-session-search");
+      const sessionCount = root.querySelector("#me-session-count");
+      const sessionTable = root.querySelector("#me-session-table");
+      let deviceScope = "own";
+      let managedItems = [];
+      let managedRequest = 0;
 
       function setStatus(message, kind) {
         statusEl.textContent = message || "";
@@ -435,6 +469,7 @@
         }
         if (paneId === "devices") {
           loadSessions();
+          loadManagedSessions();
         }
       }
 
@@ -491,6 +526,7 @@
               : "⋯";
             const icon = item.kind === "phone" ? phone : monitor;
             const action = item.current ? (managed ? "本机" : "⋯") : kick;
+            const address = managed ? "IP " + (item.ip || "未记录") : item.city || "";
             return (
               '<div class="me-dev" data-sid="' +
               escapeHtml(item.sid || "") +
@@ -499,8 +535,8 @@
               " " +
               escapeHtml(item.device || "未知设备") +
               (item.current ? now : "") +
-              '</span><span class="me-city">' +
-              escapeHtml(item.city || "") +
+              '</span><span class="me-city' + (managed ? ' me-session-ip' : '') + '">' +
+              escapeHtml(address) +
               '</span><span class="me-time">' +
               escapeHtml(item.time || "") +
               "</span><span>" +
@@ -569,8 +605,71 @@
             items = currentDeviceFallback();
           }
           root.querySelector("#device-list").innerHTML = deviceTable(items, false);
-          root.querySelector("#device-list-all").innerHTML = deviceTable(items, true);
+          myDevices.innerHTML = deviceTable(items, true);
         });
+      }
+
+      function showDeviceScope(scope) {
+        deviceScope = scope;
+        deviceSwitch.querySelectorAll("[data-device-scope]").forEach(function (button) {
+          button.setAttribute("aria-pressed", String(button.dataset.deviceScope === scope));
+        });
+        myDevices.hidden = scope !== "own";
+        managedDevices.hidden = scope !== "managed";
+      }
+
+      function renderManagedSessions() {
+        const keyword = sessionSearch.value.trim().toLowerCase();
+        const rows = managedItems.filter(function (item) {
+          return [item.name, item.department, item.ip].some(function (value) {
+            return String(value || "").toLowerCase().includes(keyword);
+          });
+        });
+        sessionCount.textContent = "共 " + rows.length + " 个有效会话";
+        if (!rows.length) {
+          sessionTable.innerHTML = '<p class="me-session-status">' +
+            (keyword ? "没有匹配的登录设备" : "当前暂无有效登录会话") + "</p>";
+          return;
+        }
+        sessionTable.innerHTML =
+          '<table class="xm-ui-table" aria-label="成员登录设备"><thead><tr>' +
+          '<th scope="col">成员</th><th scope="col">所属部门</th><th scope="col">设备 / 浏览器</th>' +
+          '<th scope="col">登录 IP</th><th scope="col">登录时间</th></tr></thead><tbody>' +
+          rows.map(function (item) {
+            return '<tr><td><strong>' + escapeHtml(item.name) + '</strong></td><td>' +
+              escapeHtml(item.department || "—") + '</td><td>' + escapeHtml(item.device) +
+              '</td><td class="me-session-ip">' + escapeHtml(item.ip || "未记录") +
+              '</td><td class="me-time">' + escapeHtml(item.time) + '</td></tr>';
+          }).join("") + "</tbody></table>";
+      }
+
+      async function loadManagedSessions() {
+        const request = ++managedRequest;
+        managedItems = [];
+        sessionSearch.disabled = true;
+        sessionCount.textContent = "";
+        sessionTable.innerHTML = '<p class="me-session-status">正在读取登录设备…</p>';
+        try {
+          const result = await api("/api/profile/sessions/managed");
+          if (dead || request !== managedRequest) return;
+          if (result.res.status === 403 || result.res.status === 401) {
+            showDeviceScope("own");
+            deviceSwitch.hidden = true;
+            return;
+          }
+          if (!result.res.ok || !["all", "team"].includes(result.data.scope)) {
+            throw new Error("登录设备读取失败");
+          }
+          deviceSwitch.querySelector('[data-device-scope="managed"]').textContent =
+            result.data.scope === "all" ? "全员设备" : "团队设备";
+          deviceSwitch.hidden = false;
+          managedItems = result.data.items || [];
+          sessionSearch.disabled = false;
+          renderManagedSessions();
+        } catch (_err) {
+          if (dead || request !== managedRequest) return;
+          sessionTable.innerHTML = '<p class="me-session-status">登录设备暂时无法读取，请刷新重试。</p>';
+        }
       }
 
       function loadNotices() {
@@ -978,7 +1077,15 @@
           }
         });
       });
-      root.querySelector("#device-list-all").addEventListener("click", function (event) {
+      deviceSwitch.addEventListener("click", function (event) {
+        const button = event.target.closest("[data-device-scope]");
+        if (!button || button.dataset.deviceScope === deviceScope) return;
+        showDeviceScope(button.dataset.deviceScope);
+        if (deviceScope === "managed") loadManagedSessions();
+      });
+      sessionSearch.addEventListener("input", renderManagedSessions);
+      root.querySelector("#me-session-refresh").addEventListener("click", loadManagedSessions);
+      myDevices.addEventListener("click", function (event) {
         const kick = event.target.closest(".me-dev-out");
         if (!kick) {
           return;
