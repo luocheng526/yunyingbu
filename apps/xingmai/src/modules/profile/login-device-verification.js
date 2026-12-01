@@ -34,15 +34,23 @@ export function loginDeviceVerificationEnabled(env = process.env) {
   return env.LOGIN_DEVICE_VERIFICATION_ENABLED === "1" || Boolean(env.LOGIN_DEVICE_VERIFICATION_TEAM_SCOPE?.trim());
 }
 
-export function deviceVerificationPolicy({ username, owner, person, people = [], roleOf }, env = process.env) {
+export function deviceVerificationTarget({ owner, person, roleOf }, env = process.env) {
   if (!loginDeviceVerificationEnabled(env)) return null;
   const role = person ? roleOf(person) : "";
-  if (!owner && !PROTECTED_ROLES.has(role)) return null;
+  if (!owner && !role) return null;
   const managerName = owner ? "" : String(person.lineManager || (MANAGER_ROLES.has(role) ? person.name : "")).trim();
   const teamScope = env.LOGIN_DEVICE_VERIFICATION_TEAM_SCOPE?.trim();
   if (teamScope && (owner || !managerName || !teamScope.split(",").some((name) => name.trim() === managerName))) {
     return null;
   }
+  return { role, managerName, required: owner || PROTECTED_ROLES.has(role) };
+}
+
+export function deviceVerificationPolicy(input, env = process.env) {
+  const { username, owner, person, people = [], roleOf, additionalRule } = input;
+  const target = deviceVerificationTarget(input, env);
+  if (!target || (!target.required && !additionalRule)) return null;
+  const { managerName } = target;
 
   let recipients;
   try {

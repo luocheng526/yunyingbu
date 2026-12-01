@@ -3,11 +3,12 @@ import { after, test } from "node:test";
 import { createApp } from "../src/app.js";
 import { createPerson, patchPerson } from "../src/modules/people/store.js";
 import {
-  addUserForTests, resetStoreForTests, setLoginDeviceVerifierForTests
+  addUserForTests, resetStoreForTests, setLoginDeviceRuleStoreForTests, setLoginDeviceVerifierForTests
 } from "../src/modules/profile/auth.js";
 import {
   createLoginDeviceVerifier, deviceVerificationPolicy, loginSmtpEndpoint, makeLoginDeviceToken
 } from "../src/modules/profile/login-device-verification.js";
+import { createLoginDeviceRulesStore } from "../src/modules/profile/login-device-rules.js";
 
 const server = createApp().listen(0, "127.0.0.1");
 await new Promise((resolve) => server.once("listening", resolve));
@@ -90,6 +91,7 @@ test("new-device login sends codes to the roster manager or owner and scopes tru
   const sent = [];
   const trusted = new Map();
   let time = Date.now();
+  setLoginDeviceRuleStoreForTests({ async required() { return false; } });
   setLoginDeviceVerifierForTests(createLoginDeviceVerifier({
     now: () => time,
     async sendCode(message) { sent.push(message); },
@@ -144,6 +146,104 @@ test("new-device login sends codes to the roster manager or owner and scopes tru
     assert.equal(sent.length, 4);
     assert.equal((await patchPerson(manager.person.id, { status: "离职" })).ok, true);
     assert.equal((await login("verification-supervisor", {}, cookie)).status, 503);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetStoreForTests();
+  }
+});
+
+test("owner can add team and member verification rules without expanding the rollout", async () => {
+  resetStoreForTests();
+  const fixtures = [
+    { name: "规则甲经理", username: "rules-lead-a", role: "经理", lineManager: "规则甲经理" },
+    { name: "规则乙经理", username: "rules-lead-b", role: "经理", lineManager: "规则乙经理" },
+    { name: "范围外经理", username: "rules-lead-out", role: "经理", lineManager: "范围外经理" },
+    { name: "规则甲储备", username: "rules-reserve-a", role: "储备", lineManager: "规则甲经理" },
+    { name: "规则乙储备", username: "rules-reserve-b", role: "储备", lineManager: "规则乙经理" },
+    { name: "范围外储备", username: "rules-reserve-out", role: "储备", lineManager: "范围外经理" }
+  ];
+  for (const person of fixtures) {
+    const result = await createPerson({ ...person, password });
+    assert.equal(result.ok, true);
+    person.id = String(result.person.id);
+  }
+  const config = {
+    LOGIN_DEVICE_VERIFICATION_ENABLED: "0",
+    LOGIN_DEVICE_VERIFICATION_TEAM_SCOPE: "规则甲经理,规则乙经理",
+    LOGIN_DEVICE_VERIFICATION_FROM: "site@example.com",
+    LOGIN_DEVICE_VERIFICATION_RECIPIENTS: JSON.stringify({
+      "rules-lead-a": "manager-a@example.com", "rules-lead-b": "manager-b@example.com"
+    })
+  };
+  const previous = Object.fromEntries(Object.keys(config).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, config);
+  const rules = new Map();
+  setLoginDeviceRuleStoreForTests(createLoginDeviceRulesStore(async (sql, params) => {
+    if (sql.startsWith("SELECT kind")) return [[...rules.values()]];
+    if (sql.startsWith("SELECT 1")) return [[
+      rules.has("person:" + params[0]) || rules.has("role:" + params[1]) ? { enabled: 1 } : null
+    ].filter(Boolean)];
+    const [kind, key] = params;
+    if (sql.startsWith("INSERT")) rules.set(kind + ":" + key, { kind, rule_key: key });
+    else if (sql.startsWith("DELETE")) rules.delete(kind + ":" + key);
+    else assert.fail("Unexpected rules query");
+    return [{ affectedRows: 1 }];
+  }));
+  const sent = [];
+  let time = Date.now();
+  setLoginDeviceVerifierForTests(createLoginDeviceVerifier({
+    now: () => time,
+    async sendCode(details) { sent.push(details); },
+    async findTrusted() { return false; },
+    async saveTrusted() {}
+  }));
+  const cookie = (response) => response.headers.get("set-cookie").split(";")[0];
+  function settings(session, update) {
+    return fetch(base + "/api/profile/login-device-rules", {
+      headers: { Cookie: session, "Content-Type": "application/json" },
+      method: update ? "PATCH" : "GET", body: update ? JSON.stringify(update) : undefined
+    });
+  }
+  try {
+    const owner = cookie(await login("luocheng", { password: "ChangeMe123!" }));
+    const employee = await login("rules-reserve-a");
+    assert.equal(employee.status, 200);
+    assert.equal((await settings(cookie(employee))).status, 403);
+    assert.equal((await settings(cookie(employee), { kind: "person", id: fixtures[3].id, enabled: true })).status, 403);
+    const read = await settings(owner);
+    assert.equal(read.status, 200);
+    assert.equal(read.headers.get("cache-control"), "private, no-store");
+    const visible = await read.json();
+    assert.deepEqual(visible.teams.map((team) => team.name).sort(), ["规则甲经理", "规则乙经理"].sort());
+    assert.ok(visible.people.every((person) => !("password" in person) && !("email" in person)));
+    assert.equal((await settings(owner, { kind: "person", id: fixtures[5].id, enabled: true })).status, 400);
+    assert.equal((await settings(owner, { kind: "role", team: "范围外经理", role: "储备", enabled: true })).status, 400);
+
+    const role = { kind: "role", team: "规则甲经理", role: "储备", enabled: true };
+    assert.equal((await settings(owner, role)).status, 200);
+    assert.equal((await login("rules-reserve-a")).status, 202);
+    assert.equal(sent.at(-1).recipient, "manager-a@example.com");
+    assert.equal((await login("rules-reserve-b")).status, 200);
+    assert.equal((await login("rules-reserve-out")).status, 200);
+    const person = { kind: "person", id: fixtures[4].id, enabled: true };
+    assert.equal((await settings(owner, person)).status, 200);
+    assert.equal((await login("rules-reserve-b")).status, 202);
+    assert.equal(sent.at(-1).recipient, "manager-b@example.com");
+    assert.equal((await login("rules-lead-b")).status, 202);
+    assert.equal(sent.at(-1).recipient, "manager-b@example.com");
+    const overlappingPerson = { kind: "person", id: fixtures[3].id, enabled: true };
+    assert.equal((await settings(owner, overlappingPerson)).status, 200);
+    assert.equal((await settings(owner, { ...role, enabled: false })).status, 200);
+    time += 61_000;
+    assert.equal((await login("rules-reserve-a")).status, 202);
+    assert.equal(sent.at(-1).recipient, "manager-a@example.com");
+    assert.equal((await settings(owner, { ...overlappingPerson, enabled: false })).status, 200);
+    assert.equal((await settings(owner, { ...person, enabled: false })).status, 200);
+    assert.equal((await login("rules-reserve-a")).status, 200);
+    assert.equal((await login("rules-reserve-b")).status, 200);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];

@@ -3,9 +3,12 @@ import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "no
 import { isIP } from "node:net";
 import { Router } from "express";
 import {
-  createLoginDeviceVerifier, deviceVerificationPolicy, LOGIN_DEVICE_COOKIE, LoginVerificationError,
+  createLoginDeviceVerifier, deviceVerificationPolicy, deviceVerificationTarget, LOGIN_DEVICE_COOKIE, LoginVerificationError,
   loginDeviceToken, loginDeviceVerificationEnabled, makeLoginDeviceToken, TRUSTED_DEVICE_MS
 } from "./login-device-verification.js";
+import {
+  createLoginDeviceRulesStore, editableLoginDeviceRules, loginDeviceRuleUpdate, LOGIN_DEVICE_RULES_SCHEMA
+} from "./login-device-rules.js";
 import { locationChanged, loginLocation, mostPreciseLocation, warmLoginLocations } from "./login-location.js";
 
 let mysqlLib = null;
@@ -145,6 +148,7 @@ export const SCHEMA_SQL = [
     PRIMARY KEY (policy_key, device_hash),
     KEY ix_login_trusted_device_expires (expires_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  LOGIN_DEVICE_RULES_SCHEMA,
   `CREATE TABLE IF NOT EXISTS xm_me_avatars (
     username VARCHAR(64) NOT NULL PRIMARY KEY,
     mime VARCHAR(64) NOT NULL,
@@ -914,6 +918,7 @@ export function resetStoreForTests() {
   noticeTableReady = false;
   avatarTableReady = false;
   loginDeviceVerifier = defaultLoginDeviceVerifier;
+  loginDeviceRuleStore = defaultLoginDeviceRuleStore;
   seed();
 }
 
@@ -1225,9 +1230,20 @@ const defaultLoginDeviceVerifier = createLoginDeviceVerifier({
   }
 });
 let loginDeviceVerifier = defaultLoginDeviceVerifier;
+const defaultLoginDeviceRuleStore = createLoginDeviceRulesStore(async (sql, params) => {
+  if (dbMode() !== "mysql") {
+    throw new LoginVerificationError(503, "登录验证规则暂时无法读取，请联系管理员");
+  }
+  return query(sql, params);
+});
+let loginDeviceRuleStore = defaultLoginDeviceRuleStore;
 
 export function setLoginDeviceVerifierForTests(verifier) {
   loginDeviceVerifier = verifier;
+}
+
+export function setLoginDeviceRuleStoreForTests(store) {
+  loginDeviceRuleStore = store;
 }
 
 authRouter.post("/login", async (req, res) => {
@@ -1252,13 +1268,17 @@ authRouter.post("/login", async (req, res) => {
   const { user, credential } = auth;
   const challengeId = typeof req.body?.challengeId === "string" ? req.body.challengeId : "";
   try {
-    const policy = deviceVerificationPolicy({
+    const verification = {
       username: user.username,
       owner: isDeviceOwner(user.username),
       person: credential?.person,
       people: credential?.people,
       roleOf: credential?.roster.orgRoleOf || ((person) => person.role)
-    });
+    };
+    const target = deviceVerificationTarget(verification);
+    const additionalRule = target && !target.required && target.managerName &&
+      await loginDeviceRuleStore.required(verification.person.id, target.managerName, target.role);
+    const policy = deviceVerificationPolicy({ ...verification, additionalRule });
     if (policy) {
       if (!cookieSecure(req)) {
         throw new LoginVerificationError(400, "请通过 HTTPS 打开登录页后再进行验证");
@@ -1373,6 +1393,46 @@ authRouter.get("/me", async (req, res) => {
 
 export const profileRouter = Router();
 profileRouter.use(requireAuth);
+
+function requireLoginDeviceRuleOwner(req, res, next) {
+  res.set("Cache-Control", "private, no-store");
+  if (!isDeviceOwner(req.user.username)) {
+    res.status(403).json({ ok: false, error: "只有罗成可以管理登录验证码规则" });
+    return;
+  }
+  next();
+}
+
+async function loginDeviceRuleSettings(includeSavedRules) {
+  if (!loginDeviceVerificationEnabled()) return { teams: [], people: [] };
+  const roster = await import("../people/store.js");
+  await roster.hydratePeopleRoster();
+  const rows = includeSavedRules ? await loginDeviceRuleStore.list() : [];
+  return editableLoginDeviceRules(roster.listPeople().filter((person) => !person.demo),
+    roster.orgRoleOf || ((person) => person.role), rows);
+}
+
+profileRouter.route("/login-device-rules")
+  .get(requireLoginDeviceRuleOwner, async (_req, res) => {
+    try {
+      res.json({ ok: true, ...await loginDeviceRuleSettings(true) });
+    } catch {
+      res.status(503).json({ ok: false, error: "登录验证码规则暂时无法读取" });
+    }
+  })
+  .patch(requireLoginDeviceRuleOwner, async (req, res) => {
+    try {
+      const update = loginDeviceRuleUpdate(await loginDeviceRuleSettings(false), req.body);
+      if (!update) {
+        res.status(400).json({ ok: false, error: "请选择已开通邮箱验证的团队、成员或职级" });
+        return;
+      }
+      await loginDeviceRuleStore.set(update.kind, update.key, update.enabled);
+      res.json({ ok: true });
+    } catch {
+      res.status(503).json({ ok: false, error: "登录验证码规则暂时无法保存" });
+    }
+  });
 
 profileRouter.get("/", async (req, res, next) => {
   try {
