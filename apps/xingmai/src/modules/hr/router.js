@@ -1,7 +1,9 @@
 import { Router } from "express";
+import { dbMode } from "../profile/auth.js";
 import { rosterTemplates } from "./roster-template.js";
 import { createDingClient, dingCallsEnabled, readDingEnv } from "./dingtalk.js";
 import { startDingStream } from "./stream.js";
+import { monthRecheckStatus, monthlyPunchDates, recheckInitialMonth, startMonthRecheck } from "./month-recheck.js";
 import {
   archiveYesterday,
   canSeeHr,
@@ -62,7 +64,7 @@ function actorName(req) {
 }
 
 async function usageNow() {
-  const paused = !dingCallsEnabled();
+  const paused = !dingCallsEnabled(process.env, { scheduled: true });
   try {
     const mod = await import("./store.js");
     if (typeof mod.readApiUsage === "function") {
@@ -251,6 +253,40 @@ hrRouter.get("/overtime", async (req, res) => {
 hrRouter.get("/timeoff", async (_req, res) => {
   try {
     res.json({ ok: true, quotas: await listQuotas(), leaves: await listLeaves() });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.get("/month-recheck", async (req, res) => {
+  try {
+    const month = String(req.query.month || "");
+    if (!monthlyPunchDates(month).length) {
+      res.status(400).json({ ok: false, error: "请选择已结束的月份" });
+      return;
+    }
+    res.json({ ok: true, ...(await monthRecheckStatus(month)) });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.post("/month-recheck", async (req, res) => {
+  try {
+    const { navVisibility } = await import("../people/site-acl.js");
+    if (!navVisibility(req.user?.username).paths["/hr"]?.edit) {
+      res.status(403).json({ ok: false, error: "没有智能人事编辑权限" });
+      return;
+    }
+    const month = String(req.body?.month || "");
+    const date = String(req.body?.date || "");
+    if (dbMode() !== "mysql") {
+      res.status(503).json({ ok: false, error: "考勤存储尚未就绪" });
+      return;
+    }
+    const job = startMonthRecheck(month, { date });
+    job.catch(() => console.error("月度打卡回查记录失败", month));
+    res.status(202).json({ ok: true, ...(await monthRecheckStatus(month)) });
   } catch (err) {
     sendErr(res, err);
   }
@@ -462,7 +498,7 @@ export function shouldStartHrJobs() {
 
 if (shouldStartHrJobs()) {
   const client = createDingClient();
-  startScheduler(client);
+  startScheduler(undefined, { afterDaily: recheckInitialMonth });
   startDingStream({ client });
 }
 

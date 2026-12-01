@@ -1,5 +1,5 @@
 import { dingCallsEnabled, readDingEnv } from "./dingtalk.js";
-import { pullDay, pullLeaves, saveBoardSnapshot, shanghaiToday } from "./sync.js";
+import { pullLeaves, saveBoardSnapshot, shanghaiToday } from "./sync.js";
 
 const OPEN_URL = "https://api.dingtalk.com/v1.0/gateway/connections/open";
 
@@ -38,34 +38,20 @@ export function ackFor(message) {
 export function interestingEvent(message, corpId) {
   const headers = message.headers || message.header || {};
   if ((message.type || "") !== "EVENT") return null;
-  const eventType = headers.eventType || "";
+  if (headers.eventType !== "bpms_instance_change") return null;
   if (corpId && headers.eventCorpId && headers.eventCorpId !== corpId) return null;
   const data = parseData(message.data);
-  if (eventType === "attendance_check_record") {
-    const userIds = (data.dataList || []).map((row) => String(row.userId || "")).filter(Boolean);
-    return userIds.length ? { kind: "punch", userIds } : null;
-  }
-  if (eventType === "bpms_instance_change") {
-    const category = String(data.bizCategoryId || "");
-    const aboutLeave = category.includes("attendance") || category.includes("leave") || category.includes("overtime");
-    if (data.type === "finish" && data.result === "agree" && aboutLeave && data.staffId) {
-      return { kind: "approval", userIds: [String(data.staffId)] };
-    }
+  const category = String(data.bizCategoryId || "");
+  const aboutLeave = category.includes("attendance") || category.includes("leave") || category.includes("overtime");
+  if (data.type === "finish" && data.result === "agree" && aboutLeave && data.staffId) {
+    return { kind: "approval", userIds: [String(data.staffId)] };
   }
   return null;
 }
 
-async function refreshUsers(userIds, client, approvalIds) {
-  if (!userIds.length) return;
+async function refreshApprovedLeaves(userIds, client) {
   const day = shanghaiToday();
-  await pullDay(day, { client, userIds });
-  if (approvalIds.length) {
-    try {
-      await pullLeaves(day, day, client, { userIds: approvalIds });
-    } catch {
-      /* 请假没跟上也不挡住当天留档 */
-    }
-  }
+  await pullLeaves(day, day, client, { userIds });
   await saveBoardSnapshot(day);
 }
 
@@ -75,24 +61,18 @@ export function startDingStream({ client, fetchImpl = globalThis.fetch, WebSocke
   let stopped = false;
   let socket = null;
   const pending = new Set();
-  const pendingApprovals = new Set();
   let refreshing = Promise.resolve();
   let flushTimer = null;
 
-  function schedule(hit) {
-    for (const id of hit.userIds) {
-      pending.add(id);
-      if (hit.kind === "approval") pendingApprovals.add(id);
-    }
+  function schedule(userIds) {
+    for (const id of userIds) pending.add(id);
     if (flushTimer) return;
     flushTimer = setTimeout(() => {
       const ids = [...pending];
-      const approvalIds = [...pendingApprovals];
       pending.clear();
-      pendingApprovals.clear();
       flushTimer = null;
       refreshing = refreshing.then(() => {
-        if (!stopped && dingCallsEnabled()) return refreshUsers(ids, client, approvalIds);
+        if (!stopped && dingCallsEnabled()) return refreshApprovedLeaves(ids, client);
       }).catch(() => {});
     }, 20000);
     if (typeof flushTimer.unref === "function") flushTimer.unref();
@@ -128,7 +108,7 @@ export function startDingStream({ client, fetchImpl = globalThis.fetch, WebSocke
         const ack = ackFor(message);
         if (ack) ws.send(JSON.stringify(ack));
         const hit = interestingEvent(message, env.corpId);
-        if (hit) schedule(hit);
+        if (hit) schedule(hit.userIds);
       });
       ws.addEventListener("close", () => resolve());
       ws.addEventListener("error", () => reject(new Error("钉钉长连接中断")));
@@ -155,7 +135,6 @@ export function startDingStream({ client, fetchImpl = globalThis.fetch, WebSocke
       if (flushTimer) clearTimeout(flushTimer);
       flushTimer = null;
       pending.clear();
-      pendingApprovals.clear();
       if (socket && socket.close) socket.close();
     }
   };

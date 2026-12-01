@@ -657,13 +657,6 @@ export function daysOfMonth(yearMonth) {
   return days;
 }
 
-export function shouldReconcileMonth(parts, latest, today) {
-  if (!parts || Number(parts.day) !== 3 || Number(parts.hour) < 10) return false;
-  const month = previousMonth(today);
-  if (latest && latest.ok && latest.workDate === month) return false;
-  return true;
-}
-
 export function shouldArchiveEffortMonth(parts, latest, today) {
   if (!parts || Number(parts.day) !== 1 || Number(parts.hour) < 10) return false;
   const month = previousMonth(today);
@@ -900,7 +893,7 @@ export async function refreshDirectory(client = createDingClient()) {
   return saved;
 }
 
-export async function pullDay(workDate, { client = createDingClient(), userIds = null } = {}) {
+export async function pullDay(workDate, { client = createDingClient(), userIds = null, historical = false } = {}) {
   if (!client.configured()) {
     return { configured: false, punches: [] };
   }
@@ -918,6 +911,18 @@ export async function pullDay(workDate, { client = createDingClient(), userIds =
     return { configured: true, punches: [], users: 0 };
   }
   const records = await client.listAttendance(ids, workDate);
+  if (historical) {
+    const savedPunches = await listPunches({ date: workDate });
+    if (savedPunches.length && !records.length) throw new Error("钉钉返回空结果，保留原打卡记录");
+    for (const row of savedPunches) {
+      const user = usersById.get(row.dingtalkUserId);
+      if (!user) continue;
+      usersById.set(row.dingtalkUserId, {
+        ...user, personId: user.personId || row.personId,
+        userName: row.userName || user.userName, department: row.department || user.department
+      });
+    }
+  }
   const punches = punchesFromDing(records, usersById, workDate);
   await replaceDayPunches(workDate, ids, punches);
   await recordSync("attendance", workDate, true, punches.length ? `钉钉 ${ids.length} 人，写入打卡 ${punches.length} 条` : `钉钉 ${ids.length} 人，这一天没有打卡结果`);
@@ -1075,7 +1080,7 @@ function emptyBoard(date) {
   return { date, staff: 0, expected: 0, punched: 0, late: 0, leave: 0, departments: [] };
 }
 
-export async function saveBoardSnapshot(date) {
+export async function saveBoardSnapshot(date, { historical = false } = {}) {
   const users = await listDingUsers();
   const links = await listLinks();
   const userByPerson = new Map(links.map((link) => [link.personId, link.dingtalkUserId]));
@@ -1084,7 +1089,20 @@ export async function saveBoardSnapshot(date) {
     dingtalkUserId: row.dingtalkUserId || userByPerson.get(row.personId) || ""
   }));
   const punches = await listPunches({ date });
-  const packed = boardPack({ date, users, punches, leaves, dates: [date] });
+  let boardUsers = users;
+  if (historical) {
+    const byId = new Map(users.map(user => [user.userId, user]));
+    for (const row of punches) {
+      const user = byId.get(row.dingtalkUserId) || {};
+      byId.set(row.dingtalkUserId, {
+        ...user, userId: row.dingtalkUserId, personId: row.personId || user.personId,
+        userName: row.userName || user.userName, department: row.department || user.department,
+        jobNumber: row.jobNumber || user.jobNumber
+      });
+    }
+    boardUsers = [...byId.values()];
+  }
+  const packed = boardPack({ date, users: boardUsers, punches, leaves, dates: [date] });
   const teams = packed.map((team) => ({
     id: team.id,
     title: team.title,
@@ -1228,7 +1246,7 @@ export async function refreshBoardDay(workDate, client = createDingClient()) {
   };
 }
 
-export async function archiveDay(workDate, kind = "daily", client = createDingClient()) {
+export async function archiveDay(workDate, kind = "daily", client = createDingClient(), { attendanceOnly = false } = {}) {
   const day = String(workDate || "");
   if (!client.configured()) {
     await recordSync(kind, day, false, "钉钉还没配置");
@@ -1237,16 +1255,21 @@ export async function archiveDay(workDate, kind = "daily", client = createDingCl
   await refreshDirectory(client);
   const pulled = await pullDay(day, { client });
   let leaveCount = 0;
-  try {
-    const leaves = await pullLeaves(day, day, client);
-    leaveCount = leaves.leaves?.length || 0;
-  } catch (err) {
-    await recordSync(kind, day, false, String(err.message || "这一天的请假没有抓下来").slice(0, 180));
+  let lateCount = 0;
+  let message = `已留档 ${day}，打卡 ${pulled.punches?.length || 0} 条`;
+  if (!attendanceOnly) {
+    try {
+      const leaves = await pullLeaves(day, day, client);
+      leaveCount = leaves.leaves?.length || 0;
+    } catch (err) {
+      await recordSync(kind, day, false, String(err.message || "这一天的请假没有抓下来").slice(0, 180));
+    }
+    lateCount = (await pullLate(day, client, { onlyOpen: true })).length;
+    message += `，请假 ${leaveCount} 条，迟到 ${lateCount} 人`;
   }
-  const late = await pullLate(day, client, { onlyOpen: true });
   await saveBoardSnapshot(day);
-  await recordSync(kind, day, true, `已留档 ${day}，打卡 ${pulled.punches?.length || 0} 条，请假 ${leaveCount} 条，迟到 ${late.length} 人`);
-  return { configured: true, workDate: day, users: pulled.users, punches: pulled.punches, leaveCount, lateCount: late.length };
+  await recordSync(kind, day, true, message);
+  return { configured: true, workDate: day, users: pulled.users, punches: pulled.punches, leaveCount, lateCount };
 }
 
 export async function archiveYesterday(client = createDingClient()) {
@@ -1284,38 +1307,6 @@ export async function readStoredEffort(yearMonth) {
   return { ...row.report, month, saved: true, updatedAt: shanghaiClock(row.savedAt) };
 }
 
-export async function reconcileMonth(yearMonth, client = createDingClient()) {
-  if (!client.configured()) {
-    await recordSync("month", yearMonth, false, "钉钉还没配置");
-    return { configured: false, month: yearMonth };
-  }
-  await refreshDirectory(client);
-  const days = daysOfMonth(yearMonth);
-  if (days.length) {
-    try {
-      await pullLeaves(days[0], days[days.length - 1], client);
-    } catch (err) {
-      await recordSync("month", yearMonth, false, String(err.message || "上月请假没有核对成").slice(0, 180));
-    }
-  }
-  let failed = 0;
-  for (const day of days) {
-    try {
-      await pullDay(day, { client });
-      await saveBoardSnapshot(day);
-    } catch (err) {
-      failed += 1;
-      await recordSync("month", day, false, String(err.message || "这一天没有核对成").slice(0, 180));
-    }
-  }
-  if (failed) {
-    await recordSync("month", yearMonth, false, `${yearMonth} 有 ${failed} 天没有核对成，原数据保留`);
-    return { configured: true, month: yearMonth, days: days.length, failed };
-  }
-  await recordSync("month", yearMonth, true, `已用钉钉核对并覆盖 ${yearMonth} 共 ${days.length} 天`);
-  return { configured: true, month: yearMonth, days: days.length, failed: 0 };
-}
-
 export async function runToday(client = createDingClient()) {
   const day = shanghaiToday();
   if (!readDingEnv().configured) {
@@ -1347,25 +1338,23 @@ export async function runDaily(workDate, client = createDingClient()) {
 
 let timer = null;
 
-export function startScheduler(client = createDingClient()) {
+export function startScheduler(client = createDingClient({ scheduled: true }), { afterDaily } = {}) {
   if (timer) return;
   const tick = async () => {
-    if (!dingCallsEnabled() || !client.configured()) return;
-    const parts = shanghaiParts();
-    const today = shanghaiToday();
+    if (!dingCallsEnabled(process.env, { scheduled: true }) || !client.configured()) return;
+    const fullSync = dingCallsEnabled();
+    const now = new Date();
+    const parts = shanghaiParts(now);
+    const today = shanghaiToday(now);
     const yesterday = addDays(today, -1);
-    if (shouldPullYesterday(parts, await latestSync("daily"), yesterday)) {
-      try {
-        await archiveDay(yesterday, "daily", client);
-      } catch (err) {
-        await recordSync("daily", yesterday, false, String(err.message || "前一天没有留档").slice(0, 180));
-      }
-    }
-    if (shouldPullYesterday(parts, await latestSync("today"), today)) {
-      try {
-        await archiveDay(today, "today", client);
-      } catch (err) {
-        await recordSync("today", today, false, String(err.message || "当天没有留档").slice(0, 180));
+    if (parts.hour >= 10) {
+      for (const [kind, workDate] of [["today", today], ["daily", yesterday]]) {
+        if ((await latestSync(kind))?.workDate === workDate) continue;
+        try {
+          await archiveDay(workDate, kind, client, { attendanceOnly: !fullSync });
+        } catch (err) {
+          await recordSync(kind, workDate, false, String(err.message || "打卡结果没有留档").slice(0, 180));
+        }
       }
     }
     if (shouldPullYesterday(parts, await latestSync("effort"), yesterday)) {
@@ -1385,13 +1374,7 @@ export function startScheduler(client = createDingClient()) {
         await recordSync("effort-month", month, false, String(err.message || "上月奋斗时长没有覆盖").slice(0, 180));
       }
     }
-    if (shouldReconcileMonth(parts, await latestSync("month"), today)) {
-      try {
-        await reconcileMonth(previousMonth(today), client);
-      } catch (err) {
-        await recordSync("month", previousMonth(today), false, String(err.message || "上月没有核对成").slice(0, 180));
-      }
-    }
+    await afterDaily?.({ today, client });
   };
   let running = false;
   const check = () => {
@@ -1399,12 +1382,17 @@ export function startScheduler(client = createDingClient()) {
     running = true;
     tick().catch(() => {}).finally(() => { running = false; });
   };
-  timer = setInterval(check, 15 * 60 * 1000);
-  if (typeof timer.unref === "function") timer.unref();
-  check();
+  // Align checks to wall-clock quarter hours so the first daily run starts at 10:00.
+  const interval = 15 * 60 * 1000;
+  const scheduleCheck = () => {
+    timer = setTimeout(scheduleCheck, interval - (Date.now() % interval));
+    timer.unref?.();
+    check();
+  };
+  scheduleCheck();
 }
 
 export function stopScheduler() {
-  if (timer) clearInterval(timer);
+  if (timer) clearTimeout(timer);
   timer = null;
 }

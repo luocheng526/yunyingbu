@@ -1,9 +1,9 @@
 const TOKEN_URL = "https://api.dingtalk.com/v1.0/oauth2/accessToken";
 const OAPI = "https://oapi.dingtalk.com";
 
-export function dingCallsEnabled(env = process.env) {
+export function dingCallsEnabled(env = process.env, { scheduled = false } = {}) {
   const raw = String(env.DINGTALK_CALLS ?? "").trim().toLowerCase();
-  return raw === "on" || raw === "1" || raw === "true";
+  return raw === "on" || raw === "1" || raw === "true" || (scheduled && (raw === "" || raw === "daily"));
 }
 
 export function readDingEnv(env = process.env) {
@@ -25,7 +25,7 @@ function dingError(data) {
   return String(message || "钉钉接口没有返回数据").slice(0, 180);
 }
 
-export function createDingClient({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+export function createDingClient({ env = process.env, fetchImpl = globalThis.fetch, scheduled = false } = {}) {
   const config = readDingEnv(env);
   let token = "";
   let tokenUntil = 0;
@@ -54,7 +54,7 @@ export function createDingClient({ env = process.env, fetchImpl = globalThis.fet
   let overtimeColumns = null;
 
   async function postOapi(path, body) {
-    if (!dingCallsEnabled(env)) {
+    if (!dingCallsEnabled(env, { scheduled })) {
       throw Object.assign(new Error("钉钉调用已暂停"), { statusCode: 503, paused: true });
     }
     let reserve = null;
