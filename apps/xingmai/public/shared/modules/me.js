@@ -715,7 +715,7 @@
         const dept = user.department || (isLuo ? "运营中心 / 运营一组" : "星脉集团/河西星脉甄选");
         const title = user.title || user.role || (isLuo ? "运营总监" : "");
         const no = user.employeeNo || (isLuo ? "EM0001" : "—");
-        const manager = user.managerName || (isLuo ? "韩梦凯（运营副总）" : "—");
+        const manager = String(user.managerName || "").trim() || (isLuo ? "无上级" : "—");
         const joinedOn = user.joinedOn || (isLuo ? "2021-04-12" : "");
         phoneRaw = user.phone || user.staffPhone || (isLuo ? "13800006608" : "");
         let email = user.email || "";
