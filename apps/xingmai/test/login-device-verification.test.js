@@ -5,13 +5,24 @@ import { createPerson, patchPerson } from "../src/modules/people/store.js";
 import {
   addUserForTests, resetStoreForTests, setLoginDeviceVerifierForTests
 } from "../src/modules/profile/auth.js";
-import { createLoginDeviceVerifier, makeLoginDeviceToken } from "../src/modules/profile/login-device-verification.js";
+import { createLoginDeviceVerifier, loginSmtpEndpoint, makeLoginDeviceToken } from "../src/modules/profile/login-device-verification.js";
 
 const server = createApp().listen(0, "127.0.0.1");
 await new Promise((resolve) => server.once("listening", resolve));
 after(() => server.close());
 const base = `http://127.0.0.1:${server.address().port}`;
 const password = "TestDeviceVerification2026!";
+
+test("login verification accepts encrypted SMTP endpoints without embedded credentials", () => {
+  assert.deepEqual(loginSmtpEndpoint(""), { protocol: "smtps", url: "smtps://smtp.qq.com:465" });
+  assert.deepEqual(loginSmtpEndpoint("smtp://smtp.qq.com:587"), { protocol: "smtp", url: "smtp://smtp.qq.com:587" });
+  assert.deepEqual(loginSmtpEndpoint("smtps://smtpdm.aliyun.com:465"), {
+    protocol: "smtps", url: "smtps://smtpdm.aliyun.com:465"
+  });
+  for (const endpoint of ["http://smtp.qq.com", "smtp:smtp.qq.com", "smtps://user:password@smtp.qq.com:465", "smtp://smtp.qq.com:587/?secret=sample"]) {
+    assert.throws(() => loginSmtpEndpoint(endpoint));
+  }
+});
 
 function login(username, body = {}, cookie = "", secure = true) {
   return fetch(base + "/api/auth/login", {

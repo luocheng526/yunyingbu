@@ -21,3 +21,15 @@ SMTP 凭据文件应由服务账号 `mengkai` 读取，权限设为 `0600`。文
 
 4. 确认生产应用使用 MySQL、站点通过 HTTPS 提供登录，并完成收信确认后，将开关设为 `1`，走版本发布中心的服务重启流程。用新浏览器分别验收罗成和一个主管账号，检查验证码收件人和登录成功后的再次登录。
 5. 自动化登录客户端需要处理登录接口返回的 HTTP 202 验证步骤，或使用已通过验证的浏览器登录。验证码发送故障需要临时恢复原登录流程时，可把开关设为 `0` 后通过发布流程重启服务。
+
+## 发信服务器
+
+默认使用 QQ 邮箱的 `smtps://smtp.qq.com:465`。在服务环境文件里设置 `LOGIN_DEVICE_VERIFICATION_SMTP_URL` 可切换发信端点。程序对两种方式都要求 TLS，并校验证书。
+
+| 发信服务 | SMTP URL | 凭据文件里的 `machine` |
+| --- | --- | --- |
+| QQ 邮箱 SSL/TLS | `smtps://smtp.qq.com:465` | `smtp.qq.com` |
+| QQ 邮箱 STARTTLS | `smtp://smtp.qq.com:587` | `smtp.qq.com` |
+| 阿里云邮件推送（杭州） | `smtps://smtpdm.aliyun.com:465` | `smtpdm.aliyun.com` |
+
+切换发信服务时，同步修改 `LOGIN_DEVICE_VERIFICATION_FROM` 和 `LOGIN_DEVICE_VERIFICATION_SMTP_NETRC`，使用新服务提供的发件地址和 SMTP 凭据。验证负责人的邮箱继续在 `LOGIN_DEVICE_VERIFICATION_RECIPIENTS` 配置。

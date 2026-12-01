@@ -70,6 +70,16 @@ export function makeLoginDeviceToken() {
   return randomBytes(32).toString("hex");
 }
 
+export function loginSmtpEndpoint(value = process.env.LOGIN_DEVICE_VERIFICATION_SMTP_URL) {
+  const endpoint = new URL(String(value || "").trim() || "smtps://smtp.qq.com:465");
+  const protocol = endpoint.protocol.slice(0, -1);
+  if (!["smtp", "smtps"].includes(protocol) || !endpoint.hostname || endpoint.username || endpoint.password ||
+      (endpoint.pathname && endpoint.pathname !== "/") || endpoint.search || endpoint.hash) {
+    throw new Error("Invalid login verification SMTP endpoint");
+  }
+  return { protocol, url: endpoint.protocol + "//" + endpoint.host };
+}
+
 export function createLoginDeviceVerifier({ findTrusted, saveTrusted, sendCode = sendLoginCode, now = Date.now }) {
   const challenges = new Map();
   const lastSent = new Map();
@@ -145,11 +155,12 @@ export function createLoginDeviceVerifier({ findTrusted, saveTrusted, sendCode =
 }
 
 async function sendLoginCode({ from, recipient, username, code }) {
+  const endpoint = loginSmtpEndpoint();
   const credentialsFile = process.env.LOGIN_DEVICE_VERIFICATION_SMTP_NETRC || "";
-  if (!isAbsolute(credentialsFile)) throw new Error("Missing QQ SMTP credential file");
+  if (!isAbsolute(credentialsFile)) throw new Error("Missing login verification SMTP credential file");
   const credentials = await stat(credentialsFile);
   if (!credentials.isFile() || (credentials.mode & 0o077) !== 0) {
-    throw new Error("QQ SMTP credential file must be private");
+    throw new Error("Login verification SMTP credential file must be private");
   }
 
   const subject = Buffer.from("星脉甄选登录验证码").toString("base64");
@@ -166,9 +177,9 @@ async function sendLoginCode({ from, recipient, username, code }) {
   ].join("\r\n");
   return new Promise((resolve, reject) => {
     const child = spawn("/usr/bin/curl", [
-      "--disable", "--silent", "--noproxy", "*", "--proto", "=smtps",
+      "--disable", "--silent", "--noproxy", "*", "--globoff", "--proto", "=" + endpoint.protocol,
       "--connect-timeout", "5", "--max-time", "12", "--ssl-reqd",
-      "--url", "smtps://smtp.qq.com:465", "--netrc-file", credentialsFile,
+      "--url", endpoint.url, "--netrc-file", credentialsFile,
       "--mail-from", from, "--mail-rcpt", recipient, "--upload-file", "-"
     ], { stdio: ["pipe", "ignore", "ignore"], timeout: 13_000, killSignal: "SIGKILL" });
     child.once("error", reject);
