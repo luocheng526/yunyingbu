@@ -2,6 +2,10 @@ import { promisify } from "node:util";
 import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { Router } from "express";
+import {
+  createLoginDeviceVerifier, deviceVerificationPolicy, LOGIN_DEVICE_COOKIE, LoginVerificationError,
+  loginDeviceToken, makeLoginDeviceToken, TRUSTED_DEVICE_MS
+} from "./login-device-verification.js";
 
 let mysqlLib = null;
 
@@ -132,6 +136,13 @@ export const SCHEMA_SQL = [
     username VARCHAR(64) NOT NULL,
     created_at BIGINT NOT NULL,
     expires_at BIGINT NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS xm_login_trusted_devices (
+    policy_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    device_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_at BIGINT NOT NULL,
+    PRIMARY KEY (policy_key, device_hash),
+    KEY ix_login_trusted_device_expires (expires_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS xm_me_avatars (
     username VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -288,7 +299,7 @@ async function rosterCredential(username) {
   const people = roster.listPeople().filter((person) => !person.demo);
   const matches = people.filter((person) => String(person.username || person.name).trim() === username);
   if (matches.length > 1) return { blocked: true };
-  if (matches.length === 1) return { person: matches[0], roster };
+  if (matches.length === 1) return { person: matches[0], roster, people };
   const previous = resolveUser(username);
   // A renamed roster account must not fall back to its old authentication row.
   if (previous && people.some((person) => person.name === previous.displayName)) return { blocked: true };
@@ -304,7 +315,9 @@ function matchesRosterPassword(password, person) {
 async function authenticateUser(username, password) {
   const credential = await rosterCredential(username);
   const existing = resolveUser(username);
-  if (!credential) return existing && await verifyPassword(password, existing.passwordHash) ? existing : null;
+  if (!credential) {
+    return existing && await verifyPassword(password, existing.passwordHash) ? { user: existing, credential } : null;
+  }
   if (credential.blocked || !matchesRosterPassword(password, credential.person)) return null;
   const person = credential.person;
   const user = {
@@ -318,10 +331,7 @@ async function authenticateUser(username, password) {
     passwordHash: existing && await verifyPassword(password, existing.passwordHash)
       ? existing.passwordHash : await hashPassword(password)
   };
-  // Publish the in-process account only after durable authentication storage succeeds.
-  await persistUser(user);
-  users.set(username, user);
-  return user;
+  return { user, credential };
 }
 
 seed();
@@ -399,6 +409,13 @@ async function hydrateSessionsFromMysql() {
   }
   const now = Date.now();
   await query("DELETE FROM xm_sessions WHERE expires_at < ?", [now]);
+  if (process.env.LOGIN_DEVICE_VERIFICATION_ENABLED === "1") {
+    try {
+      await query("DELETE FROM xm_login_trusted_devices WHERE expires_at <= ?", [now]);
+    } catch (error) {
+      console.error("Trusted device cleanup failed", error.code || error.name);
+    }
+  }
   const [rows] = await query(
     "SELECT sid, username, created_at, expires_at FROM xm_sessions WHERE expires_at >= ?",
     [now]
@@ -790,6 +807,7 @@ export function resetStoreForTests() {
   deviceTableReady = false;
   noticeTableReady = false;
   avatarTableReady = false;
+  loginDeviceVerifier = defaultLoginDeviceVerifier;
   seed();
 }
 
@@ -1029,22 +1047,92 @@ export function requireAuth(req, res, next) {
 
 export const authRouter = Router();
 
+const defaultLoginDeviceVerifier = createLoginDeviceVerifier({
+  async findTrusted(policyKey, deviceHash, now) {
+    const [rows] = await query(
+      "SELECT 1 FROM xm_login_trusted_devices WHERE policy_key = ? AND device_hash = ? AND expires_at > ?",
+      [policyKey, deviceHash, now]
+    );
+    return rows.length > 0;
+  },
+  async saveTrusted(policyKey, deviceHash, expiresAt) {
+    await query(
+      `INSERT INTO xm_login_trusted_devices (policy_key, device_hash, expires_at) VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE expires_at = VALUES(expires_at)`,
+      [policyKey, deviceHash, expiresAt]
+    );
+  }
+});
+let loginDeviceVerifier = defaultLoginDeviceVerifier;
+
+export function setLoginDeviceVerifierForTests(verifier) {
+  loginDeviceVerifier = verifier;
+}
+
 authRouter.post("/login", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   if (!username || !password) {
     res.status(401).json({ ok: false, error: "请输入用户名和密码" });
     return;
   }
-  let user;
+  let auth;
   try {
-    user = await authenticateUser(username, password);
+    auth = await authenticateUser(username, password);
   } catch {
     res.status(503).json({ ok: false, error: "账号同步暂时失败，请稍后重试" });
     return;
   }
-  if (!user) {
+  if (!auth) {
     res.status(401).json({ ok: false, error: "用户名或密码错误" });
+    return;
+  }
+  const { user, credential } = auth;
+  const challengeId = typeof req.body?.challengeId === "string" ? req.body.challengeId : "";
+  try {
+    const policy = deviceVerificationPolicy({
+      username: user.username,
+      owner: isDeviceOwner(user.username),
+      person: credential?.person,
+      people: credential?.people,
+      roleOf: credential?.roster.orgRoleOf || ((person) => person.role)
+    });
+    if (policy) {
+      if (!cookieSecure(req)) {
+        throw new LoginVerificationError(400, "请通过 HTTPS 打开登录页后再进行验证");
+      }
+      if (loginDeviceVerifier === defaultLoginDeviceVerifier && dbMode() !== "mysql") {
+        throw new LoginVerificationError(503, "登录验证暂时不可用，请联系管理员");
+      }
+      const token = loginDeviceToken(parseCookies(req)[LOGIN_DEVICE_COOKIE]);
+      if (challengeId) {
+        await loginDeviceVerifier.verify(policy, token, challengeId, req.body?.code);
+      } else if (!await loginDeviceVerifier.isTrusted(policy, token)) {
+        const browserToken = token || makeLoginDeviceToken();
+        const confirmation = await loginDeviceVerifier.begin(policy, browserToken, user.username);
+        res.cookie(LOGIN_DEVICE_COOKIE, browserToken, {
+          httpOnly: true, secure: true, sameSite: "lax", path: "/api/auth/login", maxAge: TRUSTED_DEVICE_MS
+        });
+        res.status(202).json(confirmation);
+        return;
+      }
+    } else if (challengeId) {
+      throw new LoginVerificationError(400, "登录状态已变化，请重新登录", { restartVerification: true });
+    }
+    if (credential) {
+      // Publish the roster account only after the required login checks pass.
+      await persistUser(user);
+      users.set(user.username, user);
+    }
+  } catch (error) {
+    if (error instanceof LoginVerificationError) {
+      if (error.details.retryAfter) res.set("Retry-After", String(error.details.retryAfter));
+      res.status(error.status).json({ ok: false, error: error.message, ...error.details });
+      return;
+    }
+    console.error("Login verification or account storage failed", error.code || error.name);
+    res.status(503).json({ ok: false, error: "登录暂时无法完成，请稍后重试" });
     return;
   }
   const sid = `${Date.now().toString(36)}-${randomBytes(12).toString("hex")}`;

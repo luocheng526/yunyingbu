@@ -111,33 +111,47 @@
       <section class="login-pane">
         <form id="login-form" class="login-card" method="post" action="/api/auth/login" autocomplete="on" novalidate>
           <h1>星脉管理系统</h1>
-          <p class="login-lead">欢迎使用星脉甄选运营中心</p>
-
-          <label class="field">
-            <span class="field-ico" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z" /></svg>
-            </span>
-            <input id="username" name="username" type="text" autocomplete="username" required placeholder="请输入账号" />
-          </label>
-
-          <label class="field">
-            <span class="field-ico" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M17 9h-1V7a4 4 0 0 0-8 0v2H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-7-2a2 2 0 0 1 4 0v2h-4zm7 12H7v-8h10z" /></svg>
-            </span>
-            <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="请输入密码" />
-            <button class="eye" type="button" data-toggle-password aria-label="显示密码"></button>
-          </label>
-
-          <div class="login-row">
-            <label class="remember">
-              <input id="remember" name="remember" type="checkbox" />
-              记住我
+          <p class="login-lead" data-login-lead>欢迎使用星脉甄选运营中心</p>
+          <div data-password-step>
+            <label class="field">
+              <span class="field-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z" /></svg>
+              </span>
+              <input id="username" name="username" type="text" autocomplete="username" required placeholder="请输入账号" />
             </label>
-            <button class="forgot" type="button" data-forgot>忘记密码？</button>
+
+            <label class="field">
+              <span class="field-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M17 9h-1V7a4 4 0 0 0-8 0v2H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-7-2a2 2 0 0 1 4 0v2h-4zm7 12H7v-8h10z" /></svg>
+              </span>
+              <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="请输入密码" />
+              <button class="eye" type="button" data-toggle-password aria-label="显示密码"></button>
+            </label>
+
+            <div class="login-row">
+              <label class="remember">
+                <input id="remember" name="remember" type="checkbox" />
+                记住我
+              </label>
+              <button class="forgot" type="button" data-forgot>忘记密码？</button>
+            </div>
+          </div>
+
+          <div data-verification-step hidden>
+            <label class="field">
+              <span class="field-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z" /></svg>
+              </span>
+              <input id="login-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="邮箱验证码" placeholder="输入 6 位邮箱验证码" />
+            </label>
+            <div class="login-row">
+              <button class="forgot" type="button" data-verification-back>返回登录</button>
+              <button class="forgot" type="button" data-verification-resend>重新发送</button>
+            </div>
           </div>
 
           <button class="submit" type="submit" data-submit>登 录</button>
-          <p class="error" data-error hidden></p>
+          <p class="error" data-error role="alert" hidden></p>
           <p class="hint">演示账号 luocheng / ChangeMe123!</p>
         </form>
 
@@ -164,6 +178,13 @@
         var toggle = document.querySelector("[data-toggle-password]");
         var themeBtn = document.querySelector("[data-login-theme]");
         var forgot = document.querySelector("[data-forgot]");
+        var loginLead = document.querySelector("[data-login-lead]");
+        var passwordStep = document.querySelector("[data-password-step]");
+        var verificationStep = document.querySelector("[data-verification-step]");
+        var verificationBack = document.querySelector("[data-verification-back]");
+        var resend = document.querySelector("[data-verification-resend]");
+        var loginCode = document.getElementById("login-code");
+        var challengeId = "";
 
         function applyTheme(theme) {
           document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
@@ -193,10 +214,43 @@
           error.hidden = false;
         });
 
-        form.addEventListener("submit", async function (event) {
-          event.preventDefault();
+        function showVerification(nextChallenge, recipientType) {
+          challengeId = nextChallenge;
+          passwordStep.hidden = true;
+          verificationStep.hidden = false;
+          loginLead.textContent = recipientType === "self"
+            ? "验证码已发送到你的验证邮箱，5 分钟内有效。"
+            : "验证码已发送到对应经理的邮箱，5 分钟内有效。";
+          submit.textContent = "验证并登录";
+          loginCode.value = "";
+          loginCode.focus();
+        }
+
+        verificationBack.addEventListener("click", function () {
+          challengeId = "";
+          verificationStep.hidden = true;
+          passwordStep.hidden = false;
+          loginLead.textContent = "欢迎使用星脉甄选运营中心";
+          submit.textContent = "登 录";
           error.hidden = true;
+          password.value = "";
+          loginCode.value = "";
+          password.focus();
+        });
+
+        async function logIn(sendNewCode) {
+          if (submit.disabled) return;
+          error.hidden = true;
+          var verifying = !sendNewCode && challengeId;
+          if (verifying && !/^[0-9]{6}$/.test(loginCode.value.trim())) {
+            error.textContent = "请输入 6 位邮箱验证码。";
+            error.hidden = false;
+            loginCode.focus();
+            return;
+          }
           submit.disabled = true;
+          resend.disabled = true;
+          verificationBack.disabled = true;
           try {
             var res = await fetch("/api/auth/login", {
               method: "POST",
@@ -204,11 +258,25 @@
               body: JSON.stringify({
                 username: username.value.trim(),
                 password: password.value,
-                remember: remember.checked
+                remember: remember.checked,
+                challengeId: verifying || undefined,
+                code: verifying ? loginCode.value.trim() : undefined
               })
             });
             var data = await res.json();
-            if (!res.ok) throw new Error(data.error || "登录失败");
+            if (res.status === 202 && data.verificationRequired && data.challengeId) {
+              showVerification(data.challengeId, data.recipientType);
+              return;
+            }
+            if (data.restartVerification) {
+              challengeId = "";
+              loginCode.value = "";
+              submit.textContent = "获取新验证码";
+              loginLead.textContent = "请重新获取邮箱验证码。";
+            }
+            if (!res.ok || !data.ok) {
+              throw new Error(data.retryAfter ? "请在 " + data.retryAfter + " 秒后重新发送验证码。" : data.error || "登录失败");
+            }
             if (remember.checked) localStorage.setItem(KEY, username.value.trim());
             else localStorage.removeItem(KEY);
             var back = location.pathname + location.search;
@@ -218,8 +286,16 @@
             error.hidden = false;
           } finally {
             submit.disabled = false;
+            resend.disabled = false;
+            verificationBack.disabled = false;
           }
+        }
+
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          logIn(false);
         });
+        resend.addEventListener("click", function () { logIn(true); });
       })();
     </script>
     <script src="/shared/app/app-experience.js?v=glass-20261123-1"></script>

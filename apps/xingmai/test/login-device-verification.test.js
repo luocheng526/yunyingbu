@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { createApp } from "../src/app.js";
+import { createPerson, patchPerson } from "../src/modules/people/store.js";
+import {
+  addUserForTests, resetStoreForTests, setLoginDeviceVerifierForTests
+} from "../src/modules/profile/auth.js";
+import { createLoginDeviceVerifier, makeLoginDeviceToken } from "../src/modules/profile/login-device-verification.js";
+
+const server = createApp().listen(0, "127.0.0.1");
+await new Promise((resolve) => server.once("listening", resolve));
+after(() => server.close());
+const base = `http://127.0.0.1:${server.address().port}`;
+const password = "TestDeviceVerification2026!";
+
+function login(username, body = {}, cookie = "", secure = true) {
+  return fetch(base + "/api/auth/login", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Forwarded-Proto": secure ? "https" : "http",
+      "X-Real-IP": "192.0.2.11",
+      "User-Agent": "Windows Chrome/140.0",
+      Cookie: cookie
+    },
+    body: JSON.stringify({ username, password, ...body })
+  });
+}
+
+test("new-device login sends codes to the roster manager or owner and scopes trust by browser and account", async () => {
+  resetStoreForTests();
+  addUserForTests({ username: "罗成", password, email: "profile-editable@example.com" });
+  const manager = await createPerson({ name: "验证经理", username: "verification-lead", role: "经理", lineManager: "验证经理", password });
+  const supervisor = await createPerson({ name: "验证主管", username: "verification-supervisor", role: "主管", lineManager: "验证经理", password });
+  const operator = await createPerson({ name: "验证运营", username: "verification-worker", role: "运营", lineManager: "验证经理", password });
+  assert.ok(manager.ok && supervisor.ok && operator.ok);
+  const config = {
+    LOGIN_DEVICE_VERIFICATION_ENABLED: "1",
+    LOGIN_DEVICE_VERIFICATION_FROM: "site@example.com",
+    LOGIN_DEVICE_VERIFICATION_RECIPIENTS: JSON.stringify({
+      "罗成": "owner@example.com", "verification-lead": "manager@example.com"
+    })
+  };
+  const previous = Object.fromEntries(Object.keys(config).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, config);
+  const sent = [];
+  const trusted = new Map();
+  let time = Date.now();
+  setLoginDeviceVerifierForTests(createLoginDeviceVerifier({
+    now: () => time,
+    async sendCode(message) { sent.push(message); },
+    async findTrusted(key, token, now) { return trusted.get(key + token) > now; },
+    async saveTrusted(key, token, expires) { trusted.set(key + token, expires); }
+  }));
+  try {
+    assert.equal((await login("verification-supervisor", { password: "wrong" })).status, 401);
+    assert.equal((await login("verification-supervisor", {}, "", false)).status, 400);
+    assert.equal(sent.length, 0);
+    assert.equal((await login("verification-worker")).status, 200);
+    const first = await login("verification-supervisor");
+    assert.equal(first.status, 202);
+    const cookieHeader = first.headers.get("set-cookie");
+    assert.match(cookieHeader, /^mk_login_device=/);
+    assert.match(cookieHeader, /HttpOnly/);
+    assert.match(cookieHeader, /Secure/);
+    assert.doesNotMatch(cookieHeader, /mk_sid=/);
+    const cookie = cookieHeader.split(";")[0];
+    const challenge = await first.json();
+    assert.equal(challenge.verificationRequired, true);
+    assert.equal(challenge.recipientType, "manager");
+    assert.equal(challenge.code, undefined);
+    assert.equal(challenge.recipient, undefined);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].recipient, "manager@example.com");
+
+    const data = { challengeId: challenge.challengeId, code: sent[0].code };
+    assert.equal((await login("verification-supervisor", data)).status, 400);
+    assert.equal((await login("verification-supervisor", {}, cookie)).status, 429);
+    const wrongCode = sent[0].code === "000000" ? "999999" : "000000";
+    assert.equal((await login("verification-supervisor", { ...data, code: wrongCode }, cookie)).status, 400);
+    assert.equal((await login("verification-supervisor", { ...data, password: "wrong" }, cookie)).status, 401);
+    const completed = await login("verification-supervisor", data, cookie);
+    assert.equal(completed.status, 200);
+    assert.match(completed.headers.get("set-cookie"), /^mk_sid=/);
+    assert.equal((await login("verification-supervisor", data, cookie)).status, 400);
+    assert.equal((await login("verification-supervisor", {}, cookie)).status, 200);
+    assert.equal(sent.length, 1);
+
+    const owner = await login("luocheng", {}, cookie);
+    assert.equal(owner.status, 202);
+    assert.equal((await owner.json()).recipientType, "self");
+    assert.equal(sent[1].recipient, "owner@example.com");
+    const lead = await login("verification-lead", {}, cookie);
+    assert.equal(lead.status, 202);
+    assert.equal(sent[2].recipient, "manager@example.com");
+
+    time += 61_000;
+    const differentBrowser = await login("verification-supervisor");
+    assert.equal(differentBrowser.status, 202);
+    assert.equal(sent.length, 4);
+    assert.equal((await patchPerson(manager.person.id, { status: "离职" })).ok, true);
+    assert.equal((await login("verification-supervisor", {}, cookie)).status, 503);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetStoreForTests();
+  }
+});
+
+test("mail failure, expiry and excessive attempts cannot create a trusted device", async () => {
+  let time = 1_000_000;
+  let code;
+  let writes = 0;
+  let fail = true;
+  const verifier = createLoginDeviceVerifier({
+    now: () => time,
+    async findTrusted() { return false; },
+    async saveTrusted() { writes += 1; },
+    async sendCode(details) {
+      if (fail) throw new Error("relay unavailable");
+      code = details.code;
+    }
+  });
+  const policy = { key: "test-policy", from: "site@example.com", recipient: "manager@example.com" };
+  const token = makeLoginDeviceToken();
+  await assert.rejects(verifier.begin(policy, token, "test-user"), { status: 503 });
+  fail = false;
+  time += 61_000;
+  const expired = await verifier.begin(policy, token, "test-user");
+  time += 300_001;
+  await assert.rejects(verifier.verify(policy, token, expired.challengeId, code), { status: 400 });
+
+  const attempts = await verifier.begin(policy, token, "test-user");
+  const wrongCode = code === "000000" ? "999999" : "000000";
+  for (let count = 0; count < 4; count++) {
+    await assert.rejects(verifier.verify(policy, token, attempts.challengeId, wrongCode), { status: 400 });
+  }
+  await assert.rejects(verifier.verify(policy, token, attempts.challengeId, wrongCode), { status: 429 });
+  await assert.rejects(verifier.verify(policy, token, attempts.challengeId, code), { status: 400 });
+  assert.equal(writes, 0);
+});
