@@ -9,6 +9,7 @@ import {
 import {
   createLoginDeviceRulesStore, editableLoginDeviceRules, loginDeviceRuleUpdate, LOGIN_DEVICE_RULES_SCHEMA
 } from "./login-device-rules.js";
+import { locationChanged, loginLocation, mostPreciseLocation, warmLoginLocations } from "./login-location.js";
 
 let mysqlLib = null;
 
@@ -173,6 +174,10 @@ export const SCHEMA_SQL = [
     created_at BIGINT NOT NULL,
     read_flag TINYINT NOT NULL DEFAULT 0
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS xm_me_login_location (
+    username VARCHAR(64) NOT NULL PRIMARY KEY,
+    location_json VARCHAR(512) NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS release_tickets (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     version VARCHAR(128) NOT NULL,
@@ -211,6 +216,7 @@ export async function ensureDatabase() {
   } finally {
     await conn.end();
   }
+  warmLoginLocations();
 }
 
 export async function ensureSchema(target) {
@@ -567,24 +573,6 @@ function parseDevice(ua) {
   return os + " · " + browser;
 }
 
-function requestCity(req) {
-  const headers = (req && req.headers) || {};
-  const raw = headers["cf-ipcity"] || headers["x-appengine-city"] || headers["x-geo-city"] || "";
-  const city = String(raw).trim();
-  if (city && city !== "XX") {
-    try {
-      return decodeURIComponent(city).slice(0, 64);
-    } catch {
-      return city.slice(0, 64);
-    }
-  }
-  const ip = requestIp(req);
-  if (!ip || ip === "::1" || ip.startsWith("127.") || ip.includes("127.0.0.1")) {
-    return "本机";
-  }
-  return ip;
-}
-
 function liveSessionsFor(username) {
   const now = Date.now();
   const name = String(username || "");
@@ -672,8 +660,8 @@ async function persistDevice(sid, session) {
   );
 }
 
-function addNotice(username, kind, title, detail) {
-  const item = {
+function makeNotice(username, kind, title, detail) {
+  return {
     id: `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`,
     username,
     kind,
@@ -682,42 +670,106 @@ function addNotice(username, kind, title, detail) {
     createdAt: Date.now(),
     read: false
   };
+}
+
+function rememberNotice(item) {
   profileNotices.unshift(item);
   if (profileNotices.length > 500) profileNotices.length = 500;
-  persistNotice(item).catch(function (err) {
-    console.error("notice persist failed", err);
-  });
   return item;
 }
 
-async function persistNotice(item) {
-  if (dbMode() !== "mysql") return;
-  await ensureNoticeTable();
-  await query(
+async function persistNotice(item, executor) {
+  await executor.query(
     `INSERT INTO xm_me_notices (id, username, kind, title, detail, created_at, read_flag)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [item.id, item.username, item.kind, item.title, item.detail, item.createdAt, item.read ? 1 : 0]
   );
 }
 
-function listNotices(username) {
-  return profileNotices
-    .filter((item) => item.username === username)
-    .slice(0, 100)
-    .map((item) => ({
-      id: item.id,
-      kind: item.kind,
-      title: item.title,
-      detail: item.detail,
-      time: shanghaiTime(item.createdAt),
-      at: item.createdAt,
-      read: Boolean(item.read)
-    }));
+async function addNotice(username, kind, title, detail) {
+  const item = rememberNotice(makeNotice(username, kind, title, detail));
+  if (dbMode() !== "mysql") return;
+  try {
+    await ensureNoticeTable();
+    await persistNotice(item, await getPool());
+  } catch (error) {
+    console.error("Notice storage failed", error.code || error.name);
+  }
 }
 
-function markNoticesRead(username) {
-  for (const item of profileNotices) {
-    if (item.username === username) item.read = true;
+function publicNotice(item) {
+  const legacyIpChange = item.kind === "remote" && item.title === "异地登录";
+  return {
+    id: item.id,
+    kind: legacyIpChange ? "ip-change" : item.kind,
+    title: legacyIpChange ? "登录 IP 变化" : item.title,
+    detail: item.detail,
+    time: shanghaiTime(item.createdAt),
+    at: item.createdAt,
+    read: Boolean(item.read)
+  };
+}
+
+async function listNotices(username) {
+  const items = new Map(profileNotices.filter((item) => item.username === username).map((item) => [item.id, item]));
+  if (dbMode() === "mysql") {
+    await ensureNoticeTable();
+    const [rows] = await query(
+      "SELECT id, kind, title, detail, created_at, read_flag FROM xm_me_notices WHERE username = ? ORDER BY created_at DESC, id DESC LIMIT 100",
+      [username]
+    );
+    for (const row of rows) {
+      items.set(row.id, { ...row, createdAt: Number(row.created_at), read: Number(row.read_flag) !== 0 });
+    }
+  }
+  return [...items.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 100).map(publicNotice);
+}
+
+const lastLoginLocations = new Map();
+
+async function remoteLoginNotice(session, location, priorSessions) {
+  if (!location) return null;
+  const { username, device, ip } = session;
+  const priorIp = priorSessions.find((previous) => previous.ip)?.ip;
+  const previousSessionLocation = priorIp && priorIp !== ip
+    ? await loginLocation(priorIp, dbMode() === "mysql")
+    : null;
+  function check(previous) {
+    if (!locationChanged(previous, location)) return null;
+    return makeNotice(username, "remote", "异地登录提醒",
+      `本次登录 IP 归属地为 ${location.label}，与上次的 ${previous.label} 不同。登录 IP：${ip}，设备：${device}。若非本人操作，请退出陌生设备并修改密码。`);
+  }
+  if (dbMode() !== "mysql") {
+    const previous = lastLoginLocations.get(username) || previousSessionLocation;
+    const notice = check(previous);
+    lastLoginLocations.set(username, mostPreciseLocation(previous, location));
+    return notice && publicNotice(rememberNotice(notice));
+  }
+  await ensureNoticeTable();
+  const connection = await (await getPool()).getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query(
+      "INSERT IGNORE INTO xm_me_login_location (username, location_json) VALUES (?, '')",
+      [username]
+    );
+    const [[row]] = await connection.query(
+      "SELECT location_json FROM xm_me_login_location WHERE username = ? FOR UPDATE",
+      [username]
+    );
+    const previous = row.location_json ? JSON.parse(row.location_json) : previousSessionLocation;
+    const notice = check(previous);
+    await connection.query("UPDATE xm_me_login_location SET location_json = ? WHERE username = ?", [
+      JSON.stringify(mostPreciseLocation(previous, location)), username
+    ]);
+    if (notice) await persistNotice(notice, connection);
+    await connection.commit();
+    return notice && publicNotice(rememberNotice(notice));
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
 }
 
@@ -808,6 +860,7 @@ export function resetStoreForTests() {
   sessions.clear();
   avatars.clear();
   profileNotices.length = 0;
+  lastLoginLocations.clear();
   deviceTableReady = false;
   noticeTableReady = false;
   avatarTableReady = false;
@@ -1199,6 +1252,11 @@ authRouter.post("/login", async (req, res) => {
     res.status(503).json({ ok: false, error: "登录暂时无法完成，请稍后重试" });
     return;
   }
+  const ip = requestIp(req);
+  const location = await loginLocation(ip, dbMode() === "mysql").catch((error) => {
+    console.error("Login IP lookup failed", error.code || error.name);
+    return null;
+  });
   const sid = `${Date.now().toString(36)}-${randomBytes(12).toString("hex")}`;
   const createdAt = Date.now();
   const remember = Boolean(req.body?.remember);
@@ -1210,9 +1268,9 @@ authRouter.post("/login", async (req, res) => {
     createdAt,
     expiresAt,
     ua: String((req.headers && req.headers["user-agent"]) || "").slice(0, 512),
-    ip: requestIp(req),
+    ip,
     device: parseDevice(req.headers && req.headers["user-agent"]),
-    city: requestCity(req)
+    city: location?.label.slice(0, 64) || ""
   };
   sessions.set(sid, session);
   setSessionCookie(res, req, sid, Math.floor(maxAgeMs / 1000));
@@ -1222,20 +1280,20 @@ authRouter.post("/login", async (req, res) => {
   persistDevice(sid, session).catch(function (err) {
     console.error("device persist failed", err);
   });
+  const securityNotice = await remoteLoginNotice(session, location, others).catch((error) => {
+    console.error("Login location storage failed", error.code || error.name);
+    return null;
+  });
   if (others.length) {
-    addNotice(
+    await addNotice(
       user.username,
       "multi",
       "多客户端登录",
-      "本账号已有 " + others.length + " 个在线会话，本次从 " + session.device + "（" + session.city + "）登录"
+      "本账号已有 " + others.length + " 个在线会话，本次从 " + session.device + "（" + (session.city || ip || "未知地点") + "）登录"
     );
-    const otherIps = others.map((item) => item.ip).filter(Boolean);
-    if (session.ip && otherIps.some((ip) => ip && ip !== session.ip)) {
-      addNotice(user.username, "remote", "异地登录", "检测到与已有会话不同的登录来源：" + session.device + " / " + session.city);
-    }
   }
   await resolveDesk(user);
-  res.json({ ok: true, remember, user: publicProfile(user) });
+  res.json({ ok: true, remember, user: publicProfile(user), ...(securityNotice ? { securityNotice } : {}) });
 });
 
 authRouter.post("/logout", (req, res) => {
@@ -1472,12 +1530,29 @@ profileRouter.delete("/sessions/:sid", (req, res) => {
   res.json({ ok: true });
 });
 
-profileRouter.get("/notices", (req, res) => {
-  const items = listNotices(req.user.username);
-  res.json({ ok: true, unread: items.filter((item) => !item.read).length, items });
+profileRouter.get("/notices", async (req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const items = await listNotices(req.user.username);
+    res.json({ ok: true, unread: items.filter((item) => !item.read).length, items });
+  } catch (error) {
+    next(error);
+  }
 });
 
-profileRouter.post("/notices/read", (req, res) => {
-  markNoticesRead(req.user.username);
-  res.json({ ok: true, unread: 0 });
+profileRouter.post("/notices/read", async (req, res, next) => {
+  const username = req.user.username;
+  const cutoff = Date.now();
+  try {
+    if (dbMode() === "mysql") {
+      await ensureNoticeTable();
+      await query("UPDATE xm_me_notices SET read_flag = 1 WHERE username = ? AND created_at <= ? AND read_flag = 0", [username, cutoff]);
+    }
+    for (const item of profileNotices) {
+      if (item.username === username && item.createdAt <= cutoff) item.read = true;
+    }
+    res.json({ ok: true, unread: 0 });
+  } catch (error) {
+    next(error);
+  }
 });

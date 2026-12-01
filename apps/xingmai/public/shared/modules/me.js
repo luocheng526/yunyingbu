@@ -1260,7 +1260,7 @@
         if (dead || currentPath() !== "/me") {
           return;
         }
-        showTab("basic");
+        showTab(new URLSearchParams(window.location.search).get("tab") === "devices" ? "devices" : "basic");
       }
 
       if (!window.__xmMeHistWrap) {
@@ -1304,7 +1304,7 @@
         }
       }
 
-      showTab("basic");
+      openBasicOnEnterMe();
       window.addEventListener("popstate", onMeRoute);
       window.addEventListener("xm-me-route", onMeRoute);
       document.addEventListener("click", onMeNavClick, true);
