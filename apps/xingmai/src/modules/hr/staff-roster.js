@@ -18,12 +18,12 @@ export function matchOrganization(staff, people) {
 }
 
 function legacyOperationsManager(department) {
-  const zone = /^(运营一[区區]|运营二[区區])(?:[（(].+[）)])?$/.exec(department)?.[1];
+  const zone = /^(运营一[区區]|运营二[区區])(?:\s*[（(].+[）)])?$/.exec(String(department || "").trim())?.[1];
   if (!zone) return "";
   return zone.includes("一") ? "韩梦凯" : "沈子晗";
 }
 
-function canonicalDepartment(department) {
+export function canonicalDepartment(department) {
   const manager = legacyOperationsManager(department);
   return manager ? manager + "运营中心" : department;
 }

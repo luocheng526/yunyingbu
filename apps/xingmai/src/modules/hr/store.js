@@ -1,6 +1,6 @@
 import { dbMode, query } from "../profile/auth.js";
 import { canEditRoster } from "../people/org-acl.js";
-import { matchOrganization, organizationPatch, readOrganization, removeFromOrganization, saveOrganization, staffWithOrganization } from "./staff-roster.js";
+import { canonicalDepartment, matchOrganization, organizationPatch, readOrganization, removeFromOrganization, saveOrganization, staffWithOrganization } from "./staff-roster.js";
 
 export const HR_TABS = ["数据看板", "奋斗时长", "招聘管理", "员工管理", "考勤管理", "薪酬绩效", "培训发展", "组织架构"];
 export const GENDERS = ["男", "女"];
@@ -449,10 +449,10 @@ export async function listDingUsers() {
       userId: row.dingtalk_userid,
       userName: row.user_name || "",
       jobNumber: row.job_number || "",
-      department: row.department || ""
+      department: canonicalDepartment(row.department || "")
     }));
   }
-  return memory.users.map((row) => ({ ...row }));
+  return memory.users.map(withDepartmentNames);
 }
 
 export async function saveDingUsers(users) {
@@ -598,7 +598,7 @@ export async function listPunches({ month = "", date = "", from = "", to = "" } 
       if (pickedFrom && pickedTo) return row.workDate >= pickedFrom && row.workDate <= pickedTo;
       return inMonth(row.workDate, pickedMonth);
     })
-    .map((row) => ({ ...row }))
+    .map(withDepartmentNames)
     .sort((a, b) => String(b.workDate).localeCompare(String(a.workDate)) || a.personId - b.personId);
 }
 
@@ -737,6 +737,38 @@ export async function saveBoardDay(workDate, snapshot) {
   return { workDate: day, savedAt };
 }
 
+function withDepartmentNames(row) {
+  if (!row || typeof row !== "object") return row;
+  const result = { ...row };
+  for (const field of ["department", "orgDepartment"]) {
+    if (typeof result[field] === "string") result[field] = canonicalDepartment(result[field]);
+  }
+  return result;
+}
+
+function mergeDepartmentGroups(groups, merge) {
+  const departments = new Map();
+  for (const row of groups) {
+    const name = canonicalDepartment(row.name);
+    const existing = departments.get(name);
+    departments.set(name, existing ? { ...existing, ...merge(existing, row) } : { ...row, name });
+  }
+  return [...departments.values()];
+}
+
+function boardDepartmentNames(teams) {
+  return teams.map((team) => {
+    const board = team.board;
+    if (!Array.isArray(board?.departments)) return team;
+    const departments = mergeDepartmentGroups(board.departments, (left, right) => ({
+      count: Number(left.count || 0) + Number(right.count || 0),
+      punched: Number(left.punched || 0) + Number(right.punched || 0),
+      leave: Number(left.leave || 0) + Number(right.leave || 0)
+    })).sort((left, right) => right.count - left.count || left.name.localeCompare(right.name, "zh"));
+    return { ...team, board: { ...board, departments } };
+  });
+}
+
 export async function listBoardMetrics(dates) {
   await ensureHrSchema();
   const wanted = [...new Set((dates || []).map((day) => clip(day, 10)).filter(Boolean))];
@@ -747,12 +779,12 @@ export async function listBoardMetrics(dates) {
       wanted
     );
     const out = {};
-    for (const row of rows) out[row.work_date] = JSON.parse(row.metrics_json || "[]");
+    for (const row of rows) out[row.work_date] = boardDepartmentNames(JSON.parse(row.metrics_json || "[]"));
     return out;
   }
   const out = {};
   for (const row of memory.boards) {
-    if (wanted.includes(row.workDate)) out[row.workDate] = row.metrics;
+    if (wanted.includes(row.workDate)) out[row.workDate] = boardDepartmentNames(row.metrics);
   }
   return out;
 }
@@ -790,6 +822,33 @@ export async function saveEffortMonth(yearMonth, report) {
   return { month, savedAt };
 }
 
+function effortDepartmentNames(report) {
+  if (!report || typeof report !== "object") return report;
+  const result = { ...report };
+  if (Array.isArray(report.teams)) {
+    result.teams = mergeDepartmentGroups(report.teams, (left, right) => {
+      const roster = Number(left.roster || 0) + Number(right.roster || 0);
+      const hours = round1(Number(left.hours || 0) + Number(right.hours || 0));
+      const participants = Number(left.participants || 0) + Number(right.participants || 0);
+      return { roster, hours, participants, average: roster ? round1(hours / roster) : 0 };
+    }).sort((left, right) => right.average - left.average || left.name.localeCompare(right.name, "zh"));
+  }
+  if (Array.isArray(report.ranks)) result.ranks = report.ranks.map((rank) => departmentNamesInLists(rank, ["rows"]));
+  if (Array.isArray(report.people)) result.people = report.people.map(withDepartmentNames);
+  if (report.choices) result.choices = departmentNamesInLists(report.choices, ["people", "users"]);
+  if (report.watch) result.watch = departmentNamesInLists(report.watch, ["pairs", "dingMiss", "orgMiss"]);
+  return result;
+}
+
+function departmentNamesInLists(parent, fields) {
+  if (!parent || typeof parent !== "object") return parent;
+  const result = { ...parent };
+  for (const field of fields) {
+    if (Array.isArray(result[field])) result[field] = result[field].map(withDepartmentNames);
+  }
+  return result;
+}
+
 export async function readEffortMonth(yearMonth) {
   await ensureHrSchema();
   const month = mustMonth(yearMonth);
@@ -797,10 +856,17 @@ export async function readEffortMonth(yearMonth) {
   if (dbMode() === "mysql") {
     const rows = await rowsOf("SELECT report_json, saved_at FROM hr_effort_months WHERE \`year_month\` = ?", [month]);
     if (!rows.length) return null;
-    return { month, report: JSON.parse(rows[0].report_json || "{}"), savedAt: String(rows[0].saved_at || "") };
+    return { month, report: effortDepartmentNames(JSON.parse(rows[0].report_json || "{}")), savedAt: String(rows[0].saved_at || "") };
   }
   const row = memory.effort.find((item) => item.month === month);
-  return row ? { month, report: row.report, savedAt: String(row.savedAt || "") } : null;
+  return row ? { month, report: effortDepartmentNames(row.report), savedAt: String(row.savedAt || "") } : null;
+}
+
+function boardPunchDepartmentNames(punches) {
+  if (!punches) return punches;
+  return Object.fromEntries(Object.entries(punches).map(([team, records]) => [team,
+    Array.isArray(records) ? records.map(withDepartmentNames) : departmentNamesInLists(records, ["punches", "roster"])
+  ]));
 }
 
 export async function readBoardPunches(workDate) {
@@ -809,10 +875,10 @@ export async function readBoardPunches(workDate) {
   if (dbMode() === "mysql") {
     const rows = await rowsOf("SELECT punches_json FROM hr_board_days WHERE work_date = ?", [day]);
     if (!rows.length) return null;
-    return JSON.parse(rows[0].punches_json || "{}");
+    return boardPunchDepartmentNames(JSON.parse(rows[0].punches_json || "{}"));
   }
   const row = memory.boards.find((item) => item.workDate === day);
-  return row ? row.punches : null;
+  return row ? boardPunchDepartmentNames(row.punches) : null;
 }
 
 export async function listOvertime({ month = "" } = {}) {
@@ -1146,7 +1212,7 @@ function mapPunch(row) {
     dingtalkUserId: row.dingtalk_userid,
     userName: row.user_name || "",
     jobNumber: row.job_number || "",
-    department: row.department || "",
+    department: canonicalDepartment(row.department || ""),
     workDate: row.work_date,
     checkType: row.check_type,
     timeResult: row.time_result,
