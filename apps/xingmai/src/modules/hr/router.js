@@ -31,6 +31,7 @@ import {
   deleteStaff,
   deleteTalent,
   latestSync,
+  listAttendanceSyncRuns,
   listDingUsers,
   listInterviews,
   listLinks,
@@ -149,8 +150,18 @@ hrRouter.get("/", (_req, res) => {
   res.json({ ok: true, module: "hr", name: "智能人事", tabs: HR_TABS });
 });
 
-hrRouter.get("/status", async (_req, res) => {
+hrRouter.get("/status", async (req, res) => {
   try {
+    if (Object.hasOwn(req.query, "syncDate")) {
+      if (!["罗成", "luocheng"].includes(req.user.username)) {
+        res.status(403).json({ ok: false, error: "只有站点管理员可以查看同步诊断" });
+        return;
+      }
+      const syncDate = req.query.syncDate;
+      const runs = await listAttendanceSyncRuns(syncDate);
+      res.set("Cache-Control", "private, no-store").json({ ok: true, syncDate, runs });
+      return;
+    }
     const links = await listLinks();
     const usage = await usageNow();
     const paused = usage.paused;

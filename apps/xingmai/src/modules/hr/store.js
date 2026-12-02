@@ -1117,6 +1117,46 @@ export async function latestSync(kind = "") {
   return rows.length ? { ...rows[rows.length - 1] } : null;
 }
 
+const attendanceSyncKinds = ["today", "daily", "attendance", "directory", "attendance-leave", "effort", "refresh"];
+const syncFailureReasons = new Map([
+  ["钉钉还没配置", "未配置钉钉"],
+  ["钉钉调用已暂停", "钉钉调用已暂停"],
+  ["本月钉钉调用已到上限，先停下来", "钉钉调用量达到上限"],
+  ["钉钉凭证换不到访问令牌", "钉钉认证失败"],
+  ["钉钉接口没有返回数据", "钉钉接口请求失败"],
+  ["fetch failed", "网络请求失败"]
+]);
+
+function attendanceSyncDiagnostic({ kind, workDate, ok, message, createdAt }) {
+  const result = { kind, workDate, ok: Boolean(ok), createdAt };
+  if (!result.ok) return { ...result, reason: syncFailureReasons.get(message) || "同步失败" };
+  if (message === "钉钉通讯录是空的，打卡表留空") return { ...result, reason: "钉钉通讯录为空" };
+  if (/^钉钉 \d+ 人，这一天没有打卡结果$/.test(message)) return { ...result, punchCount: 0 };
+  const punches = /^(?:钉钉 \d+ 人，写入打卡|已留档 \d{4}-\d{2}-\d{2}，打卡) (\d+) 条(?:，|$)/.exec(message);
+  return punches ? { ...result, punchCount: Number(punches[1]) } : result;
+}
+
+export async function listAttendanceSyncRuns(date) {
+  const utcMidnight = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN;
+  if (!Number.isFinite(utcMidnight) || new Date(utcMidnight).toISOString().slice(0, 10) !== date) {
+    throw bad("同步日期要写成有效的 YYYY-MM-DD");
+  }
+  // The selected day is in Asia/Shanghai. Run timestamps are stored as UTC ISO strings.
+  const hour = 60 * 60 * 1000;
+  const start = new Date(utcMidnight - 8 * hour).toISOString();
+  const end = new Date(utcMidnight + 16 * hour).toISOString();
+  const kinds = attendanceSyncKinds;
+  const runs = dbMode() === "mysql"
+    ? await rowsOf(
+      `SELECT run_kind AS kind, work_date AS workDate, ok_flag AS ok, message, created_at AS createdAt
+       FROM hr_sync_runs WHERE created_at >= ? AND created_at < ? AND run_kind IN (${kinds.map(() => "?").join(",")})
+       ORDER BY id`,
+      [start, end, ...kinds]
+    )
+    : memory.runs.filter((row) => row.createdAt >= start && row.createdAt < end && kinds.includes(row.kind));
+  return runs.map(attendanceSyncDiagnostic);
+}
+
 export const HR_API_CAP = 10000;
 export const HR_API_STOP = 9000;
 const HR_API_BASELINE = { "2026-11": 7507 };
