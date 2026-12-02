@@ -5,7 +5,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, diaryShopScope, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
 import { visibleTasks } from './tasks.js';
-import { records, record, scopedDiaryRecord, writeRecord, fault, copy, stamp, day, validDay } from './center-db.js';
+import { records, record, scopedDiaryRecord, writeRecord, fault, copy, stamp, day, validDay, normalizeReportPolicyRoles, REPORT_POLICY_ROLES } from './center-db.js';
 import { eligibility } from './center-reporting.js';
 import { diarySummary, getCombinedDiaryFields, prepareDiarySave, saveCombinedDiaryFields, saveProductProofTemplates } from './diary.js';
 import { isWorkAdmin } from './store.js';
@@ -162,7 +162,7 @@ export async function centerData(user,query={}) {
   const trend=[];for(let d=new Date(from+'T00:00:00Z');day(d)<=to;d=new Date(d.getTime()+86400000)) {const date=d.toISOString().slice(0,10);trend.push({date,created:tasks.filter(t=>within(t.created_at,date,date)).length,completed:tasks.filter(t=>within(t.completed_at,date,date)).length});}
   const departments=ctx.boards.filter(b=>!query.board||b.code===query.board).map(b=>{const members=people.filter(p=>p.board===b.code),boardTasks=tasks.filter(t=>(t.board||ctx.byId.get(t.assignee)?.board)===b.code);return {id:b.code,name:b.name,members:members.length,metrics:stats(boardTasks,from,to),reported:members.filter(p=>p.required&&['已提交','迟交'].includes(p.reportStatus)).length,should:members.filter(p=>p.required).length};});
   const managers=ctx.visiblePeople.filter(p=>p.role==='经理').map(p=>{const managedPeople=people.filter(m=>m.id===p.id||m.ancestorIds.includes(p.id)),ownTasks=tasks.filter(t=>t.assignee===p.id||(t.scope_ids?t.scope_ids.includes(p.id):managedPeople.some(m=>m.teamId===t.team_id)));return {id:p.id,name:p.name,members:managedPeople.length,teams:managedPeople.filter(m=>m.role==='主管'||m.orgRole==='储备').length,metrics:stats(ownTasks,from,to),published:tasks.filter(t=>t.publisher===p.id).length,directorPublished:ownTasks.filter(t=>t.publisher_role==='总监').length};});
-  const options={roles:WORK_ROLES,boards:ctx.boards.map(b=>({id:b.code,name:b.name})),departments:[...new Set(reportPeople.map(p=>p.department).filter(Boolean))],
+  const options={roles:WORK_ROLES,reportPolicyRoles:REPORT_POLICY_ROLES,boards:ctx.boards.map(b=>({id:b.code,name:b.name})),departments:[...new Set(reportPeople.map(p=>p.department).filter(Boolean))],
     people:reportPeople.map(p=>({id:p.id,name:p.name,role:p.role,orgRole:p.orgRole,teamId:p.teamId,teamName:p.teamName,parentId:p.parentId,board:p.board,department:p.department})),
     assignees:ctx.active.filter(p=>canAssign(ctx,p)).map(p=>({id:p.id,name:p.name,role:p.role,teamId:p.teamId,teamName:p.teamName,supervisorId:p.supervisorId,shops:p.visibleShops,reviewerIds:allowedReviewers(ctx,p).map(r=>r.id)})),
     reviewers:reviewerOptions(ctx).map(p=>({id:p.id,name:p.name})),shops:ctx.bundle.shops.filter(s=>s.kind!=='店群'&&(ctx.director||ctx.visiblePeople.some(p=>p.visibleShops.includes(s.name)))).map(s=>({id:String(s.id),name:s.name}))};
@@ -313,7 +313,8 @@ export async function saveSettings(user,input) {
   if(!Number.isInteger(next.dueSoonMinutes)||next.dueSoonMinutes<1||next.dueSoonMinutes>1440)fault('到期前提醒应为 1～1440 分钟');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.repeatReminderAt))fault('每日催办时间不合法');
   if(typeof next.allowLate!=='boolean')fault('补交设置不合法');
-  if(next.reportRoles.some(r=>![...WORK_ROLES,'助理'].includes(r)))fault('日报岗位不合法');
+  next.reportRoles=normalizeReportPolicyRoles(next.reportRoles);
+  if(next.reportRoles.some(r=>!REPORT_POLICY_ROLES.includes(r)))fault('日报岗位不合法');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.deadline))fault('日报截止时间不合法');
   if(!Array.isArray(next.weekdays)||next.weekdays.some(n=>!Number.isInteger(n)||n<0||n>6))fault('工作日不合法');
   if(!Array.isArray(next.restDays)||next.restDays.some(d=>!validDay(d)))fault('休息日期不合法');
