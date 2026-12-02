@@ -128,13 +128,15 @@ export function startWorkReminders() {
 
 export async function reminderStatus(ctx) {
   await readyDiary();
-  const unbound = ctx.active.filter(p => !dingUserOf(p.id)).map(p => ({ id: p.id, name: p.name }));
+  const people = ctx.director ? ctx.active : ctx.visiblePeople;
+  const personIds = new Set(people.map(p => p.id));
+  const unbound = people.filter(p => !dingUserOf(p.id)).map(p => ({ id: p.id, name: p.name }));
   const labels = { sent: '钉钉已受理', failed: '发送失败，自动重试', blocked: '未绑定钉钉', sending: '发送中', cancelled: '已处理，停止提醒' };
-  const recent = (await records('notice')).filter(n => n.reminderKind || n.eventKind)
+  const recent = (await records('notice')).filter(n => (n.reminderKind || n.eventKind) && (ctx.director || personIds.has(String(n.personId))))
     .sort((a, b) => time(b.lastAttemptAt || b.createdAt) - time(a.lastAttemptAt || a.createdAt)).slice(0, 100)
     .map(n => ({ title: n.title, personName: n.personName, statusLabel: labels[n.deliveryStatus] || '待发送',
       lastAttemptAt: n.lastAttemptAt, createdAt: n.createdAt, attempts: n.attempts, sentAt: n.sentAt, nextAttemptAt: n.nextAttemptAt }));
-  return { ok: true, active: ctx.active.length, bound: ctx.active.length - unbound.length, unbound, recent,
+  return { ok: true, active: people.length, bound: people.length - unbound.length, unbound, recent,
     attendanceSync: await attendanceSnapshotStatus(shanghaiNow().date),
     rule: `北京时间：截止前 ${ctx.config.dueSoonMinutes} 分钟提醒；持续逾期 / 验收超时每日 ${ctx.config.repeatReminderAt} 催办；日报 ${ctx.config.deadline} 催交。` };
 }

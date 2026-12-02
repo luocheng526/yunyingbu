@@ -20,6 +20,7 @@ import { dingUserOf, popupTo, saveNotifyWebhook } from "./dingtalk.js";
 import { actTask, listTasks, publishTask, readTaskFile, taskContext, taskCounts } from "./tasks.js";
 import { isImage } from "./rich-content.js";
 import { centerRouter } from './center.js';
+import { access, canSeeShopDiaryAuthor, diaryReportTemplate, diarySettingsScopes } from './center-access.js';
 import { startWorkReminders } from './reminders.js';
 
 export const workRouter = Router();
@@ -117,7 +118,7 @@ function parseMultipart(buffer, boundary) {
     if (splitAt < 0) {
       continue;
     }
-    const head = part.slice(0, splitAt);
+    const head = Buffer.from(part.slice(0, splitAt), "latin1").toString("utf8");
     let body = part.slice(splitAt + 4);
     if (body.endsWith("\r\n")) {
       body = body.slice(0, -2);
@@ -176,7 +177,17 @@ async function readTaskBody(req) {
 workRouter.get(
   "/diary",
   wrap(async (req, res) => {
-    sendResult(res, await getDiary(req.user, req.query || {}, isWorkAdmin(req.user)));
+    const ctx = req.query?.format === "combined" ? await access(req.user) : null;
+    const [result, template] = await Promise.all([
+      getDiary(req.user, req.query || {}, isWorkAdmin(req.user), diarySettingsScopes(ctx?.me)),
+      ctx ? diaryReportTemplate(ctx.me) : null
+    ]);
+    if (ctx && result.ok) {
+      res.set("Cache-Control", "private, no-store");
+      const fields = template?.reportFields || ctx.config.reportFields;
+      result.reportFields = { [ctx.me.role]: fields[ctx.me.role] };
+    }
+    sendResult(res, result);
   })
 );
 
@@ -206,21 +217,34 @@ workRouter.post(
         data: form.file?.data
       };
     }
-    sendResult(res, await saveDiaryImage(req.user, input));
+    const ctx = input.format === "combined" ? await access(req.user) : null;
+    sendResult(res, await saveDiaryImage(req.user, input, diarySettingsScopes(ctx?.me)));
   })
 );
 
 workRouter.get(
   "/diary/image",
   wrap(async (req, res) => {
-    sendResult(res, await readDiaryImage(req.user, req.query?.id, isWorkAdmin(req.user)), 404);
+    const ctx = await access(req.user);
+    const image = await readDiaryImage(req.query?.id, ctx.me.id, (id) => canSeeShopDiaryAuthor(ctx, ctx.byId.get(String(id))));
+    if (image.ok && req.query?.format === "image") {
+      res.set("Cache-Control", "private, no-store");
+      res.type(image.mime).send(Buffer.from(image.data, "base64"));
+      return;
+    }
+    sendResult(res, image, 404);
   })
 );
 
 workRouter.get(
   "/diary/summary",
   wrap(async (req, res) => {
-    sendResult(res, await diarySummary(req.user, req.query || {}, isWorkAdmin(req.user)), 403);
+    const ctx = await access(req.user);
+    if (!ctx.permissions.can('reports')) {
+      return sendResult(res, { ok: false, error: "组织中心未授予查看工作汇报权限" }, 403);
+    }
+    sendResult(res, await diarySummary(req.query || {}, (id) => canSeeShopDiaryAuthor(ctx, ctx.byId.get(String(id))),
+      undefined, diarySettingsScopes(ctx.me)), 403);
   })
 );
 

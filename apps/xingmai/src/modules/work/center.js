@@ -3,10 +3,12 @@ import { permissionsFor } from '../people/feature-policy.js';
 import { saveComposerImages, containsComposerImage, DAILY_IMAGE_LIMIT } from './composer-images.js';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { access, canAssign, canEditTask, canReviewTask, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
+import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
 import { visibleTasks } from './tasks.js';
-import { records, record, writeRecord, fault, copy, stamp, day, validDay } from './center-db.js';
+import { records, record, scopedDiaryRecord, writeRecord, fault, copy, stamp, day, validDay } from './center-db.js';
 import { eligibility } from './center-reporting.js';
+import { diarySummary, getCombinedDiaryFields, prepareDiarySave, saveCombinedDiaryFields } from './diary.js';
+import { isWorkAdmin } from './store.js';
 import { reminderStatus } from './reminders.js';
 import { exportWorkCenter } from './center-export.js';
 
@@ -41,8 +43,9 @@ function visibleRecord(ctx,r) {
 function dailyForViewer(ctx,report) {
   if(visibleRecord(ctx,report))return report;
   if(!report.submittedAt||!ctx.permissions.can('reports'))return null;
-  const assistant=ctx.byId.get(report.personId);
-  if(!isDirectAssistant(ctx,assistant)||report.teamId!==assistant.teamId)return null;
+  const author=ctx.byId.get(report.personId);
+  const canRead=isDirectAssistant(ctx,author)||(ctx.me.orgRole==='储备'&&canSeeShopDiaryAuthor(ctx,author));
+  if(!canRead||report.teamId!==author.teamId)return null;
   return {...report,history:(report.history||[]).filter(version=>version.submittedAt&&version.teamId===report.teamId)};
 }
 function personSnapshot(p) {return {personId:p.id,personName:p.name,role:p.role,teamId:p.teamId,teamName:p.teamName,supervisorId:p.supervisorId,...scopeSnapshot(p)};}
@@ -97,12 +100,23 @@ async function dailyDraft(ctx,allTasks,date,workRows,dailyRows=[],issueRows=[]) 
 export async function centerData(user,query={}) {
   const policy=permissionsFor(user,'work');if(!policy.any())fault('组织中心未授予工作中心功能权限',403);
   const {ctx,rows}=await visibleTasks(user); const {from,to}=range(query),today=day();
-  const [daily,works,issues,notices,absence]=await Promise.all([records('daily'),records('work'),records('issue'),records('notice'),eligibility(ctx,to)]);
+  const diaryScopes=diarySettingsScopes(ctx.me);
+  const diaryOwner=diarySettingsOwner(ctx,query.diaryTeamId);
+  const reportView=query.view==='reports'&&policy.can('reports');
+  const canReadShopAuthor=id=>canSeeShopDiaryAuthor(ctx,ctx.byId.get(String(id)));
+  const reportPeople=reportView?ctx.active.filter(p=>canReadShopAuthor(p.id)):ctx.visiblePeople;
+  const personMatches=p=>(!query.team||p.teamId===query.team)&&(!query.person||p.id===query.person)&&(!query.role||p.role===query.role)&&(!query.department||p.department===query.department)&&(!query.board||p.board===query.board);
+  const [daily,works,issues,notices,absence,shopDiarySummary,diaryTemplate]=await Promise.all([
+    records('daily'),records('work'),records('issue'),records('notice'),eligibility(ctx,to),
+    reportView&&!query.detail?diarySummary({from,to,personId:query.person,shopId:query.shop},canReadShopAuthor,id=>personMatches(ctx.byId.get(String(id))),diaryScopes):null,
+    diaryReportTemplate(diaryOwner)
+  ]);
   let tasks=rows.map(t=>decorate(ctx,t)).filter(t=>localDay(t.created_at||t.events?.[0]?.at)<=to && (within(t.due_at,from,to)||within(t.created_at||t.events?.[0]?.at,from,to)||within(t.completed_at,from,to)||(!terminal(t)&&localDay(t.start_at)<=to)));
   const relevant=(t,includePerson=true)=>(!query.team||t.team_id===query.team)&&(!includePerson||!query.person||t.assignee===query.person)&&(!query.shop||t.shop_id===query.shop)&&(!query.role||ctx.byId.get(t.assignee)?.role===query.role)&&(!query.department||(t.department||ctx.byId.get(t.assignee)?.department)===query.department)&&(!query.board||(t.board||ctx.byId.get(t.assignee)?.board)===query.board);
   const publishedTasks=query.person?tasks.filter(t=>t.publisher===query.person&&relevant(t,false)):[];
   tasks=tasks.filter(t=>relevant(t));
-  const filteredPeople=ctx.visiblePeople.filter(p=>(!query.team||p.teamId===query.team)&&(!query.person||p.id===query.person)&&(!query.role||p.role===query.role)&&(!query.department||p.department===query.department)&&(!query.board||p.board===query.board)&&(!query.shop||p.visibleShops.includes(ctx.bundle.shops.find(s=>String(s.id)===query.shop)?.name)));
+  const selectedShop=ctx.bundle.shops.find(s=>String(s.id)===query.shop)?.name;
+  const filteredPeople=reportPeople.filter(p=>personMatches(p)&&(!query.shop||p.visibleShops.includes(selectedShop)));
   const recordMatches=r=>(!query.team||r.teamId===query.team)&&(!query.person||r.personId===query.person)&&(!query.role||normalizedRole(r.role||ctx.byId.get(r.personId)?.role)===query.role)&&(!query.department||(r.department||ctx.byId.get(r.personId)?.department)===query.department)&&(!query.board||(r.board||ctx.byId.get(r.personId)?.board)===query.board)&&(!query.shop||r.shopId===query.shop||r.snapshot?.tasks?.some(t=>t.shopId===query.shop)||r.taskId&&tasks.some(t=>t.id===r.taskId&&t.shop_id===query.shop));
   const visibleDaily=daily.filter(r=>recordMatches(r)&&r.date>=from&&r.date<=to).map(r=>dailyForViewer(ctx,r)).filter(Boolean);
   const visibleWork=works.filter(r=>visibleRecord(ctx,r)&&recordMatches(r)&&r.date>=from&&r.date<=to);
@@ -148,19 +162,34 @@ export async function centerData(user,query={}) {
   const trend=[];for(let d=new Date(from+'T00:00:00Z');day(d)<=to;d=new Date(d.getTime()+86400000)) {const date=d.toISOString().slice(0,10);trend.push({date,created:tasks.filter(t=>within(t.created_at,date,date)).length,completed:tasks.filter(t=>within(t.completed_at,date,date)).length});}
   const departments=ctx.boards.filter(b=>!query.board||b.code===query.board).map(b=>{const members=people.filter(p=>p.board===b.code),boardTasks=tasks.filter(t=>(t.board||ctx.byId.get(t.assignee)?.board)===b.code);return {id:b.code,name:b.name,members:members.length,metrics:stats(boardTasks,from,to),reported:members.filter(p=>p.required&&['已提交','迟交'].includes(p.reportStatus)).length,should:members.filter(p=>p.required).length};});
   const managers=ctx.visiblePeople.filter(p=>p.role==='经理').map(p=>{const managedPeople=people.filter(m=>m.id===p.id||m.ancestorIds.includes(p.id)),ownTasks=tasks.filter(t=>t.assignee===p.id||(t.scope_ids?t.scope_ids.includes(p.id):managedPeople.some(m=>m.teamId===t.team_id)));return {id:p.id,name:p.name,members:managedPeople.length,teams:managedPeople.filter(m=>m.role==='主管').length,metrics:stats(ownTasks,from,to),published:tasks.filter(t=>t.publisher===p.id).length,directorPublished:ownTasks.filter(t=>t.publisher_role==='总监').length};});
-  const options={roles:WORK_ROLES,boards:ctx.boards.map(b=>({id:b.code,name:b.name})),departments:[...new Set(ctx.visiblePeople.map(p=>p.department).filter(Boolean))],
-    people:ctx.visiblePeople.map(p=>({id:p.id,name:p.name,role:p.role,orgRole:p.orgRole,teamId:p.teamId,teamName:p.teamName,parentId:p.parentId,board:p.board,department:p.department})),
+  const options={roles:WORK_ROLES,boards:ctx.boards.map(b=>({id:b.code,name:b.name})),departments:[...new Set(reportPeople.map(p=>p.department).filter(Boolean))],
+    people:reportPeople.map(p=>({id:p.id,name:p.name,role:p.role,orgRole:p.orgRole,teamId:p.teamId,teamName:p.teamName,parentId:p.parentId,board:p.board,department:p.department})),
     assignees:ctx.active.filter(p=>canAssign(ctx,p)).map(p=>({id:p.id,name:p.name,role:p.role,teamId:p.teamId,teamName:p.teamName,supervisorId:p.supervisorId,shops:p.visibleShops,reviewerIds:allowedReviewers(ctx,p).map(r=>r.id)})),
     reviewers:reviewerOptions(ctx).map(p=>({id:p.id,name:p.name})),shops:ctx.bundle.shops.filter(s=>s.kind!=='店群'&&(ctx.director||ctx.visiblePeople.some(p=>p.visibleShops.includes(s.name)))).map(s=>({id:String(s.id),name:s.name}))};
+  const canManage=canUseWorkSettings(ctx);
+  const reportFields=diaryTemplate?.reportFields||ctx.config.reportFields;
+  const teamTemplateHistory=diaryTemplate?.scopeId===diaryOwner.id
+    ? (diaryTemplate.history||[]).map(entry=>({...entry,recordId:DIARY_TEMPLATE_KIND+':'+diaryOwner.id}))
+    : [];
+  const settingsView=canManage?visibleTemplateSettings(ctx,{...ctx.config,reportFields,history:[
+    ...(ctx.config.history||[]),...teamTemplateHistory
+  ].sort((a,b)=>a.at.localeCompare(b.at))}):{
+    reportFields:{[ctx.me.role]:reportFields[ctx.me.role]},deadline:ctx.config.deadline,reviewHours:ctx.config.reviewHours
+  };
   const result={ok:true,from,to,today,me:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role,teamId:ctx.me.teamId},counts,badges,teams,departments,managers,people,tasks,publishedTasks,timeline,trend,alerts,works:visibleWork,issues:visibleIssues,dailies:visibleDaily,draft,currentDaily,notices:notices.filter(n=>n.personId===ctx.me.id),options,
-    permissions:Object.fromEntries(WORK_FEATURES.map(f=>[f.id,Object.fromEntries(["see","enter","edit"].map(right=>[right,ctx.permissions.can(f.id.slice(5),right)]))])),tabs:WORK_FEATURES.filter(f=>f.tab).map(({id,name,tab})=>({id,name,tab})),
-    settings:ctx.director&&ctx.permissions.can("settings")?ctx.config:{categories:ctx.config.categories,taskTemplates:ctx.config.taskTemplates,reportFields:ctx.config.reportFields,deadline:ctx.config.deadline,reviewHours:ctx.config.reviewHours},canManage:ctx.director&&ctx.permissions.can("settings"),canViewManagement:ctx.management&&ctx.permissions.can("management"),canPublish:options.assignees.length>0&&ctx.permissions.can("publish","edit")};
+    permissions:Object.fromEntries(WORK_FEATURES.map(f=>[f.id,Object.fromEntries(["see","enter","edit"].map(right=>[right,f.id==='work.settings'?canUseWorkSettings(ctx,right):ctx.permissions.can(f.id.slice(5),right)]))])),tabs:WORK_FEATURES.filter(f=>f.tab).map(({id,name,tab})=>({id,name,tab})),
+    settings:settingsView,reportTemplateRoles:canManage?reportTemplateRoles(ctx):[],reportTemplateRevision:diaryTemplate?.templateRevision??(ctx.config.revision||0),
+    reportTemplateSource:diaryTemplate?.scopeId||'',diarySettingsScope:diaryOwner.role==='总监'?'全公司默认':diaryOwner.name+'及下属',
+    diarySettingsTeamId:diaryOwner.id===ctx.me.id?'':diaryOwner.id,
+    diarySettingsTeams:ctx.director&&canManage?ctx.active.filter(p=>p.role==='经理').map(({id,name})=>({id,name})):[],
+    canManage,legacyAdmin:canManage&&isWorkAdmin(user),canViewManagement:ctx.management&&ctx.permissions.can("management"),canPublish:options.assignees.length>0&&ctx.permissions.can("publish","edit")};
   const summary=['overview','people','management','statistics','export'].some(f=>policy.can(f));
   if(!summary&&!policy.can('tasks')&&!policy.can('acceptance')&&!policy.can('reports')){result.tasks=[];result.publishedTasks=[];result.alerts=[];result.timeline=[];}
   if(!summary&&!policy.can('reports')){result.dailies=[];result.currentDaily=null;result.draft={tasks:[],work:[]};}
   if(!summary&&!policy.can('reports')&&!policy.can('records'))result.works=[];
   if(!summary&&!policy.can('records'))result.issues=[];
-  if(!summary){result.teams=[];result.departments=[];result.managers=[];result.trend=[];result.people=result.people.filter(p=>p.id===ctx.me.id);}
+  if(!summary){result.teams=[];result.departments=[];result.managers=[];result.trend=[];if(!reportView)result.people=result.people.filter(p=>p.id===ctx.me.id);}
+  if(shopDiarySummary)result.shopDiarySummary=shopDiarySummary;
   if(!policy.can('messages'))result.notices=[];
   if(!policy.can('publish')){result.options.assignees=[];result.options.reviewers=[];}
   return result;
@@ -174,15 +203,26 @@ export async function saveDaily(user,input) {
   const now=stamp(), submit=input.submit===true, late=Date.now()>time(date+'T'+ctx.config.deadline);
   if(previous?.submittedAt&&!submit)fault('此日报已正式提交，请使用「提交日报」保存新版本');
   if(submit&&late&&!ctx.config.allowLate&&!previous?.submittedAt)fault('当前规则不允许补交');
+  let shopChanges = null;
+  if (input.shopDiary !== undefined) {
+    shopChanges = await prepareDiarySave(user, {
+      ...input.shopDiary,
+      date,
+      status: submit ? '已提交' : '草稿'
+    }, false, true, diarySettingsScopes(ctx.me));
+    if (!shopChanges.ok) fault(shopChanges.error, shopChanges.statusCode);
+  }
   const notes={};for(const [k,v]of Object.entries(input.notes||{}).slice(0,30))notes[clean(k,80)]=clean(v);
   const [workRows,dailyRows,issueRows]=await Promise.all([records('work'),records('daily'),records('issue')]);
   const snapshot=await dailyDraft(ctx,rows,date,workRows,dailyRows,issueRows);
   if(submit&&snapshot.team) {const me=snapshot.team.members.find(p=>p.id===ctx.me.id);if(me)me.submitted=true;}
   const history=copy(previous?.history||[]);if(previous)history.push({...previous,history:undefined});
   const composerImages=await saveComposerImages(input.composerImages,Object.keys(notes),previous?.composerImages,ctx.me.id,DAILY_IMAGE_LIMIT);
+  const pendingShopReports = shopChanges ? shopChanges.pending : previous?.pendingShopReports;
   return writeRecord('daily',id,{...personSnapshot(ctx.me),date,notes,composerImages,snapshot,createdAt:previous?.createdAt||now,
     submittedAt:previous?.submittedAt||(submit?now:null),late:previous?.submittedAt?previous.late:submit&&late,
-    lastSubmittedAt:submit?now:previous?.lastSubmittedAt||null,history},revision);
+    lastSubmittedAt:submit?now:previous?.lastSubmittedAt||null,history,
+    ...(pendingShopReports?.length ? { pendingShopReports } : {})},revision,shopChanges);
 }
 export async function saveWork(user,input) {
   if(!permissionsFor(user,'work').can('records','edit'))fault('组织中心未授予此操作权限',403);
@@ -208,40 +248,92 @@ export async function saveIssue(user,input) {
   if(input.taskId) {const {rows}=await visibleTasks(user);if(!rows.some(t=>t.id===input.taskId))fault('无权关联此任务',403);}
   return writeRecord('issue',id,{...personSnapshot(ctx.me),title:clean(input.title,200),composerImages:await saveComposerImages(input.composerImages,['description','impact','attempts','assistance'],[],ctx.me.id),date:day(),createdAt:stamp(),taskId:clean(input.taskId,80),description:clean(input.description),impact:clean(input.impact),attempts:clean(input.attempts),assistance:clean(input.assistance),escalated:Boolean(input.escalated),status:'待处理',history:[]});
 }
+function validateReportFields(reportFields) {
+  if(!reportFields||typeof reportFields!=='object'||Array.isArray(reportFields))fault('日报模板格式不合法');
+  for(const fields of Object.values(reportFields)){
+    if(!Array.isArray(fields)||fields.length>30||fields.some(f=>typeof f!=='string'||!f.trim()||f.length>80))fault('日报字段不合法');
+  }
+}
+const templateRole=role=>role==='助理'?'运营助理':role;
+function visibleTemplateSettings(ctx,settings){
+  if(ctx.canManageSeniorReportTemplates)return settings;
+  const roles=reportTemplateRoles(ctx);
+  const visibleSnapshot=snapshot=>snapshot?.reportFields?{
+    ...snapshot,reportFields:Object.fromEntries(Object.entries(snapshot.reportFields).filter(([role])=>roles.includes(templateRole(role))))
+  }:snapshot;
+  return {...visibleSnapshot(settings),history:(settings.history||[]).map(entry=>({
+    ...entry,before:visibleSnapshot(entry.before),after:visibleSnapshot(entry.after),
+    composerImages:(entry.composerImages||[]).filter(image=>!image.field?.startsWith('fields_')||roles.includes(templateRole(image.field.slice(7))))
+  }))};
+}
+function reportSettingsImageFields(ctx){
+  return ['reason','fields_助理',...reportTemplateRoles(ctx).map(role=>'fields_'+role)];
+}
+async function saveScopedReportFields(ctx,input,diaryOwner) {
+  const [scopeId,...ancestors]=diarySettingsScopes(diaryOwner);
+  const key=DIARY_TEMPLATE_KIND+':'+scopeId;
+  const saved=await record(key);
+  const current=saved||await scopedDiaryRecord(DIARY_TEMPLATE_KIND,ancestors);
+  const revision=current?.templateRevision??(ctx.config.revision||0);
+  if(Number(input.revision)!==revision||(input.sourceScope!==undefined&&input.sourceScope!==(current?.scopeId||''))) {
+    fault('日报模板已更新，请刷新后重试',409);
+  }
+  const before=current?.reportFields||ctx.config.reportFields;
+  const reportFields={...before,...copy(input.reportFields)};
+  const composerImages=await saveComposerImages(input.composerImages,reportSettingsImageFields(ctx),[],ctx.me.id);
+  const history=[...(saved?.history||[]),{at:stamp(),actor:ctx.me.id,composerImages,reason:'调整团队岗位日报模板',
+    before:{reportFields:before},after:{reportFields}}];
+  return visibleTemplateSettings(ctx,await writeRecord(DIARY_TEMPLATE_KIND,key,{scopeId,templateRevision:revision+1,reportFields,history},saved?.revision||0));
+}
 export async function saveSettings(user,input) {
-  if(!permissionsFor(user,'work').can('settings','edit'))fault('组织中心未授予此操作权限',403);
-  const ctx=await access(user);if(!ctx.director)fault('只有总监可以修改工作中心全局设置',403);
+  const ctx=await access(user);
+  if(!canUseWorkSettings(ctx,'edit'))fault('组织中心未授予工作设置编辑权限',403);
   if(['roleOverrides','teamOverrides','reportingOverrides'].some(key=>Object.hasOwn(input,key)))fault('人员角色和汇报关系请在组织中心维护');
   if(Object.hasOwn(input,'collaborations'))fault('派单范围由组织中心的上下级关系决定');
-  const next=copy(ctx.config),allowed=['categories','taskTemplates','reportRoles','weekdays','restDays','deadline','allowLate','reviewHours','staleHours','requiredAttachmentCategories','reportFields','taskReminders','dailyReminders','dueSoonMinutes','repeatReminderAt'];
-  for(const key of allowed)if(Object.hasOwn(input,key))next[key]=copy(input[key]);
-  if(!next.reportFields||typeof next.reportFields!=='object'||Array.isArray(next.reportFields))fault('日报模板格式不合法');
-  for(const key of ['reportRoles','requiredAttachmentCategories','taskTemplates'])if(!Array.isArray(next[key]))fault('设置格式不合法：'+key);
+  if(['categories','requiredAttachmentCategories','taskTemplates'].some(key=>Object.hasOwn(input,key)))fault('任务分类、附件要求和任务模板设置已停用');
+  const next=copy(ctx.config),allowed=['reportRoles','weekdays','restDays','deadline','allowLate','reviewHours','staleHours','reportFields','taskReminders','dailyReminders','dueSoonMinutes','repeatReminderAt'];
+  const diaryOwner=diarySettingsOwner(ctx,input.diaryTeamId,'edit');
+  const hasReportFields=Object.hasOwn(input,'reportFields');
+  if(hasReportFields){
+    validateReportFields(input.reportFields);
+    if(Object.keys(input.reportFields).some(role=>!WORK_ROLES.includes(templateRole(role))))fault('日报岗位不合法');
+    const roles=reportTemplateRoles(ctx);
+    if(Object.keys(input.reportFields).some(role=>!roles.includes(templateRole(role))))fault('总监和经理的补充栏目仅罗成可以修改',403);
+  }
+  if(diaryOwner.id!==ctx.me.id||(!ctx.director&&hasReportFields)){
+    if(!hasReportFields||allowed.some(key=>key!=='reportFields'&&Object.hasOwn(input,key)))fault('请单独保存岗位日报模板');
+    return saveScopedReportFields(ctx,input,diaryOwner);
+  }
+  for(const key of allowed)if(key!=='reportFields'&&Object.hasOwn(input,key))next[key]=copy(input[key]);
+  if(hasReportFields)next.reportFields={...ctx.config.reportFields,...copy(input.reportFields)};
+  validateReportFields(next.reportFields);
+  if(!Array.isArray(next.reportRoles))fault('设置格式不合法：reportRoles');
   if(typeof next.taskReminders!=='boolean'||typeof next.dailyReminders!=='boolean')fault('提醒开关不合法');
   if(!Number.isInteger(next.dueSoonMinutes)||next.dueSoonMinutes<1||next.dueSoonMinutes>1440)fault('到期前提醒应为 1～1440 分钟');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.repeatReminderAt))fault('每日催办时间不合法');
   if(typeof next.allowLate!=='boolean')fault('补交设置不合法');
   if(next.reportRoles.some(r=>![...WORK_ROLES,'助理'].includes(r)))fault('日报岗位不合法');
-  if(next.requiredAttachmentCategories.some(c=>!next.categories?.includes(c)))fault('必传附件分类应属于任务分类');
-  for(const fields of Object.values(next.reportFields))if(!Array.isArray(fields)||fields.length>30||fields.some(f=>typeof f!=='string'||!f.trim()||f.length>80))fault('日报字段不合法');
-  if(next.taskTemplates.length>100||next.taskTemplates.some(t=>!t||typeof t!=='object'||typeof t.title!=='string'||!t.title.trim()||t.title.length>200||['description','criteria'].some(k=>t[k]!=null&&(typeof t[k]!=='string'||t[k].length>4000))))fault('任务模板不合法');
-  if(!Array.isArray(next.categories)||!next.categories.length||next.categories.length>50||next.categories.some(c=>typeof c!=='string'||!c.trim()||c.length>60))fault('分类需要 1～50 个有效名称');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.deadline))fault('日报截止时间不合法');
   if(!Array.isArray(next.weekdays)||next.weekdays.some(n=>!Number.isInteger(n)||n<0||n>6))fault('工作日不合法');
   if(!Array.isArray(next.restDays)||next.restDays.some(d=>!validDay(d)))fault('休息日期不合法');
   for(const key of ['reviewHours','staleHours'])if(!(Number(next[key])>0&&Number(next[key])<=720))fault('提醒时长应为 1～720 小时');
-  for(const template of next.taskTemplates) template.composerImages=await saveComposerImages(template.composerImages,['description','criteria'],ctx.config.taskTemplates.flatMap(t=>t.composerImages||[]),ctx.me.id);
-  const composerImages=await saveComposerImages(input.composerImages,['reason','categories','requiredAttachmentCategories',...Object.keys(next.reportFields).map(k=>'fields_'+k)],[],ctx.me.id);
+  const composerImages=await saveComposerImages(input.composerImages,reportSettingsImageFields(ctx),[],ctx.me.id);
   next.history=[...(ctx.config.history||[]),{at:stamp(),actor:ctx.me.id,composerImages,reason:clean(input.reason,500)||'调整工作设置',before:Object.fromEntries(allowed.map(k=>[k,ctx.config[k]])),after:Object.fromEntries(allowed.map(k=>[k,next[k]]))}];
-  return writeRecord('settings','settings',next,Number(input.revision)||0);
+  return visibleTemplateSettings(ctx,await writeRecord('settings','settings',next,Number(input.revision)||0));
 }
 export async function readComposerImage(user,id,parentId,taskId) {
   const ctx=await access(user);let parent;
   if(taskId) { const {rows}=await visibleTasks(user);parent=rows.find(t=>t.id===taskId); }
-  else if(parentId==='settings') parent=ctx.director?ctx.config:{taskTemplates:ctx.config.taskTemplates};
+  else if(parentId==='settings') {
+    const ownTemplate=canUseWorkSettings(ctx)&&!ctx.director?await record(DIARY_TEMPLATE_KIND+':'+ctx.me.id):null;
+    parent=canUseWorkSettings(ctx)?visibleTemplateSettings(ctx,{...ctx.config,history:[...(ctx.config.history||[]),...(ownTemplate?.history||[])]}):
+      {taskTemplates:ctx.config.taskTemplates};
+  }
   else {
     const candidate=await record(String(parentId||''));
     if(candidate?.kind==='daily')parent=dailyForViewer(ctx,candidate);
+    else if(candidate?.kind===DIARY_TEMPLATE_KIND&&canUseWorkSettings(ctx)&&
+      (ctx.director||candidate.scopeId===ctx.me.id))parent=visibleTemplateSettings(ctx,candidate);
     else if(['work','issue'].includes(candidate?.kind)&&visibleRecord(ctx,candidate))parent=candidate;
   }
   if(!parent||!containsComposerImage(parent,id))fault('没有这张图片',404);
@@ -251,12 +343,15 @@ export async function readComposerImage(user,id,parentId,taskId) {
 export const centerRouter=Router();
 const wrap=fn=>async(req,res)=>{try {const result=await fn(req,res);if(!res.headersSent)res.json(result);}catch(error){res.status(error.statusCode||500).json({ok:false,error:error.message});}};
 centerRouter.get('/image/:id',wrap(async(req,res)=>{const image=await readComposerImage(req.user,req.params.id,req.query.record,req.query.task);res.set('Cache-Control','private, no-store');res.set('X-Content-Type-Options','nosniff');res.type(image.mime).send(Buffer.from(image.data,'base64'));}));
-centerRouter.get('/',wrap(req=>centerData(req.user,req.query)));
+centerRouter.get('/',wrap((req,res)=>{
+  if(req.query.diaryTeamId)res.set('Cache-Control','private, no-store');
+  return centerData(req.user,req.query);
+}));
 centerRouter.get('/badges',wrap((req,res)=>{
   res.set('Cache-Control','private, no-store');
   return centerBadges(req.user);
 }));
-centerRouter.get('/reminders',wrap(async req=>{const ctx=await access(req.user);if(!ctx.director)fault('只有总监可以查看提醒状态',403);return reminderStatus(ctx);}));
+centerRouter.get('/reminders',wrap(async req=>{const ctx=await access(req.user);if(!canUseWorkSettings(ctx))fault('组织中心未授予工作设置进入权限',403);return reminderStatus(ctx);}));
 centerRouter.get('/tasks/:id',wrap(async req=>{
   if(!['tasks','acceptance','overview','people','management','reports','statistics'].some(f=>permissionsFor(req.user,'work').can(f)))fault('组织中心未授予查看任务权限',403);
   const {ctx,rows}=await visibleTasks(req.user);const task=rows.find(t=>t.id===req.params.id);
@@ -273,6 +368,22 @@ centerRouter.post('/daily',wrap(async req=>({ok:true,record:await saveDaily(req.
 centerRouter.post('/work',wrap(async req=>({ok:true,record:await saveWork(req.user,req.body||{})})));
 centerRouter.post('/issue',wrap(async req=>({ok:true,record:await saveIssue(req.user,req.body||{})})));
 centerRouter.put('/settings',wrap(async req=>({ok:true,record:await saveSettings(req.user,req.body||{})})));
+centerRouter.route('/settings/diary-fields')
+  .get(wrap(async (req,res)=>{
+    const ctx=await access(req.user);
+    if(!canUseWorkSettings(ctx))fault('组织中心未授予工作设置进入权限',403);
+    const owner=diarySettingsOwner(ctx,req.query.diaryTeamId);
+    res.set('Cache-Control','private, no-store');
+    return getCombinedDiaryFields(diarySettingsScopes(owner));
+  }))
+  .put(wrap(async req=>{
+    const ctx=await access(req.user);
+    if(!canUseWorkSettings(ctx,'edit'))fault('组织中心未授予工作设置编辑权限',403);
+    const owner=diarySettingsOwner(ctx,req.query.diaryTeamId,'edit');
+    const result=await saveCombinedDiaryFields(req.body,diarySettingsScopes(owner));
+    if(!result.ok)fault(result.error,result.statusCode);
+    return result;
+  }));
 centerRouter.post('/notices/read',wrap(async req=>{
   const ctx=await access(req.user);const id=clean(req.body.id,120),old=await record(id);
   if(old?.kind!=='notice'||old.personId!==ctx.me.id)fault('没有这条消息',404);

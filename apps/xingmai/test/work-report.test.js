@@ -80,9 +80,9 @@ test("填写日报页用看板，空的时候仍能写下日报", () => {
   assert.match(js, /data-write="today"/);
   assert.match(js, /日报填写说明/);
   assert.match(js, /按罗成配好的模板填/);
-  assert.match(js, /function renderDiaryFill\(\)/);
-  assert.match(js, /function renderDiarySettings\(\)/);
-  assert.match(js, /function renderSummary\(\)/);
+  assert.match(js, /function renderDiaryFill\(/);
+  assert.match(js, /function renderDiarySettings\(/);
+  assert.match(js, /function renderSummary\(/);
   assert.match(js, /function renderDuty\(\)/);
   assert.match(js, /tabBtn\("taskPublish", "发布任务"\)/);
   assert.match(js, /tabBtn\("taskMine", "我的任务", state\.badges\.mine\)/);
@@ -458,19 +458,11 @@ test("人事按模板填报，免报和移出不计入未报", async () => {
   }
 });
 
-test("部门设置全选默认勾席位为运营和助理的人", async () => {
+test("旧版部门模板已移除界面入口，历史填报名册接口仍可用", async () => {
   const js = readFileSync(join(root, "../public/shared/modules/work.js"), "utf8");
-  assert.match(js, /data-assign-defaults/);
-  assert.match(js, /席位为运营、助理/);
-  const start = js.indexOf("function rosterSeatParts");
-  const end = js.indexOf("function rosterPeople");
-  const seats = new Function(`${js.slice(start, end)} return { rosterDefaultSeat };`)();
-  assert.equal(seats.rosterDefaultSeat({ seat: "运营" }), true);
-  assert.equal(seats.rosterDefaultSeat({ seat: "助理" }), true);
-  assert.equal(seats.rosterDefaultSeat({ seat: "主管、运营" }), true);
-  assert.equal(seats.rosterDefaultSeat({ seat: "经理" }), false);
-  assert.equal(seats.rosterDefaultSeat({ seat: "储备", role: "运营" }), false);
-  assert.equal(seats.rosterDefaultSeat({ seat: "" }), false);
+  const center = readFileSync(join(root, "../public/shared/modules/work-center.js"), "utf8");
+  assert.doesNotMatch(js, /tabBtn\("settings"|data-tpl-save|data-assign-defaults/);
+  assert.doesNotMatch(center, /旧版部门模板/);
 
   resetPeopleStore();
   resetWorkStore();

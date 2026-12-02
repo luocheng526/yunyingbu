@@ -1,9 +1,9 @@
 import test,{beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { resetPeopleStore, createPerson, patchPerson } from '../src/modules/people/store.js';
+import { resetPeopleStore, createPerson, createShop, createGrant, patchPerson } from '../src/modules/people/store.js';
 import { resetWorkStore } from '../src/modules/work/store.js';
-import { resetOrgMemo } from '../src/modules/work/diary.js';
+import { getDiary, resetOrgMemo, saveDiary, saveDiaryImage } from '../src/modules/work/diary.js';
 import { resetCenterRecords, day, record, settings, writeRecord } from '../src/modules/work/center-db.js';
 import { access, normalizedRole } from '../src/modules/work/center-access.js';
 import { publishTask,listTasks,actTask,readTaskFile,resetTaskStore,setTaskNotifier,exportTasks,importTasks } from '../src/modules/work/tasks.js';
@@ -24,6 +24,230 @@ beforeEach(async()=>{
 const draft=(overrides={})=>({title:'测试任务',assignee:'5',start_at:today()+'T09:00',due_at:today()+'T23:59',...overrides});
 async function create(user=users.manager,overrides={}){const result=await publishTask(user,draft(overrides));assert.equal(result.ok,true,result.error);return result.task;}
 async function act(user,task,action,extra={}){const result=await actTask(user,{id:task.id,revision:task.revision,action,note:'验证成果与说明',...extra});assert.equal(result.ok,true,result.error);return result.task;}
+
+test('shop diary summary and screenshots follow the full reporting line', async () => {
+  const manager = '汇总经理', lead = '汇总主管', reserve = '汇总储备';
+  const operator = '汇总运营', assistant = '汇总助理', other = '汇总外组经理';
+  const entries = [
+    [manager, '经理', {}],
+    [lead, '主管', { lineManager: manager }],
+    [reserve, '储备', { supervisor: lead }],
+    [operator, '运营', { reserve }],
+    [assistant, '助理', { operator }],
+    [other, '经理', {}]
+  ];
+  const shopResult = await createShop({ name: '相同店铺' });
+  assert.ok(shopResult.ok, shopResult.error);
+  const shopId = String(shopResult.shop.id);
+  const people = new Map();
+  for (const [name, role, reporting] of entries) {
+    const result = await createPerson({ name, username: name, role, ...reporting });
+    assert.ok(result.ok, result.error);
+    people.set(name, result.person.id);
+    const grant = await createGrant({ personId: result.person.id, shopId, role });
+    assert.ok(grant.ok, grant.error);
+  }
+  resetOrgMemo();
+  const date = today();
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  async function upload(username) {
+    const result = await saveDiaryImage({ username }, { date, shopId, fieldKey: '优化:1:basic', name: '截图.png', mime: 'image/png', data: png });
+    assert.ok(result.ok, result.error);
+    return result.image;
+  }
+  const proof = await upload(assistant);
+  const unsubmittedProof = await upload(assistant);
+  for (const [username] of entries) {
+    const result = await saveDiary({ username }, { date, status: '已提交', reports: [{ shopId, items: {
+      优化: { count: 1, products: [{ position: 1, sku: username === assistant ? '001023672535171' : '234', basic: username === assistant ? proof : undefined }] },
+      一键低价商品: { count: 1 }
+    } }] }, false);
+    assert.ok(result.ok, result.error);
+  }
+
+  const app = express();
+  app.use((req, _res, next) => { req.user = { username: decodeURIComponent(req.get('x-test-user')) }; next(); });
+  app.use('/api/work', workRouter);
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/work/diary/';
+  const get = (username, path) => fetch(base + path, { headers: { 'x-test-user': encodeURIComponent(username) } });
+  const sum = 'summary?from=' + date + '&to=' + date;
+  try {
+    for (const [username, expected] of [[assistant, [assistant]], [operator, [operator, assistant]],
+      [reserve, [reserve, operator, assistant]], [lead, [lead, reserve, operator, assistant]],
+      [manager, [manager, lead, reserve, operator, assistant]], [other, [other]]]) {
+      const response = await get(username, sum);
+      assert.equal(response.status, 200);
+      const summary = await response.json();
+      assert.deepEqual(summary.rows.map(row => row.personName).sort(), expected.slice().sort());
+      assert.deepEqual(summary.people.map(person => person.name).sort(), expected.slice().sort());
+      assert.equal(summary.metrics.find(metric => metric.id === '优化').total, expected.length);
+    }
+    const own = await (await get(assistant, sum)).json();
+    assert.equal(own.rows[0].items.优化.products[0].sku, '001023672535171');
+    const reportsQuery = 'center?view=reports&from=' + date + '&to=' + date;
+    const reportPage = await (await get(operator, '../' + reportsQuery)).json();
+    assert.deepEqual(reportPage.people.map(person => person.name).sort(), [operator, assistant].sort());
+    assert.equal(reportPage.shopDiarySummary.reportCount, 2);
+    const filteredPage = await (await get(operator, '../' + reportsQuery + '&person=' + people.get(assistant) + '&shop=' + shopId)).json();
+    assert.deepEqual(filteredPage.people.map(person => person.name), [assistant]);
+    assert.deepEqual(filteredPage.shopDiarySummary.rows.map(row => row.personName), [assistant]);
+    const otherPage = await (await get(other, '../' + reportsQuery + '&person=' + people.get(assistant))).json();
+    assert.equal(otherPage.shopDiarySummary.reportCount, 0);
+    assert.equal((await (await get(other, sum + '&personId=' + people.get(assistant))).json()).reportCount, 0);
+    assert.equal((await get(operator, 'image?id=' + proof.id)).status, 200);
+    assert.equal((await get(other, 'image?id=' + proof.id)).status, 403);
+    assert.equal((await get(manager, 'image?id=' + unsubmittedProof.id)).status, 403);
+    assert.equal((await get(assistant, 'image?id=' + unsubmittedProof.id)).status, 200);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('unified daily validates both stores before saving and commits one version', async () => {
+  const user = users.assistantB;
+  const date = today();
+  const { shops } = await getDiary(user, { date }, false);
+  assert.ok(shops.length >= 2);
+  const [first, second] = shops;
+  const reports = [
+    { shopId: first.id, revision: 0, items: { '评价数': { count: 2 } } },
+    { shopId: second.id, revision: 0, items: { '即将超时订单': { count: 1 } } }
+  ];
+  const input = { date, revision: 0, submit: true, notes: { '明日计划': '复查主图' }, shopDiary: { reports, removed: [] } };
+  await assert.rejects(() => saveDaily(user, input), /请填写即将超时订单的原因/);
+  assert.equal((await centerData(user)).currentDaily, null);
+  assert.deepEqual((await getDiary(user, { date }, false)).mine, []);
+
+  const saved = await saveDaily(user, { ...input, submit: false });
+  assert.equal(saved.submittedAt, null);
+  const drafts = (await getDiary(user, { date }, false)).mine;
+  assert.equal(drafts.length, 2);
+  const [storedFirst, storedSecond] = drafts;
+  const revised = { ...input, revision: saved.revision, shopDiary: {
+    reports: [{ ...reports[0], revision: storedFirst.revision }],
+    removed: [{ shopId: storedSecond.shopId, revision: storedSecond.revision }]
+  } };
+  const results = await Promise.allSettled([saveDaily(user, revised), saveDaily(user, revised)]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.find(result => result.status === 'rejected').reason.statusCode, 409);
+  const latest = (await centerData(user)).currentDaily;
+  assert.ok(latest.submittedAt);
+  assert.equal(latest.notes['明日计划'], '复查主图');
+  const [stored] = (await getDiary(user, { date }, false)).mine;
+  assert.equal(stored.status, '已提交');
+  assert.equal(stored.items['评价数'].count, 2);
+  assert.equal((await getDiary(user, { date }, false)).mine.length, 1);
+});
+
+test('unified daily drafts preserve edits to previously submitted shop reports', async () => {
+  const user = users.assistantB;
+  const date = today();
+  const { shops } = await getDiary(user, { date }, false);
+  const shopId = shops[0].id;
+  const initial = await saveDiary(user, { date, status: '已提交', reports: [
+    { shopId, revision: 0, items: { '评价数': { count: 2 } } }
+  ] }, false);
+  const old = initial.mine[0];
+  const shopDiary = { reports: [{ shopId, revision: old.revision, items: { '评价数': { count: 3 } } }], removed: [] };
+  const saved = await saveDaily(user, { date, submit: false, shopDiary });
+  assert.equal(saved.pendingShopReports[0].items['评价数'].count, 3);
+  assert.equal((await getDiary(user, { date }, false)).mine[0].items['评价数'].count, 2);
+  const submitted = await saveDaily(user, { date, revision: saved.revision, submit: true, shopDiary });
+  assert.equal(submitted.pendingShopReports, undefined);
+  assert.equal((await getDiary(user, { date }, false)).mine[0].items['评价数'].count, 3);
+});
+
+for (const [metricId, label, kinds] of [
+  ['上品', '新增商品', ['main', 'display']],
+  ['优化', '优化商品', ['basic', 'skuInfo', 'main', 'detail', 'mainVideo', 'materials']]
+]) {
+  test('unified daily requires a separate SKU and screenshots for each '+label, async () => {
+    const user = users.assistantB;
+    const date = today();
+    const { shops } = await getDiary(user, { date }, false);
+    const shopId = shops[0].id;
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const products = [];
+    for (let position = 1; position <= 3; position++) {
+      const product = { position, sku: '00102367253517' + position };
+      for (const kind of kinds) {
+        const upload = await saveDiaryImage(user, { date, shopId, fieldKey: `${metricId}:${position}:${kind}`, mime: 'image/png', data: png });
+        assert.ok(upload.ok, upload.error);
+        product[kind] = { id: upload.image.id, name: upload.image.name };
+      }
+      products.push(product);
+    }
+    const lastKind = kinds.at(-1);
+    const incomplete = [products[0], { ...products[1], [lastKind]: products[0][lastKind] }, products[2]];
+    const input = { date, submit: false, shopDiary: { reports: [
+      { shopId, revision: 0, items: { [metricId]: { count: 3, products: incomplete } } }
+    ], removed: [] } };
+    const draftReport = await saveDaily(user, input);
+    const [draftShop] = (await getDiary(user, { date }, false)).mine;
+    assert.equal(draftShop.items[metricId].products[1][lastKind], undefined);
+    input.revision = draftReport.revision;
+    input.submit = true;
+    input.shopDiary.reports[0].revision = draftShop.revision;
+    await assert.rejects(() => saveDaily(user, input), new RegExp('补齐第 2 个'+label));
+    input.shopDiary.reports[0].items[metricId].products = products;
+    const submitted = await saveDaily(user, input);
+    assert.ok(submitted.submittedAt);
+    const [saved] = (await getDiary(user, { date }, false)).mine;
+    assert.deepEqual(saved.items[metricId].products, products);
+  });
+}
+
+test('unified daily accepts standard product details and retains earlier SKU records', async () => {
+  const user = users.assistantB;
+  const date = today();
+  const { shops, combinedDetailFormat } = await getDiary(user, { date }, false);
+  const { id: shopId } = shops[0];
+  assert.equal(combinedDetailFormat, 'standard');
+  const products = [{ position: 1, sku: '001023672535171' }];
+  assert.ok((await saveDiary(user, { date, status: '已提交', reports: [
+    { shopId, items: { 上品: { count: 1, products } } }
+  ] }, false)).ok);
+  const image = await saveDiaryImage(user, { date, shopId, fieldKey: '通版:上品',
+    name: '截图.png', mime: 'image/png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' });
+  assert.ok(image.ok, image.error);
+  await saveDaily(user, { date, submit: true, shopDiary: { detailFormat: combinedDetailFormat, reports: [
+    { shopId, revision: 1, items: { 上品: { count: 3, detail: '补充文字', images: [image.image] } } }
+  ], removed: [] } });
+  const { mine } = await getDiary(user, { date }, false);
+  assert.equal(mine[0].items.上品.count, 3);
+  assert.equal(mine[0].items.上品.detail, '补充文字');
+  assert.deepEqual(mine[0].items.上品.products, products);
+  assert.equal(mine[0].items.上品.images[0].id, image.image.id);
+});
+
+test('unified daily preserves all SKU detail screenshots in their own metric', async () => {
+  const user = users.assistantB;
+  const date = today();
+  const { shops, skuPhotoMetrics } = await getDiary(user, { date }, false);
+  assert.equal(skuPhotoMetrics.length, 9);
+  const { id: shopId } = shops[0];
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const images = [];
+  for (let index = 0; index < 7; index++) {
+    const result = await saveDiaryImage(user, { date, shopId, fieldKey: '通版:评价数', name: `示例-${index}.png`, mime: 'image/png', data: png });
+    assert.ok(result.ok, result.error);
+    images.push(result.image);
+  }
+  const notes = { '评价数': { count: 14, sku: '001023672535171', images }, '评价合并': { count: 1, images: [images[0]] } };
+  const draft = await saveDaily(user, { date, submit: false, shopDiary: { reports: [
+    { shopId, revision: 0, items: notes }
+  ], removed: [] } });
+  const [shopDraft] = (await getDiary(user, { date }, false)).mine;
+  assert.equal(shopDraft.items['评价数'].sku, '001023672535171');
+  assert.deepEqual(shopDraft.items['评价数'].images.map(image => image.id), images.map(image => image.id));
+  assert.deepEqual(shopDraft.items['评价合并'].images, []);
+  await saveDaily(user, { date, revision: draft.revision, submit: true, shopDiary: { reports: [
+    { shopId, revision: shopDraft.revision, items: shopDraft.items }
+  ], removed: [] } });
+  assert.equal((await getDiary(user, { date }, false)).mine[0].items['评价数'].images.length, 7);
+});
 
 test('director, manager and operator assistant remain distinct business roles',async()=>{
   assert.equal((await access(users.director)).me.role,'总监');assert.equal((await access(users.manager)).me.role,'经理');
@@ -53,7 +277,7 @@ test('director tasks reach managers and supervisors without granting core edit p
   assert.equal((await centerData(users.director)).teams.find(team=>team.id==='team-8').directorPublished,1);
   assert.equal((await create(users.director,{reviewer:'1'})).reviewer,'1');
   assert.equal((await create(users.director,{reviewer:'8'})).reviewer,'8');
-  await assert.rejects(()=>saveSettings(users.manager,{revision:1,roleOverrides:{'1':'总监'}}),/只有总监/);
+  await assert.rejects(()=>saveSettings(users.manager,{revision:1,roleOverrides:{'1':'总监'}}),/工作设置编辑权限/);
 });
 test('manager transfer preserves task and daily management snapshots',async()=>{
   const old=await create(users.director);await saveDaily(users.assistant,{date:today(),submit:true});
@@ -177,6 +401,22 @@ test('submission is pending until designated reviewer accepts; return keeps hist
   t=await act(users.manager,t,'return');assert.equal(t.status,'进行中');assert.equal(t.return_count,1);assert.equal(t.returned,true);
   t=await act(users.assistant,t,'submit');t=await act(users.manager,t,'approve');assert.equal(t.status,'已完成');assert.ok(t.completed_at);assert.equal(t.events.filter(e=>e.action==='提交检查').length,2);
 });
+test('task publishing needs no category and submission accepts optional attachments even with past rules',async()=>{
+  const previous=await settings();
+  await writeRecord('settings','settings',{...previous,requiredAttachmentCategories:['商品优化']},previous.revision);
+  const existing=await create(users.manager,{category:'商品优化'});
+  assert.equal(existing.category,'商品优化');
+  const withoutFile=await act(users.assistant,existing,'submit');
+  assert.equal(withoutFile.status,'待检查');
+
+  const uncategorized=await create(users.manager);
+  assert.equal(uncategorized.category,'');
+  const withFile=await act(users.assistant,uncategorized,'submit',{files:[
+    {name:'成果.txt',mime:'text/plain',data:Buffer.from('已完成').toString('base64')}
+  ]});
+  assert.equal(withFile.status,'待检查');
+  assert.equal((await readTaskFile(users.manager,withFile.events.at(-1).files[0].id)).ok,true);
+});
 test('parent cannot submit before children accepted and never auto-completes',async()=>{
   let parent=await create(users.manager,{assignee:'8'});let child=await create(users.lead,{parent_id:parent.id});
   assert.equal((await actTask(users.lead,{id:parent.id,revision:parent.revision,action:'submit',note:'完成'})).ok,false);
@@ -240,7 +480,7 @@ test('daily late flag, role requirements and day off use separate task status',a
 test('autonomous work does not grant assistant dispatch or expose another team records',async()=>{
   await saveWork(users.assistant,{title:'自主工作',date:today(),result:'结果'});
   assert.equal((await centerData(users.lead)).works.length,1);assert.equal((await centerData(users.leadB)).works.length,0);
-  await assert.rejects(()=>saveSettings(users.assistant,{revision:1,roleOverrides:{'5':'经理'}}),/只有/);
+  await assert.rejects(()=>saveSettings(users.assistant,{revision:1,roleOverrides:{'5':'经理'}}),/工作设置编辑权限/);
 });
 test('issues support escalation, resolution history and team isolation',async()=>{
   const r=await saveIssue(users.assistant,{title:'需要支持',escalated:true});assert.equal((await centerData(users.manager)).alerts.some(a=>a.type==='issue'),true);

@@ -36,14 +36,30 @@ export async function record(id) {
   const [rows] = await query('SELECT body FROM work_center_record WHERE id = ?', [id]);
   return rows.length ? JSON.parse(rows[0].body) : null;
 }
-export async function writeRecord(kind, id, data, expected = 0) {
+export async function scopedDiaryRecord(kind, scopes) {
+  const ids = scopes.map(scope => `${kind}:${scope}`);
+  if (!ids.length) return null;
+  if (dbMode() !== 'mysql') {
+    const id = ids.find(key => memory.has(key));
+    return id ? copy(memory.get(id)) : null;
+  }
+  await ensureCenterSchema();
+  const [rows] = await query(`SELECT id, body FROM work_center_record WHERE id IN (${ids.map(()=>'?').join(',')})`, ids);
+  const byId = new Map(rows.map(row => [row.id,row.body]));
+  const id = ids.find(key => byId.has(key));
+  return id ? JSON.parse(byId.get(id)) : null;
+}
+export async function writeRecord(kind, id, data, expected = 0, related = null) {
   await ensureCenterSchema();
   return serial('record:' + id, async () => {
     if (dbMode() !== 'mysql') {
       const previous = memory.get(id);
       if ((previous?.revision || 0) !== Number(expected)) fault('记录已更新，请刷新后重试', 409);
       const next = { ...copy(data), id, kind, revision: Number(expected) + 1, updatedAt: stamp() };
-      memory.set(id, next); return copy(next);
+      related?.validate();
+      memory.set(id, next);
+      related?.apply();
+      return copy(next);
     }
     const conn = await (await getPool()).getConnection();
     try {
@@ -52,7 +68,10 @@ export async function writeRecord(kind, id, data, expected = 0) {
       if ((rows[0]?.revision || 0) !== Number(expected)) fault('记录已更新，请刷新后重试', 409);
       const next = { ...copy(data), id, kind, revision: Number(expected) + 1, updatedAt: stamp() };
       await conn.query('INSERT INTO work_center_record (id,kind,revision,body) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE revision=VALUES(revision),body=VALUES(body)', [id, kind, next.revision, JSON.stringify(next)]);
-      await conn.commit(); return next;
+      if (related) await related.write(conn);
+      await conn.commit();
+      related?.apply();
+      return next;
     } catch (error) { await conn.rollback(); throw error; } finally { conn.release(); }
   });
 }

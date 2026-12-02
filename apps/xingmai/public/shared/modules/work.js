@@ -4,11 +4,6 @@
   tab: "today",
   date: "",
   dept: "",
-  settingsDept: "ops",
-  personId: 0,
-  rosterQuery: "",
-  rosterScope: "all",
-  orgBoard: "",
   boardQuery: "",
   diary: null,
   diaryDraft: null,
@@ -16,6 +11,8 @@
   diaryOpen: [],
   diaryShop: "",
   diaryGroup: "goods",
+  orderRecordType: "预警单",
+  productDetails: {},
   summary: null,
   summaryFrom: "",
   summaryTo: "",
@@ -31,7 +28,6 @@
   diarySettings: null,
   meta: null,
   report: null,
-  settings: null,
   msg: "",
   error: false,
   saving: false,
@@ -157,64 +153,16 @@
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
  }
 
- function countDept(code) {
-  var members = (state.settings && state.settings.members) || [];
-  return members.filter(function (item) {
-   return item.deptCode === code;
-  }).length;
- }
-
- function personTemplate(personId) {
-  var bag = (state.settings && state.settings.personTemplates) || {};
-  return bag[String(personId)] || [];
- }
-
- function deptTemplate(code) {
-  var bag = (state.settings && state.settings.templates) || {};
-  return bag[code] || [];
- }
-
  function isAdmin() {
   return Boolean(state.meta && state.meta.isAdmin);
- }
-
- function orgBoards() {
-  return (
-   (state.settings && state.settings.orgBoards) ||
-   (state.meta && state.meta.orgBoards) || [
-    { code: "ops", name: "运营部门" },
-    { code: "hrTech", name: "人事和技术部门" },
-    { code: "backend", name: "后端部门" }
-   ]
-  );
- }
-
- function deptLabel(code) {
-  var hit = ((state.meta && state.meta.depts) || []).find(function (item) {
-   return item.code === code;
-  });
-  return hit ? hit.name : "";
  }
 
  function dateLabel(date) {
   return date === todayIso() ? "今日工作" : date + " 的工作";
  }
 
- function chip(attr, value, label, current) {
-  return uiTab(String(value), label, current === value, attr + '="' + esc(value) + '"');
- }
-
  function personShops(person) {
   return ((person && person.visibleShops) || []).filter(Boolean).join("、");
- }
-
- function rosterDuty(person) {
-  var shops = personShops(person);
-  var duty = (person && person.duty) || "";
-  if (shops && duty) {
-   return esc(shops) + '<span class="work-sub">' + esc(duty) + "</span>";
-  }
-  return esc(shops || duty || (person && person.rights) || "—");
  }
 
  function boardDuty(person) {
@@ -225,106 +173,6 @@
    return (person.seat ? person.seat + " · " : "") + (person.rights || personShops(person));
   }
   return person.duty || person.seat || person.rights || "—";
- }
-
- function rosterBlob(person) {
-  return [
-   person.name,
-   person.role,
-   person.center,
-   person.orgBoardName,
-   person.seat,
-   person.duty,
-   person.rights,
-   personShops(person),
-   person.deptName
-  ]
-   .join(" ")
-   .toLowerCase();
- }
-
- function personVisible(person) {
-  var q = String(state.rosterQuery || "").trim().toLowerCase();
-  if (state.orgBoard === "none") {
-   if (person.orgBoard) {
-    return false;
-   }
-  } else if (state.orgBoard && person.orgBoard !== state.orgBoard) {
-   return false;
-  }
-  if (state.rosterScope === "open" && person.deptCode) {
-   return false;
-  }
-  if (state.rosterScope === "here" && person.deptCode !== state.settingsDept) {
-   return false;
-  }
-  if (state.rosterScope === "other" && (!person.deptCode || person.deptCode === state.settingsDept)) {
-   return false;
-  }
-  if (q && rosterBlob(person).indexOf(q) < 0) {
-   return false;
-  }
-  return true;
- }
-
- function rosterSeatParts(person) {
-  return String((person && person.seat) || "")
-   .split("、")
-   .map(function (item) {
-    return item.trim();
-   })
-   .filter(Boolean);
- }
-
- function rosterDefaultSeat(person) {
-  var parts = rosterSeatParts(person);
-  return parts.indexOf("运营") >= 0 || parts.indexOf("助理") >= 0;
- }
-
- function rosterPeople() {
-  return ((state.settings && state.settings.people) || []).filter(personVisible);
- }
-
- function applyRosterFilter(root) {
-  var rows = [].slice.call(root.querySelectorAll("[data-person-row]"));
-  var shown = 0;
-  rows.forEach(function (tr) {
-   var person = {
-    orgBoard: tr.getAttribute("data-org-board") || "",
-    deptCode: tr.getAttribute("data-dept") || ""
-   };
-   var q = String(state.rosterQuery || "").trim().toLowerCase();
-   var ok = true;
-   if (state.orgBoard === "none") {
-    ok = !person.orgBoard;
-   } else if (state.orgBoard) {
-    ok = person.orgBoard === state.orgBoard;
-   }
-   if (ok && state.rosterScope === "open") {
-    ok = !person.deptCode;
-   }
-   if (ok && state.rosterScope === "here") {
-    ok = person.deptCode === state.settingsDept;
-   }
-   if (ok && state.rosterScope === "other") {
-    ok = Boolean(person.deptCode) && person.deptCode !== state.settingsDept;
-   }
-   if (ok && q) {
-    ok = String(tr.getAttribute("data-blob") || "").indexOf(q) >= 0;
-   }
-   tr.hidden = !ok;
-   if (ok) {
-    shown += 1;
-   }
-  });
-  var empty = root.querySelector("[data-roster-empty]");
-  if (empty) {
-   empty.hidden = shown > 0;
-  }
-  var count = root.querySelector("[data-roster-count]");
-  if (count) {
-   count.textContent = "显示 " + shown + " / " + rows.length;
-  }
  }
 
  function reportRows() {
@@ -449,7 +297,7 @@
 
  function renderFillTable(row, editable) {
   if (!row || !(row.items || []).length) {
-   return uiEmpty("今天没有需要填的事项。", "还没有事项，请罗成在部门设置里配模板。");
+   return uiEmpty("今天没有需要填的事项。");
   }
   return xm().DataTable({
    columns: [
@@ -528,6 +376,16 @@
   return nodes.filter(function (node) {
    return node.kind === kind && node.parent === parent && node.enabled !== false;
   });
+ }
+
+ function combinedDiaryMetric(node, sectionId) {
+  if (node.kind !== "metric" || !sectionId || sectionId === "other") return false;
+  if (sectionId === "ops") return ["一键低价商品", "新增入仓量"].includes(node.id);
+  return !["新增SPU", "新增单品", "违约单处置记录"].includes(node.id);
+ }
+
+ function combinedDiaryName(node) {
+  return node.id === "上品" ? "新增商品数" : node.name;
  }
 
  function syncDiaryDraft() {
@@ -622,14 +480,85 @@
 
  function metricFilled(current) {
   return Boolean(
-   (current.spus && String(current.spus).trim()) ||
+   (current.sku && String(current.sku).trim()) ||
+    (current.spus && String(current.spus).trim()) ||
     (current.detail && String(current.detail).trim()) ||
     (current.actions && current.actions.length) ||
     (current.images && current.images.length)
   );
  }
 
- function metricRow(node, item) {
+ var productPageSize = 10;
+ var productImageLabels = {
+  "上品": { main: "商品主图", display: "前端展示" },
+  "优化": { basic: "基本信息", skuInfo: "SKU信息", main: "主图", detail: "详情图", mainVideo: "主图视频", materials: "商品素材" }
+ };
+
+ function productDetailsView(metricId) {
+  return state.productDetails[metricId] || (state.productDetails[metricId] = { page: 1, open: null });
+ }
+
+ function diaryProduct(item, position) {
+  item.products = item.products || [];
+  var product = item.products.find(function (row) { return row.position === position; });
+  if (!product) {
+   product = { position: position, sku: "" };
+   item.products.push(product);
+  }
+  return product;
+ }
+
+ function diaryImageUrl(id) {
+  return "/api/work/diary/image?format=image&id=" + encodeURIComponent(id);
+ }
+
+ function productImageField(metricId, image, position, kind) {
+  var label = productImageLabels[metricId][kind];
+  var url = image ? diaryImageUrl(image.id) : "";
+  return '<span class="work-listed-label">' + label + '</span><div class="work-listed-media">' +
+   (image ? '<a href="' + esc(url) + '" target="_blank" rel="noopener" aria-label="查看第 ' + position + ' 个商品的' + label +
+    '"><img alt="' + esc(image.name || label) + '" src="' + esc(url) + '" loading="lazy"></a>' : '') +
+   '<textarea class="work-listed-paste" data-listing-paste="' + kind + '" rows="1" aria-label="第 ' + position +
+   ' 个商品的' + label + '" placeholder="' + (image ? 'Ctrl+V 更换图片' : 'Ctrl+V 粘贴图片') + '"></textarea>' +
+   (image ? uiButton("移除", 'data-remove-listing-image="' + kind + '" aria-label="移除第 ' + position + ' 个商品的' + label + '"', { variant: "secondary" }) : '') +
+   '</div><span class="work-listed-paste-status" data-listed-paste-status role="status"></span>';
+ }
+
+ function renderProductDetails(metricId, item) {
+  var count = Math.max(0, Math.min(100000, Math.floor(Number(item.count) || 0)));
+  if (!count) return '<p class="work-muted">填写商品数量后，可逐个填写明细。</p>';
+  var pages = Math.ceil(count / productPageSize);
+  var view = productDetailsView(metricId);
+  view.page = Math.max(1, Math.min(view.page, pages));
+  var from = (view.page - 1) * productPageSize + 1;
+  var to = Math.min(count, from + productPageSize - 1);
+  var kinds = Object.keys(productImageLabels[metricId]);
+  var products = new Map((item.products || []).map(function (row) { return [row.position, row]; }));
+  var rows = [];
+  for (var position = from; position <= to; position++) {
+   var product = products.get(position) || {};
+   var images = kinds.map(function (kind) {
+    return '<div data-listed-slot="' + kind + '">' + productImageField(metricId, product[kind], position, kind) + '</div>';
+   }).join("");
+   rows.push(
+    '<section class="work-listed-product' + (metricId === "优化" ? ' work-optimized-product' : '') +
+    '" data-listed-position="' + position + '" aria-label="第 ' + position + ' 个商品">' +
+    '<strong>商品 ' + position + '</strong><div class="work-listed-fields">' +
+    '<label class="work-field work-listed-sku">第一个 SKU<input data-listed-sku maxlength="64" value="' +
+    esc(product.sku || "") + '" placeholder="填写商品的第一个 SKU"></label>' +
+    images + '</div></section>'
+   );
+  }
+  var pagination = pages > 1
+   ? '<div class="work-listed-pagination">' +
+    uiButton("上一页", 'data-listing-page="-1"' + (view.page === 1 ? ' disabled' : ''), { variant: "secondary" }) +
+    '<span class="work-muted">' + from + '–' + to + ' / ' + count + '</span>' +
+    uiButton("下一页", 'data-listing-page="1"' + (view.page === pages ? ' disabled' : ''), { variant: "secondary" }) + '</div>'
+   : '';
+  return rows.join("") + pagination;
+ }
+
+ function metricRow(node, item, byProduct, standardDetails) {
   var shared = ((state.diary && state.diary.sharedLabels) || []).indexOf(node.name) >= 0;
   if (shared) {
    return '<p class="work-muted">「' + esc(node.name) + "」和上面的部门事项是同一项，只填一次。</p>";
@@ -637,7 +566,11 @@
   var current = item || {};
   var yesNo = node.id === "报名活动" || node.id === "一键低价商品";
   var countsOnly = node.id === "评价数" || node.id === "穿热销数量";
-  var open = metricFilled(current);
+  var amount = standardDetails && node.id === "一键低价商品"
+   ? '<label class="work-check"><input data-diary-check type="checkbox" aria-label="一键低价商品已完成"' +
+    (Number(current.count) > 0 ? ' checked' : '') + '></label>'
+   : quantityField(node, current);
+  var open = byProduct ? (productDetailsView(node.id).open ?? Boolean(current.products?.length)) : metricFilled(current);
   var detail = yesNo
    ? '<label class="work-field">是否全部完成<select data-diary-detail><option value=""></option><option' +
     (current.detail === "是" ? " selected" : "") +
@@ -662,47 +595,81 @@
    '"><div class="work-item-line"><span>' +
    esc(node.name) +
    "</span>" +
-   quantityField(node, current) +
+   amount +
    '<button type="button" class="work-more' +
    (open ? " is-open" : "") +
    '" data-diary-more aria-expanded="' +
    (open ? "true" : "false") +
    '">' +
-   (open ? "已填明细" : "明细") +
+   (open ? (byProduct ? "收起" : "已填明细") : "明细") +
    "<i></i></button></div><div class=\"work-diary-more\"" +
    (open ? "" : " hidden") +
    ">" +
-   spus +
-   choiceField(node, current) +
-   detail +
-   shotField(current.images) +
+   (byProduct ? '<div data-listed-details="' + esc(node.id) + '">' + renderProductDetails(node.id, current) + '</div>'
+    : standardDetails ? standardPhotoDetails(current)
+    : spus + choiceField(node, current) + detail + shotField(current.images)) +
    "</div></div>"
   );
  }
 
- function orderCard(node, item) {
-  var current = item || {};
-  var late = node.id === "即将超时订单";
-  return (
-   '<section class="work-order" data-metric="' +
-   esc(node.id) +
-   '"><header><h4>' +
-   esc(node.name) +
-   "</h4>" +
-   (late ? quantityField(node, current) : "") +
-   "</header><label class=\"work-field\">" +
-   (late ? "即将超时原因" : "处置经过") +
-   '<textarea data-diary-detail maxlength="600" placeholder="' +
-   (late ? "数量大于 0 时请填写原因" : "记录发生了什么、如何处理、处理结果") +
-   '">' +
-   esc(current.detail || "") +
-   "</textarea></label>" +
-   shotField(current.images) +
-   "</section>"
-  );
+ function diaryPhotoPreview(image) {
+  var label = esc(image.name || "截图");
+  var url = esc(diaryImageUrl(image.id));
+  return '<span class="work-photo-thumb"><a href="' + url + '" target="_blank" rel="noopener" aria-label="查看' +
+    label + '"><img src="' + url + '" alt="' + label + '" loading="lazy"></a>' +
+    '<button type="button" data-remove-diary-photo="' + esc(image.id) + '" aria-label="移除' + label + '">×</button></span>';
  }
 
- function renderDiaryFill() {
+ function diaryPhotoComposer(input, images) {
+  return '<div class="work-photo-compose"><div class="work-photo-previews" data-diary-photo-previews>' +
+   (images || []).map(diaryPhotoPreview).join("") + '</div>' + input + '</div>' +
+   '<span class="work-photo-status" data-diary-photo-status role="status"></span>';
+ }
+
+ function standardPhotoDetails(current) {
+  return diaryPhotoComposer(
+   '<textarea data-diary-detail data-metric-photo-paste maxlength="600" aria-label="工作明细" rows="2" placeholder="输入文字，或按 Ctrl+V 粘贴截图">' +
+   esc(current.detail || "") + '</textarea>', current.images);
+ }
+
+ function orderCard(node, item, detailLabel, pasteEnabled) {
+  var current = item || {};
+  var late = node.id === "即将超时订单";
+  var showCount = late || Boolean(detailLabel && node.unit);
+  var heading = detailLabel ? (showCount ? '<strong>数量</strong>' : '') : '<h4>' + esc(node.name) + '</h4>';
+  var header = heading ? '<header>' + heading + (showCount ? quantityField(node, current) : '') + '</header>' : '';
+  var label = detailLabel || (late ? "即将超时原因" : "处置经过");
+  var placeholder = late ? "数量大于 0 时请填写原因" : "记录发生了什么、如何处理、处理结果";
+  var input = '<textarea data-diary-detail maxlength="600" placeholder="' + esc(placeholder) + '">' + esc(current.detail || "") + "</textarea>";
+  var note = '<label class="work-field">' + label + input + "</label>" + shotField(current.images);
+  if (pasteEnabled) {
+   var inputId = "work-order-note-" + esc(node.id);
+   note = '<label class="work-field" for="' + inputId + '">' + label + '</label>' +
+    diaryPhotoComposer('<textarea id="' + inputId +
+    '" data-diary-detail data-order-paste maxlength="600" placeholder="' + esc(placeholder) +
+    '，也可按 Ctrl+V 粘贴截图">' + esc(current.detail || "") + '</textarea>', current.images);
+  }
+  return '<section class="work-order" data-metric="' + esc(node.id) + '">' + header + note + '</section>';
+ }
+
+ var orderRecordTypes = [
+  { id: "预警单", name: "预警单", detailLabel: "预警情况" },
+  { id: "违约单", name: "违约单", unit: "单", detailLabel: "违约情况" },
+  { id: "处置记录", name: "处置记录", detailLabel: "处置经过" },
+  { id: "信息违规", name: "信息违规", detailLabel: "违规情况" }
+ ];
+
+ function renderOrderRecords(draft) {
+  var active = orderRecordTypes.find(function (type) { return type.id === state.orderRecordType; }) || orderRecordTypes[0];
+  var tabs = orderRecordTypes.map(function (type) {
+   var selected = type === active;
+   return uiTab(type.id, type.name, selected, 'data-order-record="' + esc(type.id) + '" aria-pressed="' + selected + '"');
+  }).join("");
+  return '<section class="work-order-records" aria-label="订单记录">' + uiTabs(tabs) +
+   orderCard(active, draft.items?.[active.id], active.detailLabel, true) + '</section>';
+ }
+
+ function renderDiaryFill(combined) {
   var pack = state.diary;
   if (!pack) {
    return "";
@@ -714,34 +681,48 @@
   syncDiaryDraft();
   var draft = activeDraft();
   var sections = diarySections();
+  if (combined) sections = sections.filter(function (section) { return section.id !== "other"; });
   if (sections.every(function (section) { return section.id !== state.diaryGroup; })) {
    state.diaryGroup = sections[0] ? sections[0].id : "goods";
   }
   var lanes = diaryNodes("lane", state.diaryGroup);
+  var standardDetails = combined && pack.combinedDetailFormat === "standard";
   var fields = "";
   lanes.forEach(function (lane) {
    var metrics = diaryNodes("metric", lane.id);
+   if (combined) {
+    metrics = metrics.filter(function (node) {
+     return pack.combinedMetricIds ? pack.combinedMetricIds.includes(node.id) : combinedDiaryMetric(node, state.diaryGroup);
+    });
+   }
    var extras = diaryNodes("extra", lane.id);
    var notes = diaryNodes("note", lane.id);
-   var orders = metrics.length > 0 && metrics.every(function (node) {
+   var orderMetrics = metrics.filter(function (node) {
     return node.id === "即将超时订单" || node.id === "违约单处置记录";
    });
-   var body = orders
-    ? '<div class="work-orders">' +
-     metrics
+   if (combined && !metrics.length && !extras.length && !notes.length) return;
+   var body = orderMetrics.length
+    ? '<div class="work-orders' + (combined && orderMetrics.length === 1 ? ' is-single' : '') + '">' +
+     orderMetrics
       .map(function (node) {
-       return orderCard(node, (draft && draft.items && draft.items[node.id]) || {});
+       return orderCard(node, (draft && draft.items && draft.items[node.id]) || {}, null, combined);
       })
       .join("") +
      "</div>"
-    : metrics
+    : "";
+   body += metrics.filter(function (node) { return !orderMetrics.includes(node); })
       .map(function (node) {
-       return metricRow(node, (draft && draft.items && draft.items[node.id]) || {});
+       var displayNode = combined
+        ? Object.assign({}, node, { name: combinedDiaryName(node) })
+        : node;
+       return metricRow(displayNode, (draft && draft.items && draft.items[node.id]) || {},
+        combined && !standardDetails && Object.hasOwn(productImageLabels, node.id),
+        standardDetails || (combined && pack.skuPhotoMetrics?.includes(node.id)));
       })
       .join("");
    fields +=
     '<section class="work-lane"><h3 class="work-lane-title">' +
-    esc(lane.name) +
+    esc(combined && lane.id === "campaign" ? "价格星级" : lane.name) +
     "</h3>" +
     body +
     (extras.length
@@ -826,7 +807,9 @@
    (lanes.length === 1 ? " is-single" : "") +
    '">' +
    fields +
-   "</div></div>" +
+   "</div>" +
+   (combined && state.diaryGroup === "orders" && draft ? renderOrderRecords(draft) : "") +
+   "</div>" +
    '<footer class="work-submitbar"><strong>本次填报：' +
    state.diaryOpen.length +
    ' 家店</strong><div class="work-filters">' + uiButton("保存草稿", 'data-diary-save="草稿"', { variant: "secondary" }) + uiButton("提交日报", 'data-diary-save="已提交"') + "</div></footer></div>"
@@ -850,6 +833,17 @@
    .filter(Boolean);
  }
 
+ function matchingProducts(item, code) {
+  return (item.products || []).filter(function (product) {
+   return !code || String(product.sku || "").toUpperCase() === code;
+  });
+ }
+
+ function matchesDiaryCode(item, code) {
+  return !code || splitSpus(item.spus).indexOf(code) >= 0 ||
+   String(item.sku || "").toUpperCase() === code || matchingProducts(item, code).length > 0;
+ }
+
  function summaryRows() {
   var spu = summarySpu();
   return ((state.summary && state.summary.rows) || []).filter(function (row) {
@@ -864,7 +858,7 @@
    }
    var items = row.items || {};
    return Object.keys(items).some(function (id) {
-    return splitSpus(items[id] && items[id].spus).indexOf(spu) >= 0;
+    return matchesDiaryCode(items[id] || {}, spu);
    });
   });
  }
@@ -872,16 +866,19 @@
  function metricCount(row, id) {
   var item = (row.items && row.items[id]) || {};
   var spu = summarySpu();
-  if (spu && splitSpus(item.spus).indexOf(spu) < 0) {
+  if (spu && !matchesDiaryCode(item, spu)) {
    return 0;
   }
+  if (id === "一键低价商品") return Number(item.count) > 0 ? 1 : 0;
   if (id === "违约单处置记录") {
    if (String(item.detail || "").trim() || (item.images || []).length) {
     return 1;
    }
   }
-  if (id === "优化" && spu) {
-   return 1;
+  if (spu && ["上品", "优化"].includes(id)) {
+   var matches = matchingProducts(item, spu).length;
+   if (matches) return matches;
+   return Number(item.count) > 0 ? 1 : 0;
   }
   return Number(item.count) || 0;
  }
@@ -926,6 +923,26 @@
    .join("");
  }
 
+ function summaryCodes(item, code) {
+  var codes = matchingProducts(item, code).map(function (product) { return product.sku; }).filter(Boolean);
+  if (!codes.length) codes = [item.sku, item.spus].filter(Boolean);
+  return [...new Set(codes)].join("、");
+ }
+
+ function summaryItemDetail(item, code) {
+  var text = itemDetailText(item);
+  var proofs = { basic: "基本信息", skuInfo: "SKU 信息", main: "主图", display: "前端展示",
+   detail: "详情图", mainVideo: "主图视频", materials: "商品素材" };
+  return (text ? '<div class="work-summary-note">' + esc(text) + '</div>' : "") + imageButtons(item.images) +
+   matchingProducts(item, code).map(function (product) {
+    var images = Object.keys(proofs).filter(function (key) { return product[key]?.id; }).map(function (key) {
+     return { id: product[key].id, name: proofs[key] };
+    });
+    return '<div class="work-summary-product"><b>' + esc(product.sku || "商品 " + product.position) +
+     '</b><div>' + imageButtons(images) + '</div></div>';
+   }).join("");
+ }
+
  function summaryTable(headers, rows) {
   return (
    '<div class="xm-ui-table-wrap"><table class="xm-ui-table"><thead><tr>' +
@@ -950,6 +967,78 @@
   return groups;
  }
 
+ function summaryMetricGroups(metrics) {
+  var groups = [
+   { name: "商品与评价", tone: "goods", metrics: [] },
+   { name: "活动与库存", tone: "operations", metrics: [] },
+   { name: "订单处置", tone: "orders", metrics: [] },
+   { name: "其他指标", tone: "other", metrics: [] }
+  ];
+  var operations = ["报名活动", "一键低价商品", "新增活动提报", "新增入仓量", "库存调整"];
+  var orders = ["即将超时订单", "违约单", "违约单处置记录"];
+  var goods = ["上品", "优化", "新增SPU", "新增单品", "评价合并", "差评整改", "评价数", "穿热销数量"];
+  metrics.forEach(function (metric) {
+   var group = ["goods", "ops", "orders"].indexOf(metric.sectionId);
+   if (group < 0) group = goods.includes(metric.id) ? 0 : operations.includes(metric.id) ? 1 : orders.includes(metric.id) ? 2 : 3;
+   groups[group].metrics.push(metric);
+  });
+  return groups.filter(function (group) { return group.metrics.length; });
+ }
+
+ function summaryPanel(title, content, facts) {
+  return xm().ContentCard({ className: "work-summary-panel",
+   content: '<header class="work-summary-heading"><h2>' + esc(title) + "</h2>" + (facts || "") + "</header>" + content });
+ }
+
+ function summaryMetricCards(rows, groups) {
+  return '<div class="work-summary-stats">' + groups.map(function (group) {
+   return '<section class="work-summary-category tone-' + group.tone + '"><h3>' + esc(group.name) +
+    '</h3><div class="work-summary-category-metrics">' + group.metrics.map(function (metric) {
+     var count = metricTotal(rows, metric.id);
+     return '<button type="button" class="work-summary-stat' + (count ? '' : ' is-zero') +
+      '" data-summary-metric="' + esc(metric.id) + '" aria-label="' + esc(metricLabel(metric) + " " + count) +
+      '"><span class="work-summary-stat-label">' + esc(metric.name) + '</span><span class="work-summary-stat-value"><strong>' +
+      count + "</strong>" + (metric.unit ? "<small>" + esc(metric.unit) + "</small>" : "") + "</span></button>";
+    }).join("") + "</div></section>";
+  }).join("") + "</div>";
+ }
+
+ function summaryGroupTable(rows, key, metricGroups) {
+  var byPerson = key === "personId";
+  var title = byPerson ? "按人员汇总" : "按店铺汇总";
+  var entries = groupSummary(rows, key);
+  if (!entries.length) return summaryPanel(title, '<p class="work-summary-empty">暂无符合条件的店铺日报</p>');
+  var metrics = metricGroups.flatMap(function (group) { return group.metrics; });
+  var sections = metricGroups.map(function (group) {
+   return '<th class="work-summary-table-category tone-' + group.tone + '" scope="colgroup" role="columnheader" colspan="' +
+    group.metrics.length + '">' + esc(group.name) + "</th>";
+  }).join("");
+  var header = metrics.map(function (metric) {
+   return '<th scope="col" role="columnheader">' + esc(metric.name) +
+    (metric.unit ? '<small class="work-summary-unit">' + esc(metric.unit) + "</small>" : "") + "</th>";
+  }).join("");
+  var body = entries.map(function (entry) {
+   var cells = metrics.map(function (metric) {
+    var count = metricTotal(entry.rows, metric.id);
+    var value = count ? '<button type="button" class="work-summary-number" data-summary-metric="' +
+     esc(metric.id) + '" data-group="' + key + '" data-group-id="' + esc(entry.id) +
+     '" aria-label="' + esc(entry.name + " " + metricLabel(metric) + " " + count) + '">' + count + "</button>" :
+     '<span class="work-summary-zero">0</span>';
+    return '<td role="cell"><span class="work-summary-cell-label" aria-hidden="true">' + esc(metricLabel(metric)) + "</span>" + value + "</td>";
+   }).join("");
+   return '<tr role="row"><th scope="row" role="rowheader" class="work-summary-entity">' + esc(entry.name) +
+    '</th><td role="cell"><span class="work-summary-cell-label" aria-hidden="true">日报数</span><strong class="work-summary-report-count">' +
+    entry.rows.length + "</strong></td>" + cells + "</tr>";
+  }).join("");
+  return summaryPanel(title, '<div class="xm-ui-table-wrap work-summary-table-wrap"><table class="xm-ui-table work-summary-table" role="table" aria-label="' +
+   title + '"><colgroup><col class="work-summary-entity-col">' +
+   '<col class="work-summary-report-col"></colgroup>' + metricGroups.map(function (group) {
+    return '<colgroup span="' + group.metrics.length + '"></colgroup>';
+   }).join("") + '<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" rowspan="2">' +
+   (byPerson ? "人员" : "店铺") + '</th><th scope="col" role="columnheader" rowspan="2">日报数</th>' +
+   sections + '</tr><tr role="row">' + header + '</tr></thead><tbody role="rowgroup">' + body + "</tbody></table></div>");
+ }
+
  function renderSummaryDialog(rows, metrics) {
   var dialog = state.summaryDialog;
   if (!dialog) {
@@ -968,9 +1057,12 @@
     return "";
    }
    title = metricLabel(metric) + "明细";
+   var code = summarySpu();
    var entries = rows.filter(function (row) {
+    if (dialog.group && String(row[dialog.group]) !== dialog.groupId) return false;
     var item = (row.items && row.items[dialog.id]) || {};
-    return metricCount(row, dialog.id) || item.spus || (item.images || []).length || itemDetailText(item);
+    return matchesDiaryCode(item, code) &&
+     (metricCount(row, dialog.id) || summaryCodes(item, code) || item.images?.length || itemDetailText(item));
    });
    var people = groupSummary(entries, "personId");
    var shops = groupSummary(entries, "shopId");
@@ -997,7 +1089,7 @@
          metricTotal(group.rows, dialog.id) +
          "</summary>" +
          summaryTable(
-          ["日期", "人员", "数量", "SPU", "明细"],
+          ["日期", "人员", "数量", "SKU / SPU", "明细"],
           group.rows
            .map(function (row) {
             var item = (row.items && row.items[dialog.id]) || {};
@@ -1009,10 +1101,9 @@
              "</td><td>" +
              metricCount(row, dialog.id) +
              "</td><td>" +
-             esc(summarySpu() && dialog.id === "优化" ? state.summarySpu : item.spus || "") +
+             esc(summaryCodes(item, code) || "—") +
              "</td><td>" +
-             esc(itemDetailText(item)) +
-             imageButtons(item.images) +
+             summaryItemDetail(item, code) +
              "</td></tr>"
             );
            })
@@ -1039,30 +1130,28 @@
     esc(report.shopName) +
     "</p>" +
     summaryTable(
-     ["工作内容", "数量", "SPU", "明细"],
-     metrics
+     ["工作内容", "数量", "SKU / SPU", "明细"],
+     metrics.concat(["预警单", "处置记录", "信息违规"].filter(function (id) {
+      return itemDetailText(report.items?.[id]) || report.items?.[id]?.images?.length;
+     }).map(function (id) { return { id: id, name: id, notesOnly: true }; }))
       .map(function (metric) {
        var item = (report.items && report.items[metric.id]) || {};
        return (
         "<tr><td>" +
         esc(metricLabel(metric)) +
         "</td><td>" +
-        (item && item.count != null ? item.count : "—") +
+        (!metric.notesOnly && item.count != null ? Number(item.count) : "—") +
         "</td><td>" +
-        esc(item.spus || "") +
+        esc(summaryCodes(item) || "—") +
         "</td><td>" +
-        esc(itemDetailText(item)) +
-        imageButtons(item.images) +
+        summaryItemDetail(item) +
         "</td></tr>"
        );
       })
       .join("")
     ) +
-    "<p>其他工作　" +
-    esc(((report.extra || []).map(choiceName).join("、")) || "—") +
-    "</p><p>备注　" +
-    esc(report.notes || "—") +
-    "</p>" +
+    ((report.extra || []).length ? "<p>其他工作　" + esc(report.extra.map(choiceName).join("、")) + "</p>" : "") +
+    (report.notes ? "<p>备注　" + esc(report.notes) + "</p>" : "") +
     imageButtons((report.proofs && report.proofs["备注"]) || []);
   }
   return (
@@ -1072,20 +1161,19 @@
   );
  }
 
- function renderSummary() {
+ function renderSummary(embedded) {
   var data = state.summary;
   if (!data) {
    return uiCard("", uiEmpty("正在读取工作汇总"));
   }
   var rows = summaryRows();
   var metrics = data.metrics || [];
-  var peopleCount = {};
-  var shopCount = {};
-  rows.forEach(function (row) {
-   peopleCount[row.personId] = true;
-   shopCount[row.shopId] = true;
-  });
-  var peopleOptions = (data.people || [])
+  var metricGroups = summaryMetricGroups(metrics);
+  var peopleCount = new Set(rows.map(function (row) { return row.personId; })).size;
+  var shopCount = new Set(rows.map(function (row) { return row.shopId; })).size;
+  var facts = '<div class="work-summary-facts"><span>已提交 <b>' + rows.length +
+   '</b> 份店铺日报</span><span><b>' + peopleCount + '</b> 人</span><span><b>' + shopCount + '</b> 家店</span></div>';
+  var peopleOptions = !embedded && (data.people || [])
    .map(function (person) {
     return (
      '<option value="' +
@@ -1098,7 +1186,7 @@
     );
    })
    .join("");
-  var shopOptions = (data.shops || [])
+  var shopOptions = !embedded && (data.shops || [])
    .map(function (shop) {
     return (
      '<option value="' +
@@ -1111,47 +1199,13 @@
     );
    })
    .join("");
-  function bits(group) {
-   var text = metrics
-    .filter(function (metric) {
-     return metricTotal(group.rows, metric.id);
-    })
-    .map(function (metric) {
-     return metric.name + " " + metricTotal(group.rows, metric.id);
-    })
-    .join(" · ");
-   return text || "暂无数量";
-  }
-  function bars(groups) {
-   if (!groups.length) {
-    return uiEmpty("暂无明细");
-   }
-   return groups
-    .map(function (group) {
-     return uiCard(group.name, '<div class="work-row">' + uiBadge("日报 " + group.rows.length, "blue") + '<span class="work-main">' + esc(bits(group)) + "</span></div>");
-    })
-    .join("");
-  }
-  var cards = metrics
-   .map(function (metric) {
-    var total = rows.length ? metricTotal(rows, metric.id) : "—";
-    return xm().StatCard({ label: metric.name, value: String(total), icon: "chart", tone: "blue" }).replace(
-     "</article>",
-     uiButton("查看", 'data-summary-metric="' + esc(metric.id) + '"', { variant: "secondary" }) + "</article>"
-    );
-   })
-   .join("");
-  var diaries = rows
-   .map(function (row, index) {
-    return uiCard(
-     row.day,
-     '<div class="work-row"><span class="work-main">' + esc(row.personName) + " · " + esc(row.shopName) + "</span>" + uiButton("查看详情", 'data-summary-report="' + index + '"', { variant: "secondary" }) + "</div>"
-    );
-   })
-   .join("");
+  var diaries = !embedded && summaryTable(["日期", "填报人", "店铺", "操作"], rows.map(function (row, index) {
+   return "<tr><td>" + esc(row.day) + "</td><td>" + esc(row.personName) + "</td><td>" + esc(row.shopName) +
+    "</td><td>" + uiButton("查看详情", 'data-summary-report="' + index + '"', { variant: "secondary" }) + "</td></tr>";
+  }).join(""));
   return (
    '<div class="work-stack">' +
-   uiCard(
+   (embedded ? "" : uiCard(
     "汇总筛选",
     uiTabs(
      uiTab("今天", "今天", false, 'data-summary-period="今天"') +
@@ -1167,23 +1221,16 @@
      peopleOptions +
      '</select></label><label class="work-field">店铺<select data-summary-shop><option value="">全部店铺</option>' +
      shopOptions +
-     '</select></label><label class="work-field">SPU<input data-summary-spu value="' +
+     '</select></label><label class="work-field">SKU / SPU<input data-summary-spu placeholder="输入完整编号" value="' +
      esc(state.summarySpu) +
      '"></label>' +
      uiButton("查询", "data-summary-query") +
      "</div>"
-   ) +
-   '<div class="xm-ui-stat-grid">' +
-   kpi(0, rows.length, "已交日报") +
-   kpi(1, Object.keys(peopleCount).length, "已报人数") +
-   kpi(4, Object.keys(shopCount).length, "店铺数") +
-   "</div>" +
-   '<div class="xm-ui-stat-grid">' +
-   cards +
-   "</div>" +
-   uiCard("按人员汇总", bars(groupSummary(rows, "personId"))) +
-   uiCard("按店铺汇总", bars(groupSummary(rows, "shopId"))) +
-   uiCard("已提交日报", diaries || uiEmpty("这段时间还没有已提交的店铺日报。")) +
+   )) +
+   summaryPanel("工作量汇总", summaryMetricCards(rows, metricGroups), facts) +
+   summaryGroupTable(rows, "personId", metricGroups) +
+   summaryGroupTable(rows, "shopId", metricGroups) +
+   (embedded ? "" : uiCard("已提交日报", rows.length ? diaries : uiEmpty("这段时间还没有符合条件的店铺日报。"))) +
    renderSummaryDialog(rows, metrics) +
    "</div>"
   );
@@ -1253,7 +1300,67 @@
   );
  }
 
- function renderDiarySettings() {
+ function currentSettingKey(item) {
+  return item.id || item.clientId;
+ }
+
+ function currentSettingStatus(item) {
+  if (!item.id) return "待保存";
+  if (item.savedEnabled !== undefined && item.enabled !== item.savedEnabled) return item.enabled ? "待恢复" : "待停用";
+  return item.enabled ? "已启用" : "已停用";
+ }
+
+ function currentDiaryFieldRow(field, readonly) {
+  var label = esc(field.name);
+  var name = readonly || field.fixedName ? label : '<input data-current-name maxlength="40" aria-label="' +
+   (label ? label + '名称' : '新增填报项名称') + '" value="' + label + '" placeholder="输入填报项名称">';
+  var unit = readonly || field.fixedUnit ? esc(field.unit || "—") : '<input data-current-unit maxlength="8" aria-label="' +
+   (label ? label + '单位' : '新增填报项单位') + '" value="' + esc(field.unit) + '" placeholder="单位选填">';
+  var action = field.enabled ? "停用" : "恢复";
+  var control = readonly ? "" : field.id ? uiButton(action, 'data-toggle-current-field aria-label="' + action + label + '"', { variant: "secondary" }) :
+   uiButton("移除", "data-discard-current-field", { variant: "secondary" });
+  return '<div class="work-current-field" data-current-field="' + esc(currentSettingKey(field)) +
+   '" data-current-enabled="' + field.enabled + '"><div>' + name + '</div><div>' + unit +
+   '</div><div class="work-current-field-actions"><span data-current-field-state>' +
+   currentSettingStatus(field) + '</span>' + control + '</div></div>';
+ }
+
+ function renderCurrentDiaryFields(root) {
+  var readonly = root.dataset.diaryFieldsEdit !== "1";
+  var model = root._diaryFields;
+  var section = root._diarySection || model.sections[0]?.id;
+  var tabs = uiTabs(model.sections.map(function (item) {
+   return uiTab(item.id, item.name, item.id === section, 'data-current-section="' + esc(item.id) + '"');
+  }).join(""));
+  var addLane = !readonly && section === "goods" ? uiButton("新增子菜单", "data-add-current-lane", { variant: "secondary" }) : "";
+  var lanes = model.lanes.filter(function (lane) { return lane.sectionId === section; }).map(function (lane) {
+   var key = currentSettingKey(lane);
+   var fields = model.fields.filter(function (field) { return field.laneId === key; });
+   var name = readonly || section !== "goods"
+    ? '<h3>' + esc(lane.lane) + '</h3>'
+    : '<input data-current-lane-name maxlength="40" aria-label="子菜单名称" value="' + esc(lane.lane) + '" placeholder="输入子菜单名称">';
+   var add = !readonly && lane.enabled ? uiButton("新增填报项", "data-add-current-field", { variant: "secondary" }) : "";
+   var action = lane.enabled ? "停用" : "恢复";
+   var edit = readonly || section !== "goods" ? "" : lane.id
+    ? uiButton(action + "子菜单", 'data-toggle-current-lane aria-label="' + action + esc(lane.lane) + '子菜单"', { variant: "secondary" })
+    : uiButton("移除子菜单", "data-discard-current-lane", { variant: "secondary" });
+   return '<section class="work-current-lane" data-current-lane="' + esc(key) + '"><header><div class="work-current-lane-title">' +
+    name + (section === "goods" ? '<small>' + currentSettingStatus(lane) + '</small>' : '') + '</div>' +
+    '<div class="work-current-field-actions">' + add + edit + '</div></header>' +
+    (!lane.enabled ? '<p class="work-muted">此子菜单含 ' + fields.length + ' 项，恢复后可继续使用。</p>' : fields.length
+     ? '<div class="work-current-field work-current-field-head"><span>填报项</span><span>单位 / 形式</span><span>状态和操作</span></div>' +
+      fields.map(function (field) { return currentDiaryFieldRow(field, readonly); }).join("")
+     : '<p class="work-muted">还没有填报项</p>') + '</section>';
+  }).join("");
+  return uiCard("店铺日报填报项", '<div class="work-current-fields-toolbar">' + tabs + addLane +
+   '</div><div class="work-current-lanes">' + (lanes || '<p class="work-muted">还没有子菜单</p>') + '</div>' +
+   (section === "orders" ? '<p class="work-muted">订单处置还包含预警单、违约单、处置记录和信息违规。</p>' : "") +
+   (readonly ? '<p class="work-muted">当前账号可查看填报项。</p>' : uiButton("保存填报内容", "data-save-current-fields")),
+   (root._diaryScope ? "适用范围 " + esc(root._diaryScope) + "。" : "") +
+    "按填写日报的栏目维护子菜单和填报项。保存后生效，停用项目的历史数据仍可在工作汇总中查看。");
+ }
+
+ function renderDiarySettings(attendanceOnly = false) {
   var data = state.diarySettings;
   if (!data) {
    return uiCard("", uiEmpty("正在读取日报设置"));
@@ -1288,7 +1395,7 @@
    return "<tr><td>" + esc(row.name) + "</td><td>" + esc(row.employeeNo || "") + '</td><td><input data-ding-user data-person="' + row.personId + '" value="' + esc(row.userid || "") + '">' + (options ? '<select data-ding-fill="' + row.personId + '"><option value="">待核对</option>' + options + "</select>" : "") + "</td><td>" + esc(row.match || "") + "</td></tr>";
   }).join("");
   var catalogNodes = (data.catalog && data.catalog.nodes) || [];
-  function sectionTitle(node) {
+  function parentSection(node) {
    var current = node;
    var guard = 0;
    while (current && current.kind !== "section" && guard < 6) {
@@ -1297,31 +1404,37 @@
     });
     guard += 1;
    }
-   return current && current.kind === "section" ? current.name : "";
+   return current && current.kind === "section" ? current : null;
   }
   var nodes = catalogNodes
    .filter(function (node) {
     return node.kind === "metric" || node.kind === "extra" || node.kind === "note";
    })
-   .map(function (node, index) {
+   .map(function (node) {
+    var name = node.name;
+    var nameInput = '<input data-catalog-name aria-label="' +
+     esc(name + "名称") + '" value="' + esc(name) + '">';
+    var unit = '<input data-catalog-unit aria-label="' +
+     esc(name + "单位") + '" value="' + esc(node.unit || "") + '">';
     return (
      '<tr data-catalog-row="' +
-     index +
+     esc(node.id) +
      '"><td>' +
-     esc(sectionTitle(node)) +
-     '</td><td><input data-catalog-name value="' +
-     esc(node.name) +
-     '"></td><td><input data-catalog-unit value="' +
-     esc(node.unit || "") +
-     '"></td><td><input type="checkbox" data-catalog-on' +
+     esc(parentSection(node)?.name || "") +
+     '</td><td>' + nameInput + '</td><td>' + unit +
+     '</td><td><input type="checkbox" data-catalog-on aria-label="' + esc("启用" + name) + '"' +
      (node.enabled !== false ? " checked" : "") +
      "></td></tr>"
     );
    })
    .join("");
+  var catalogCard = uiCard("填报项目",
+   '<div class="xm-ui-table-wrap"><table class="xm-ui-table"><thead><tr><th>栏目</th><th>名称</th><th>' +
+   '单位</th><th>启用</th></tr></thead><tbody>' + nodes + '</tbody></table></div>' +
+   uiButton("保存填报内容", "data-save-catalog"), "停用后，历史数据仍可在工作汇总中查看。");
   return (
    '<div class="work-stack">' +
-   uiCard("必须提交店铺日报的岗位", '<div class="work-checks">' + positions + "</div>" + uiButton("保存岗位设置", "data-save-positions"), "勾选岗位，并且已排进运营部、人事部或技术部、名下有店的人，当天要交店铺日报。登记休息后免报。") +
+   (attendanceOnly ? "" : uiCard("必须提交店铺日报的岗位", '<div class="work-checks">' + positions + "</div>" + uiButton("保存岗位设置", "data-save-positions"), "勾选岗位，并且已排进运营部、人事部或技术部、名下有店的人，当天要交店铺日报。登记休息后免报。")) +
    uiCard("钉钉考勤与人员绑定", '<p class="work-lead">' +
    dingLead +
    (link.app && !link.agent ? " 待配置工作通知 AgentId。" : "") +
@@ -1338,7 +1451,7 @@
      "</tbody></table></div>" + uiButton("从钉钉核对员工", "data-ding-sync", { variant: "secondary" }) + uiButton("保存员工绑定", "data-ding-save")
     : "")
    ) +
-   uiCard("填报项目", '<div class="xm-ui-table-wrap"><table class="xm-ui-table"><thead><tr><th>栏目</th><th>名称</th><th>单位</th><th>启用</th></tr></thead><tbody>' + nodes + "</tbody></table></div>" + uiButton("保存填报内容", "data-save-catalog"), "停用后，已经提交的记录仍可在工作汇总里看。") +
+   (attendanceOnly ? "" : catalogCard) +
    "</div>"
   );
  }
@@ -1471,177 +1584,6 @@
   return '<div class="work-stack">' + renderPulse() + renderFilterBar() + fillBlock + diary + renderGuide() + "</div>";
  }
 
- function renderTemplateEditor(items, personMode) {
-  var rows = (items || []).map(function (item, index) {
-   return { index: index, key: item.key || "", label: item.label };
-  });
-  var table = rows.length
-   ? xm().DataTable({
-      columns: [
-       { key: "index", label: "#", render: function (value) { return String(value + 1); } },
-       {
-        key: "label",
-        label: "事项名称",
-        render: function (value, item) {
-         return '<input data-tpl-key="' + esc(item.key) + '" data-tpl-label="' + item.index + '" value="' + esc(value) + '">';
-        }
-       },
-       {
-        key: "index",
-        label: "操作",
-        render: function (value) {
-         return uiButton("删除", 'data-tpl-del="' + value + '"', { variant: "secondary" });
-        }
-       }
-      ],
-      rows: rows
-     })
-   : uiEmpty("还没有事项");
-  return uiCard(
-   personMode ? "个人工作事项" : "部门默认事项",
-   table +
-    '<div class="work-form"><label class="work-field">新增事项<input data-tpl-new placeholder="例如：店铺运营"></label>' +
-    uiButton("添加", "data-tpl-add", { variant: "secondary" }) +
-    uiButton("保存模板", "data-tpl-save") +
-    (personMode ? uiButton("改回部门模板", "data-tpl-reset", { variant: "secondary" }) : "") +
-    "</div>",
-   personMode && !personTemplate(state.personId).length
-    ? "这个人还没有个人模板，下面是部门事项。保存后只给这个人用。"
-    : "他们打开工作汇报时，按这个表格填每天事项。"
-  );
- }
-
- function renderPeopleTable() {
-  var all = (state.settings && state.settings.people) || [];
-  var people = rosterPeople();
-  var boards = [{ code: "", name: "全部组织部门" }].concat(orgBoards()).concat([{ code: "none", name: "未分部门" }]);
-  var table = people.length
-   ? xm().DataTable({
-      columns: [
-       {
-        key: "id",
-        label: "汇报",
-        render: function (_value, person) {
-         return '<input type="checkbox" data-assign="' + esc(person.id) + '"' + (person.deptCode === state.settingsDept ? " checked" : "") + ">";
-        }
-       },
-       { key: "name", label: "姓名" },
-       { key: "role", label: "岗位" },
-       { key: "center", label: "所属中心" },
-       {
-        key: "org",
-        label: "组织部门",
-        render: function (_value, person) {
-         return esc(person.orgBoardName || person.orgBoard || "未分部门");
-        }
-       },
-       {
-        key: "seat",
-        label: "席位",
-        render: function (value) {
-         return esc(value || "—");
-        }
-       },
-       {
-        key: "duty",
-        label: "责权",
-        render: function (_value, person) {
-         return rosterDuty(person);
-        }
-       },
-       {
-        key: "deptName",
-        label: "当前汇报",
-        render: function (value) {
-         return esc(value || "不汇报");
-        }
-       }
-      ],
-      rows: people
-     })
-   : uiEmpty(all.length ? "没有符合筛选的人" : "组织中心还没有人");
-  var targets = people.filter(rosterDefaultSeat);
-  var picked = targets.filter(function (person) {
-   return person.deptCode === state.settingsDept;
-  }).length;
-  var allOn = targets.length > 0 && picked === targets.length;
-  var selectAll =
-   '<label class="work-check"><input type="checkbox" data-assign-defaults' +
-   (allOn ? " checked" : "") +
-   (targets.length ? "" : " disabled") +
-   ">全选</label>";
-  return uiCard(
-   "按责权加人",
-   '<div class="work-form">' +
-    selectAll +
-    '<label class="work-field is-grow">搜索<input data-roster-q data-keep-focus="roster" value="' +
-    esc(state.rosterQuery) +
-    '" placeholder="姓名、中心、店铺、主管"></label><span class="work-muted" data-roster-count>显示 ' +
-    people.length +
-    " / " +
-    all.length +
-    "</span></div>" +
-    uiTabs(
-     chip("data-roster-scope", "all", "全部", state.rosterScope) +
-      chip("data-roster-scope", "open", "未排", state.rosterScope) +
-      chip("data-roster-scope", "here", "本部门", state.rosterScope) +
-      chip("data-roster-scope", "other", "其他汇报部门", state.rosterScope)
-    ) +
-    uiTabs(
-     boards
-      .map(function (item) {
-       return chip("data-org-board", item.code, item.name, state.orgBoard);
-      })
-      .join("")
-    ) +
-    table,
-   "名单来自组织中心在职人员。全选勾上当前名单里席位为运营、助理的人，勾上的人按当前部门模板填报。"
-  );
- }
-
- function renderPersonPicker() {
-  var members = ((state.settings && state.settings.members) || []).filter(function (item) {
-   return item.deptCode === state.settingsDept;
-  });
-  var options = ['<option value="0">部门默认模板</option>']
-   .concat(
-    members.map(function (item) {
-     return (
-      '<option value="' +
-      esc(item.personId) +
-      '"' +
-      (Number(state.personId) === Number(item.personId) ? " selected" : "") +
-      ">" +
-      esc(item.person.name) +
-      "</option>"
-     );
-    })
-   )
-   .join("");
-  return uiCard("", '<div class="work-form"><label class="work-field">给谁配事项<select data-person-tpl>' + options + "</select></label></div>");
- }
-
- function renderSettings() {
-  var depts = ((state.meta && state.meta.depts) || [])
-   .map(function (item) {
-    return uiTab(item.code, item.name + " · " + countDept(item.code) + " 人", state.settingsDept === item.code, 'data-settings-dept="' + esc(item.code) + '"');
-   })
-   .join("");
-  var items = Number(state.personId)
-   ? personTemplate(state.personId).length
-    ? personTemplate(state.personId)
-    : deptTemplate(state.settingsDept)
-   : deptTemplate(state.settingsDept);
-  return (
-   '<div class="work-stack">' +
-   uiTabs(depts) +
-   renderPeopleTable() +
-   renderPersonPicker() +
-   renderTemplateEditor(items, Boolean(Number(state.personId))) +
-   "</div>"
-  );
- }
-
  function dot(count) {
   var n = Number(count) || 0;
   if (n < 1) return "";
@@ -1650,6 +1592,27 @@
 
  function paint(root) {
   ensureStyle();
+  if (root.hasAttribute("data-current-diary-settings") || root.hasAttribute("data-diary-attendance-settings")) {
+   var content = root.hasAttribute("data-current-diary-settings")
+    ? root._diaryFields && renderCurrentDiaryFields(root)
+    : state.diarySettings && renderDiarySettings(true);
+   root.innerHTML = '<main class="xm-ui-scope work-page">' +
+    '<p class="work-msg' + (state.error ? ' is-error' : '') + '" data-diary-settings-status role="status">' +
+    esc(state.msg) + '</p>' + (content || '') + '</main>';
+   return;
+  }
+  if (root.hasAttribute("data-work-summary")) {
+   root.innerHTML = '<div class="xm-ui-scope work-page work-summary-page">' +
+    (state.summary?.ok === false ? '<p class="work-msg is-error" role="alert">' + esc(state.summary.error) + '</p>' :
+     renderSummary(true)) + '</div>';
+   return;
+  }
+  if (root.hasAttribute("data-shop-diary-form")) {
+   root.innerHTML = '<main class="xm-ui-scope work-page">' +
+    (state.msg ? '<p class="work-msg' + (state.error ? ' is-error' : '') + '" role="status">' + esc(state.msg) + '</p>' : '') +
+    renderDiaryFill(true) + '</main>';
+   return;
+  }
   var admin = isAdmin();
   var leader = Boolean(state.diary && state.diary.leader);
   function tabBtn(id, label, count) {
@@ -1664,7 +1627,7 @@
    tabBtn("today", "填写日报") +
     tabBtn("summary", "工作汇总") +
     (leader ? tabBtn("duty", "提交情况") : "") +
-    (admin ? tabBtn("settings", "部门设置") + tabBtn("diarySettings", "日报设置") : "") +
+    (admin ? tabBtn("diarySettings", "日报设置") : "") +
     tabBtn("todo", "待办事项", state.badges.todo) +
     tabBtn("taskPublish", "发布任务") +
     tabBtn("taskMine", "我的任务", state.badges.mine) +
@@ -1674,8 +1637,6 @@
   var body =
    taskTab
     ? '<div data-task-host></div>'
-    : state.tab === "settings" && admin
-    ? renderSettings()
     : state.tab === "summary"
      ? renderSummary()
      : state.tab === "duty" && leader
@@ -1775,17 +1736,6 @@
   badge.textContent = "1";
  }
 
- function collectTemplate(root) {
-  var labels = [].slice.call(root.querySelectorAll("[data-tpl-label]"));
-  return labels
-   .map(function (input, index) {
-    return { key: input.getAttribute("data-tpl-key") || "item_" + (index + 1), label: input.value };
-   })
-   .filter(function (item) {
-    return String(item.label || "").trim();
-   });
- }
-
  function collectMine(root) {
   return [].slice.call(root.querySelectorAll("[data-item-key]")).map(function (node) {
    return { key: node.getAttribute("data-item-key"), content: node.value };
@@ -1805,7 +1755,6 @@
   var diaryPromise = api("/api/work/diary?date=" + encodeURIComponent(state.date));
   var today = todayIso();
   var todayPromise = state.date !== today ? api("/api/work/report?date=" + encodeURIComponent(today)) : null;
-  var settingsPromise = isAdmin() && state.tab === "settings" ? api("/api/work/settings") : null;
   state.meta = await metaPromise;
   if (!state.date) {
    state.date = state.meta.today;
@@ -1827,9 +1776,6 @@
    state.badges.todo = state.todoOpen ? 1 : 0;
   }
   state.diaryDraftDate = "";
-  if (settingsPromise) {
-   state.settings = await settingsPromise;
-  }
   if (state.tab === "summary") {
    var summaryDay = state.meta.today || state.date || todayIso();
    if (!state.summaryTo) {
@@ -1865,18 +1811,35 @@
   [].slice.call(root.querySelectorAll("[data-metric]")).forEach(function (row) {
    var id = row.getAttribute("data-metric");
    var countNode = row.querySelector("[data-diary-count]");
+   var checkNode = row.querySelector("[data-diary-check]");
    var detailNode = row.querySelector("[data-diary-detail]");
    var spuNode = row.querySelector("[data-diary-spu]");
+   var standardDetails = row.querySelector("[data-metric-photo-paste]");
+   var listingDetails = row.querySelector("[data-listed-details]");
    var previous = draft.items[id] || {};
-   draft.items[id] = {
-    count: countNode ? Number(countNode.value) || 0 : previous.count || 0,
+   var count = countNode ? Number(countNode.value) || 0 : previous.count || 0;
+   if (checkNode && checkNode.checked !== (count > 0)) count = checkNode.checked ? 1 : 0;
+   var item = {
+    count: count,
     detail: detailNode ? detailNode.value : previous.detail || "",
     spus: spuNode ? spuNode.value : previous.spus || "",
-    actions: [].slice.call(row.querySelectorAll("[data-diary-choice]:checked")).map(function (box) {
-     return box.value;
-    }),
+    actions: listingDetails || standardDetails
+     ? previous.actions || []
+     : [].slice.call(row.querySelectorAll("[data-diary-choice]:checked")).map(function (box) { return box.value; }),
     images: previous.images || []
    };
+   if (previous.sku !== undefined) item.sku = previous.sku;
+   if (previous.products) item.products = previous.products;
+   if (listingDetails) {
+    listingDetails.querySelectorAll("[data-listed-sku]").forEach(function (input) {
+     var position = Number(input.closest("[data-listed-position]").dataset.listedPosition);
+     diaryProduct(item, position).sku = input.value;
+    });
+    item.products = (item.products || []).filter(function (record) {
+     return record.sku.trim() || Object.keys(productImageLabels[id]).some(function (kind) { return record[kind]; });
+    });
+   }
+   draft.items[id] = item;
   });
   var notes = root.querySelector("[data-diary-notes]");
   if (notes) {
@@ -1918,6 +1881,133 @@
  }
 
  function bind(root) {
+  var pasteUploads = new Map();
+
+  async function saveDiaryImage(picked, fieldKey, pasteTarget) {
+   readDiarySheet(root);
+   var imageKind = pasteTarget?.dataset.listingPaste;
+   var orderPaste = pasteTarget?.hasAttribute("data-order-paste");
+   var metricPhotoPaste = pasteTarget?.hasAttribute("data-metric-photo-paste");
+   var galleryPaste = orderPaste || metricPhotoPaste;
+   var metricId = pasteTarget?.closest("[data-metric]").dataset.metric;
+   var position = imageKind ? Number(pasteTarget.closest("[data-listed-position]").dataset.listedPosition) : 0;
+   var shopId = state.diaryShop;
+   var shopDrafts = state.diaryDraft;
+   var uploadKey = shopId + "/" + fieldKey;
+   var pending = pasteUploads.get(uploadKey) || 0;
+   if (pasteTarget && !metricPhotoPaste && pending) return;
+
+   function visiblePasteContainer() {
+    if (state.diaryShop !== shopId) return null;
+    if (galleryPaste) return root.querySelector('[data-metric="' + metricId + '"]');
+    return root.querySelector('[data-listed-details="' + metricId + '"] [data-listed-position="' + position +
+     '"] [data-listed-slot="' + imageKind + '"]');
+   }
+
+   function setPasteStatus(message) {
+    var node = visiblePasteContainer()?.querySelector(galleryPaste ? "[data-diary-photo-status]" : "[data-listed-paste-status]");
+    if (node) node.textContent = message;
+   }
+
+   if (orderPaste && (shopDrafts[shopId]?.items?.[metricId]?.images || []).length >= 3) {
+    setPasteStatus("每条订单说明最多粘贴 3 张截图");
+    return;
+   }
+   if (pasteTarget) {
+    pasteUploads.set(uploadKey, pending + 1);
+    setPasteStatus("正在粘贴图片…");
+   }
+   root.dataset.diaryUploads = String(Number(root.dataset.diaryUploads || 0) + 1);
+   var form = new FormData();
+   form.append("date", state.date);
+   form.append("shopId", shopId);
+   form.append("fieldKey", fieldKey);
+   if (root.hasAttribute("data-shop-diary-form")) form.append("format", "combined");
+   form.append("file", picked, picked.name || "截图." + picked.type.split("/")[1]);
+   try {
+    var response = await fetch("/api/work/diary/image", { method: "POST", credentials: "same-origin", body: form });
+    var saved = await response.json();
+    if (!response.ok || saved.ok === false) throw new Error(saved.error || "截图保存失败");
+    if (!root.isConnected || state.diaryDraft !== shopDrafts) return;
+    if (state.diaryShop === shopId) readDiarySheet(root);
+    var draft = shopDrafts[shopId];
+    if (!draft) return;
+    if (imageKind) {
+     diaryProduct(draft.items[metricId], position)[imageKind] = saved.image;
+     var slot = visiblePasteContainer();
+     if (slot) {
+      var keepFocus = slot.contains(document.activeElement);
+      slot.innerHTML = productImageField(metricId, saved.image, position, imageKind);
+      if (keepFocus) slot.querySelector("[data-listing-paste]").focus({ preventScroll: true });
+     }
+    } else if (galleryPaste) {
+     var galleryItem = draft.items[metricId];
+     galleryItem.images = (galleryItem.images || []).concat([saved.image]);
+     var previews = visiblePasteContainer()?.querySelector("[data-diary-photo-previews]");
+     if (previews) previews.insertAdjacentHTML("beforeend", diaryPhotoPreview(saved.image));
+     if (pasteUploads.get(uploadKey) === 1) setPasteStatus("");
+    } else {
+     draft.items[fieldKey] = draft.items[fieldKey] || { count: 0, detail: "", spus: "", actions: [], images: [] };
+     draft.items[fieldKey].images = (draft.items[fieldKey].images || []).concat([saved.image]);
+     setMsg("截图已上传");
+     if (state.diaryShop === shopId) paint(root);
+    }
+   } catch (error) {
+    if (!root.isConnected || state.diaryDraft !== shopDrafts) return;
+    if (pasteTarget) {
+     setPasteStatus(error.message);
+    } else {
+     readDiarySheet(root);
+     oops(root)(error);
+    }
+   } finally {
+    if (pasteTarget) {
+     var remaining = pasteUploads.get(uploadKey) - 1;
+     if (remaining) pasteUploads.set(uploadKey, remaining);
+     else pasteUploads.delete(uploadKey);
+    }
+    root.dataset.diaryUploads = String(Number(root.dataset.diaryUploads) - 1);
+   }
+  }
+
+  root.addEventListener("paste", function (event) {
+   var target = event.target.closest("[data-listing-paste], [data-order-paste], [data-metric-photo-paste]");
+   if (!target) return;
+   var orderPaste = target.hasAttribute("data-order-paste");
+   var metricPhotoPaste = target.hasAttribute("data-metric-photo-paste");
+   var clipboard = event.clipboardData;
+   var images = Array.from(clipboard?.items || []).filter(function (candidate) {
+    return candidate.kind === "file" && candidate.type.startsWith("image/");
+   }).map(function (item) { return item.getAsFile(); }).filter(Boolean);
+   if (!images.length) {
+    images = Array.from(clipboard?.files || []).filter(function (file) { return file.type.startsWith("image/"); });
+   }
+   var image = images[0];
+   if ((orderPaste || metricPhotoPaste) && !image) return;
+   event.preventDefault();
+   if (!image) {
+    var status = target.closest("[data-listed-slot]").querySelector("[data-listed-paste-status]");
+    status.textContent = "请先复制图片，再粘贴到这里";
+    return;
+   }
+   if (orderPaste) {
+    saveDiaryImage(image, "订单:" + target.closest("[data-metric]").dataset.metric, target);
+    return;
+   }
+   if (metricPhotoPaste) {
+    var fieldKey = "通版:" + target.closest("[data-metric]").dataset.metric;
+    images.forEach(function (picture) { saveDiaryImage(picture, fieldKey, target); });
+    return;
+   }
+   var position = target.closest("[data-listed-position]").dataset.listedPosition;
+   var metricId = target.closest("[data-listed-details]").dataset.listedDetails;
+   saveDiaryImage(image, metricId + ":" + position + ":" + target.dataset.listingPaste, target);
+  });
+
+  root.addEventListener("beforeinput", function (event) {
+   if (event.target.matches("[data-listing-paste]")) event.preventDefault();
+  });
+
   root.addEventListener("click", function (event) {
    var write = event.target.closest("[data-write]");
    if (write) {
@@ -1963,7 +2053,8 @@
    }
    var summaryMetric = event.target.closest("[data-summary-metric]");
    if (summaryMetric) {
-    state.summaryDialog = { type: "metric", id: summaryMetric.getAttribute("data-summary-metric") };
+    state.summaryDialog = { type: "metric", id: summaryMetric.dataset.summaryMetric,
+     group: summaryMetric.dataset.group, groupId: summaryMetric.dataset.groupId };
     paint(root);
     return;
    }
@@ -1998,6 +2089,27 @@
     paint(root);
     return;
    }
+   var orderRecord = event.target.closest("[data-order-record]");
+   if (orderRecord) {
+    readDiarySheet(root);
+    state.orderRecordType = orderRecord.dataset.orderRecord;
+    paint(root);
+    root.querySelector('[data-order-record][aria-pressed="true"]')?.focus({ preventScroll: true });
+    return;
+   }
+   var removeDiaryPhoto = event.target.closest("[data-remove-diary-photo]");
+   if (removeDiaryPhoto) {
+    readDiarySheet(root);
+    var photoRow = removeDiaryPhoto.closest("[data-metric]");
+    var photoItem = activeDraft().items[photoRow.dataset.metric];
+    photoItem.images = photoItem.images.filter(function (image) {
+     return image.id !== removeDiaryPhoto.dataset.removeDiaryPhoto;
+    });
+    removeDiaryPhoto.closest(".work-photo-thumb").remove();
+    photoRow.querySelector("[data-diary-photo-status]").textContent = "";
+    photoRow.querySelector("[data-order-paste], [data-metric-photo-paste]").focus({ preventScroll: true });
+    return;
+   }
    var more = event.target.closest("[data-diary-more]");
    if (more) {
     var row = more.closest("[data-metric]");
@@ -2006,8 +2118,35 @@
      box.hidden = !box.hidden;
      more.classList.toggle("is-open", !box.hidden);
      more.setAttribute("aria-expanded", box.hidden ? "false" : "true");
-     more.childNodes[0].textContent = box.hidden ? "明细" : "已填明细";
+     var byProduct = box.querySelector("[data-listed-details]");
+     if (byProduct) productDetailsView(byProduct.dataset.listedDetails).open = !box.hidden;
+     more.childNodes[0].textContent = box.hidden ? "明细" : byProduct ? "收起" : "已填明细";
     }
+    return;
+   }
+   var listingPage = event.target.closest("[data-listing-page]");
+   if (listingPage) {
+    readDiarySheet(root);
+    var listingDetails = listingPage.closest("[data-listed-details]");
+    var metricId = listingDetails.dataset.listedDetails;
+    productDetailsView(metricId).page += Number(listingPage.dataset.listingPage);
+    listingDetails.innerHTML = renderProductDetails(metricId, activeDraft().items[metricId]);
+    var direction = listingPage.dataset.listingPage;
+    (listingDetails.querySelector('[data-listing-page="' + direction + '"]:not(:disabled)') ||
+     listingDetails.querySelector('[data-listing-page]:not(:disabled)'))?.focus();
+    return;
+   }
+   var removeListingImage = event.target.closest("[data-remove-listing-image]");
+   if (removeListingImage) {
+    readDiarySheet(root);
+    var kind = removeListingImage.dataset.removeListingImage;
+    var position = Number(removeListingImage.closest("[data-listed-position]").dataset.listedPosition);
+    var metricId = removeListingImage.closest("[data-listed-details]").dataset.listedDetails;
+    var product = diaryProduct(activeDraft().items[metricId], position);
+    delete product[kind];
+    var listingSlot = removeListingImage.closest("[data-listed-slot]");
+    listingSlot.innerHTML = productImageField(metricId, null, position, kind);
+    listingSlot.querySelector("[data-listing-paste]").focus({ preventScroll: true });
     return;
    }
    var removeShop = event.target.closest("[data-remove-shop]");
@@ -2017,6 +2156,7 @@
     state.diaryOpen = state.diaryOpen.filter(function (id) { return id !== removeId; });
     delete state.diaryDraft[removeId];
     state.diaryShop = state.diaryOpen[0] || "";
+    state.productDetails = {};
     paint(root);
     return;
    }
@@ -2052,9 +2192,19 @@
       var img = document.createElement("img");
       img.alt = image.name || "截图";
       img.src = "data:" + image.mime + ";base64," + image.data;
-      preview.parentNode.appendChild(img);
+      if (!preview.isConnected) return;
+      if (root.hasAttribute("data-work-summary")) {
+       img.className = "work-summary-preview";
+       preview.replaceWith(img);
+      } else {
+       preview.parentNode.appendChild(img);
+      }
      })
-     .catch(oops(root));
+     .catch(function (error) {
+      if (!root.hasAttribute("data-work-summary")) return oops(root)(error);
+      if (!preview.isConnected) return;
+      preview.insertAdjacentText("afterend", " " + error.message);
+     });
     return;
    }
    var restBtn = event.target.closest("[data-rest]");
@@ -2144,16 +2294,15 @@
    var saveCatalog = event.target.closest("[data-save-catalog]");
    if (saveCatalog) {
     var catalog = JSON.parse(JSON.stringify(state.diarySettings.catalog));
-    var editable = catalog.nodes.filter(function (node) {
-     return node.kind === "metric" || node.kind === "extra" || node.kind === "note";
-    });
-    [].slice.call(root.querySelectorAll("[data-catalog-row]")).forEach(function (row, index) {
-     if (!editable[index]) {
-      return;
-     }
-     editable[index].name = row.querySelector("[data-catalog-name]").value;
-     editable[index].unit = row.querySelector("[data-catalog-unit]").value;
-     editable[index].enabled = row.querySelector("[data-catalog-on]").checked;
+    var nodesById = new Map(catalog.nodes.map(function (node) { return [node.id, node]; }));
+    [].slice.call(root.querySelectorAll("[data-catalog-row]")).forEach(function (row) {
+     var node = nodesById.get(row.dataset.catalogRow);
+     if (!node) return;
+     var name = row.querySelector("[data-catalog-name]");
+     var unit = row.querySelector("[data-catalog-unit]");
+     if (name) node.name = name.value;
+     if (unit) node.unit = unit.value;
+     node.enabled = row.querySelector("[data-catalog-on]").checked;
     });
     api("/api/work/diary/settings", { method: "PUT", body: { catalog: catalog } })
      .then(function (data) {
@@ -2168,25 +2317,6 @@
    if (deptFilter) {
     state.dept = deptFilter.getAttribute("data-dept-filter") || "";
     reload(root).catch(oops(root));
-    return;
-   }
-   var settingsDept = event.target.closest("[data-settings-dept]");
-   if (settingsDept) {
-    state.settingsDept = settingsDept.getAttribute("data-settings-dept") || "ops";
-    state.personId = 0;
-    paint(root);
-    return;
-   }
-   var scope = event.target.closest("button[data-roster-scope]");
-   if (scope) {
-    state.rosterScope = scope.getAttribute("data-roster-scope") || "all";
-    paint(root);
-    return;
-   }
-   var orgBoard = event.target.closest("button[data-org-board]");
-   if (orgBoard) {
-    state.orgBoard = orgBoard.getAttribute("data-org-board") || "";
-    paint(root);
     return;
    }
    var saveMine = event.target.closest("[data-save-mine]");
@@ -2209,68 +2339,6 @@
      });
     return;
    }
-   var add = event.target.closest("[data-tpl-add]");
-   if (add) {
-    var input = root.querySelector("[data-tpl-new]");
-    var label = input ? String(input.value || "").trim() : "";
-    if (!label) {
-     return;
-    }
-    var items = collectTemplate(root);
-    items.push({ label: label });
-    if (Number(state.personId)) {
-     state.settings.personTemplates = state.settings.personTemplates || {};
-     state.settings.personTemplates[String(state.personId)] = items;
-    } else {
-     state.settings.templates[state.settingsDept] = items;
-    }
-    paint(root);
-    return;
-   }
-   var del = event.target.closest("[data-tpl-del]");
-   if (del) {
-    var index = Number(del.getAttribute("data-tpl-del"));
-    var next = collectTemplate(root).filter(function (_item, i) {
-     return i !== index;
-    });
-    if (Number(state.personId)) {
-     state.settings.personTemplates[String(state.personId)] = next;
-    } else {
-     state.settings.templates[state.settingsDept] = next;
-    }
-    paint(root);
-    return;
-   }
-   var saveTpl = event.target.closest("[data-tpl-save]");
-   if (saveTpl) {
-    var payload = { items: collectTemplate(root) };
-    if (Number(state.personId)) {
-     payload.personId = Number(state.personId);
-    } else {
-     payload.deptCode = state.settingsDept;
-    }
-    api("/api/work/settings/templates", { method: "PUT", body: payload })
-     .then(function (data) {
-      state.settings = data;
-      setMsg("模板已保存，他们按这个表汇报");
-      paint(root);
-     })
-     .catch(oops(root));
-    return;
-   }
-   var reset = event.target.closest("[data-tpl-reset]");
-   if (reset && Number(state.personId)) {
-    api("/api/work/settings/templates", {
-     method: "PUT",
-     body: { personId: Number(state.personId), useDept: true, items: deptTemplate(state.settingsDept) }
-    })
-     .then(function (data) {
-      state.settings = data;
-      setMsg("已改回部门模板");
-      paint(root);
-     })
-     .catch(oops(root));
-   }
   });
   root.addEventListener("change", function (event) {
    var date = event.target.closest("[data-work-date]");
@@ -2279,77 +2347,13 @@
     reload(root).catch(oops(root));
     return;
    }
-   var person = event.target.closest("[data-person-tpl]");
-   if (person) {
-    state.personId = Number(person.value || 0);
-    paint(root);
-    return;
-   }
-   var defaults = event.target.closest("[data-assign-defaults]");
-   if (defaults) {
-    var on = defaults.checked;
-    var chosen = rosterPeople().filter(rosterDefaultSeat).filter(function (person) {
-     var here = person.deptCode === state.settingsDept;
-     return on ? !here : here;
-    });
-    if (!chosen.length) {
-     setMsg(on ? "席位为运营、助理的人已经在这个部门" : "当前名单里没有要取消的运营、助理");
-     paint(root);
-     return;
-    }
-    api("/api/work/settings/members", {
-     method: "PUT",
-     body: {
-      members: chosen.map(function (person) {
-       return { personId: Number(person.id), deptCode: on ? state.settingsDept : "" };
-      })
-     }
-    })
-     .then(function (data) {
-      state.settings = data;
-      setMsg((on ? "已加入" + (deptLabel(state.settingsDept) || "当前部门") + " " : "已移出 ") + chosen.length + " 人");
-      paint(root);
-     })
-     .catch(function (err) {
-      setMsg(err.message, true);
-      defaults.checked = !on;
-     });
-    return;
-   }
-   var assign = event.target.closest("[data-assign]");
-   if (assign) {
-    var personId = Number(assign.getAttribute("data-assign"));
-    var deptCode = assign.checked ? state.settingsDept : "";
-    var current = ((state.settings && state.settings.people) || []).find(function (item) {
-     return Number(item.id) === personId;
-    });
-    var prevCode = current ? current.deptCode : "";
-    var prevName = current ? current.deptName : "";
-    api("/api/work/settings/members", { method: "PUT", body: { personId: personId, deptCode: deptCode } })
-     .then(function (data) {
-      state.settings = data;
-      var nextName = deptLabel(deptCode);
-      var msg = "已移出，不用再报";
-      if (deptCode && prevCode && prevCode !== deptCode) {
-       msg = "已从" + prevName + "改到" + nextName;
-      } else if (deptCode) {
-       msg = "已加入" + nextName;
-      }
-      setMsg(msg);
-      paint(root);
-     })
-     .catch(function (err) {
-      setMsg(err.message, true);
-      assign.checked = !assign.checked;
-      paint(root);
-     });
-   }
   });
   root.addEventListener("change", function (event) {
    var switchShop = event.target.closest("[data-switch-shop]");
    if (switchShop && switchShop.value) {
     readDiarySheet(root);
     state.diaryShop = String(switchShop.value);
+    state.productDetails = {};
     paint(root);
     return;
    }
@@ -2370,37 +2374,14 @@
      };
     }
     state.diaryShop = id;
+    state.productDetails = {};
     paint(root);
     return;
    }
    var file = event.target.closest("[data-diary-file]");
    if (file && file.files && file.files[0]) {
     var metric = file.closest("[data-metric]");
-    var fieldKey = metric ? metric.getAttribute("data-metric") : "备注";
-    var picked = file.files[0];
-    var form = new FormData();
-    form.append("date", state.date);
-    form.append("shopId", state.diaryShop);
-    form.append("fieldKey", fieldKey);
-    form.append("file", picked, picked.name);
-    fetch("/api/work/diary/image", { method: "POST", credentials: "same-origin", body: form })
-     .then(function (res) {
-      return res.json().then(function (data) {
-       if (!res.ok || data.ok === false) {
-        throw new Error(data.error || "截图上传失败");
-       }
-       return data;
-      });
-     })
-     .then(function (saved) {
-      readDiarySheet(root);
-      var draft = state.diaryDraft[state.diaryShop];
-      draft.items[fieldKey] = draft.items[fieldKey] || { count: 0, detail: "", spus: "", actions: [], images: [] };
-      draft.items[fieldKey].images = (draft.items[fieldKey].images || []).concat([saved.image]);
-      setMsg("截图已上传");
-      paint(root);
-     })
-     .catch(oops(root));
+    saveDiaryImage(file.files[0], metric ? metric.getAttribute("data-metric") : "备注");
    }
   });
   root.addEventListener("change", function (event) {
@@ -2414,12 +2395,12 @@
    }
   });
   root.addEventListener("input", function (event) {
-   var roster = event.target.closest("[data-roster-q]");
-   if (roster) {
-    state.rosterQuery = roster.value || "";
-    state.keepFocus = "roster";
-    state.keepCaret = roster.selectionStart;
-    paint(root);
+   var listingCount = event.target.closest('[data-metric] [data-diary-count]');
+   var listingDetails = listingCount?.closest("[data-metric]").querySelector("[data-listed-details]");
+   if (listingDetails) {
+    readDiarySheet(root);
+    var metricId = listingDetails.dataset.listedDetails;
+    listingDetails.innerHTML = renderProductDetails(metricId, activeDraft().items[metricId]);
     return;
    }
    var boardQuery = event.target.closest("[data-board-q]");
@@ -2475,19 +2456,189 @@
  }
 
  window.XmModules = window.XmModules || {};
+ function loadShopDiaryUi() {
+  if (!document.querySelector('link[href^="/shared/xm-ui.css"]')) {
+   var css = document.createElement("link");
+   css.rel = "stylesheet";
+   css.href = "/shared/xm-ui.css";
+   document.head.appendChild(css);
+  }
+  if (window.XmUI) return Promise.resolve();
+  return new Promise(function (resolve, reject) {
+   var script = document.createElement("script");
+   script.src = "/shared/xm-ui.js";
+   script.onload = resolve;
+   script.onerror = function () {
+    script.remove();
+    reject(new Error("店铺日报组件加载失败，请重试"));
+   };
+   document.head.appendChild(script);
+  });
+ }
+
+ function bindCurrentDiarySettings(root) {
+  function selectedItem(target, selector, entries) {
+   var key = target.closest(selector)?.getAttribute(selector.slice(1, -1));
+   return entries.find(function (entry) { return currentSettingKey(entry) === key; });
+  }
+
+  root.addEventListener("input", function (event) {
+   var target = event.target;
+   var model = root._diaryFields;
+   if (target.matches("[data-current-lane-name]")) {
+    selectedItem(target, "[data-current-lane]", model.lanes).lane = target.value;
+   } else if (target.matches("[data-current-name], [data-current-unit]")) {
+    var field = selectedItem(target, "[data-current-field]", model.fields);
+    field[target.hasAttribute("data-current-name") ? "name" : "unit"] = target.value;
+   }
+  });
+
+  root.addEventListener("click", function (event) {
+   var target = event.target.closest("button");
+   if (!target) return;
+   var model = root._diaryFields;
+   if (target.hasAttribute("data-current-section")) {
+    root._diarySection = target.dataset.currentSection;
+    paint(root);
+    root.querySelector('[data-current-section="' + CSS.escape(root._diarySection) + '"]')?.focus({ preventScroll: true });
+    return;
+   }
+   if (root.dataset.diaryFieldsEdit !== "1") return;
+   var lane = selectedItem(target, "[data-current-lane]", model.lanes);
+   var field = selectedItem(target, "[data-current-field]", model.fields);
+   if (target.hasAttribute("data-add-current-lane")) {
+    var laneKey = "new-" + crypto.randomUUID();
+    model.lanes.push({ clientId: laneKey, sectionId: "goods", lane: "", enabled: true });
+    paint(root);
+    root.querySelector('[data-current-lane="' + laneKey + '"] [data-current-lane-name]')?.focus();
+   } else if (target.hasAttribute("data-add-current-field") && lane) {
+    var fieldKey = "new-" + crypto.randomUUID();
+    model.fields.push({ clientId: fieldKey, laneId: currentSettingKey(lane), name: "", unit: "", enabled: true });
+    paint(root);
+    root.querySelector('[data-current-field="' + fieldKey + '"] [data-current-name]')?.focus();
+   } else if ((target.hasAttribute("data-toggle-current-lane") && lane) || (target.hasAttribute("data-toggle-current-field") && field)) {
+    var item = field || lane;
+    item.savedEnabled ??= item.enabled;
+    item.enabled = !item.enabled;
+    paint(root);
+   } else if (target.hasAttribute("data-discard-current-lane") && lane) {
+    model.lanes = model.lanes.filter(function (entry) { return entry !== lane; });
+    model.fields = model.fields.filter(function (entry) { return entry.laneId !== currentSettingKey(lane); });
+    paint(root);
+   } else if (target.hasAttribute("data-discard-current-field") && field) {
+    model.fields = model.fields.filter(function (entry) { return entry !== field; });
+    paint(root);
+   } else if (target.hasAttribute("data-save-current-fields")) {
+    var status = root.querySelector("[data-diary-settings-status]");
+    var controls = root.querySelectorAll("input:enabled, button:enabled");
+    var scopeControl = root._diaryScopeControl;
+    if (scopeControl) scopeControl.disabled = true;
+    status.classList.remove("is-error");
+    status.textContent = "正在保存…";
+    controls.forEach(function (control) { control.disabled = true; });
+    var lanes = model.lanes.filter(function (entry) { return entry.sectionId === "goods"; }).map(function (entry) {
+     return { id: entry.id, clientId: entry.clientId, sectionId: entry.sectionId, name: entry.lane, enabled: entry.enabled };
+    });
+    var fields = model.fields.map(function (entry) {
+     return { id: entry.id, laneId: entry.laneId, name: entry.name, unit: entry.unit, enabled: entry.enabled };
+    });
+    api(root._diaryFieldsPath, { method: "PUT", body: { revision: model.revision, sourceScope: model.sourceScope, lanes: lanes, fields: fields } })
+     .then(function (data) {
+      if (!root.isConnected) return;
+      root._diaryFields = data;
+      root._diaryFieldsSaved = JSON.stringify(data);
+      setMsg("填报内容已保存");
+      paint(root);
+     }).catch(function (error) {
+      if (!root.isConnected) return;
+      status.classList.add("is-error");
+      status.textContent = error.message;
+     }).finally(function () {
+      controls.forEach(function (control) { control.disabled = false; });
+      if (scopeControl) scopeControl.disabled = false;
+     });
+   }
+  });
+ }
+
  window.XmWorkLegacy = {
+  loadShopDiaryUi: loadShopDiaryUi,
+  mountDiarySettings: function (root, mode, canEdit, scope, teamId, scopeControl) {
+   var current = mode === "fields";
+   root.setAttribute(current ? "data-current-diary-settings" : "data-diary-attendance-settings", "");
+   if (current) root.dataset.diaryFieldsEdit = canEdit ? "1" : "0";
+   else state.diarySettings = null;
+   root._diaryScope = scope;
+   root._diaryScopeControl = scopeControl;
+   root._diaryFieldsPath = "/api/work/center/settings/diary-fields" +
+    (teamId ? "?" + new URLSearchParams({ diaryTeamId: teamId }) : "");
+   setMsg("");
+   if (current) bindCurrentDiarySettings(root);
+   else bind(root);
+   root.innerHTML = '<p class="wc-muted" role="status">正在读取设置…</p>';
+   loadShopDiaryUi().then(function () {
+    return api(current ? root._diaryFieldsPath : "/api/work/diary/settings");
+   }).then(function (data) {
+    if (!root.isConnected) return;
+    if (current) {
+     root._diaryFields = data;
+     root._diaryFieldsSaved = JSON.stringify(data);
+    } else state.diarySettings = data;
+    paint(root);
+   }).catch(function (error) {
+    if (root.isConnected) oops(root)(error);
+   });
+  },
+  mountSummary: function (root, summary, sku) {
+   state.summary = summary;
+   state.summaryDialog = null;
+   state.summaryPerson = "";
+   state.summaryShop = "";
+   state.summarySpu = sku;
+   bind(root);
+   paint(root);
+  },
+  mountShopDiary: function (root, pack, date) {
+   root.setAttribute("data-shop-diary-form", "");
+   state.date = date;
+   state.diary = Object.assign({}, pack, { sharedLabels: [] });
+   state.diaryDraftDate = "";
+   state.diaryShop = "";
+   state.diaryGroup = "goods";
+   state.orderRecordType = "预警单";
+   state.productDetails = {};
+   setMsg("");
+   bind(root);
+   paint(root);
+   return {
+    collect: function () {
+     if (Number(root.dataset.diaryUploads)) throw new Error("请等店铺截图上传完成后再提交");
+     readDiarySheet(root);
+     var allowed = new Set(pack.shops.map(function (shop) { return String(shop.id); }));
+     var selected = new Set(state.diaryOpen);
+     return {
+      detailFormat: pack.combinedDetailFormat,
+      catalogRevision: pack.catalogSource === undefined ? undefined : pack.catalog.revision,
+      catalogSource: pack.catalogSource,
+      reports: state.diaryOpen.filter(function (id) { return allowed.has(id); }).map(function (id) {
+       return state.diaryDraft[id];
+      }),
+      removed: (pack.mine || []).filter(function (row) {
+       return row.status === "草稿" && allowed.has(String(row.shopId)) && !selected.has(String(row.shopId));
+      }).map(function (row) {
+       return { shopId: row.shopId, revision: row.revision };
+      })
+     };
+    }
+   };
+  },
   mount: function (root, initialTab) {
    ensureStyle();
    state.tab = "today";
    readDeepLink();
-   if (initialTab) state.tab = initialTab;
+   if (initialTab && initialTab !== "settings") state.tab = initialTab;
    state.date = "";
    state.dept = "";
-   state.settingsDept = "ops";
-   state.personId = 0;
-   state.rosterQuery = "";
-   state.rosterScope = "all";
-   state.orgBoard = "";
    state.boardQuery = "";
    state.compose = false;
    state.keepFocus = "";
@@ -2516,7 +2667,7 @@
   mount: function(root) {
     var stopped=false, cleanup=null;
     if (!document.getElementById('work-center-css')) {
-      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261130-assistant-overview';document.head.appendChild(css);
+      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261202-settings-panels';document.head.appendChild(css);
     }
     function run(){
       function mount(){if(!stopped){window.XmWorkRich.style();cleanup=window.XmWorkCenter.mount(root);}}
@@ -2527,7 +2678,7 @@
     if(window.XmWorkCenter?.permissionVersion==='catalog-2')run();
     else {
       root.innerHTML='<div style="padding:32px">正在打开工作中心…</div>';
-      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=20261130-assistant-overview';script.onload=run;
+      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=20261202-settings-panels';script.onload=run;
       script.onerror=function(){if(!stopped)root.innerHTML='<div style="padding:32px">工作中心加载失败，请刷新页面重试。</div>';};
       document.head.appendChild(script);
     }

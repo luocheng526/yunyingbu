@@ -278,7 +278,7 @@ export async function publishTask(user, input) {
     if (collaborators.some(id=>!canAssign(ctx,ctx.byId.get(id)))) return fail('协作人不在可分派范围内',403);
     const shopId = String(input?.shop_id || '');
     if (shopId && !ctx.bundle.shops.some(s=>String(s.id)===shopId && (target.visibleShops||[]).includes(s.name))) return fail('店铺不在负责人的职责范围内');
-    const category = ctx.config.categories.includes(input?.category) ? input.category : ctx.config.categories[0];
+    const category = ctx.config.categories?.includes(input?.category) ? input.category : '';
     if (!people.has(assignee) || !people.has(reviewer)) {
       return fail("请选择执行人和检查人");
     }
@@ -378,7 +378,6 @@ export async function actTask(user, input) {
       requireNote();
       if([...tasks.values()].some(t=>t.parent_id===id&&!['已完成','已取消'].includes(t.status))) return fail('请先完成所有子任务的验收');
       const packed=takeFiles(input); if(!packed.ok)return packed;
-      if(ctx.config.requiredAttachmentCategories.includes(task.category)&&!packed.files.length&&!input.composerImages?.length) return fail('此类任务提交成果时必须附带文件');
       stored=packed.files.map(f=>({...f,id:randomUUID(),taskId:id}));
       const links=Array.isArray(input?.links)?input.links:[];
       if(links.some(link=>!/^https?:\/\//i.test(String(link)))) return fail('成果链接必须使用 http 或 https');

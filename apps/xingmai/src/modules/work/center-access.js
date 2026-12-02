@@ -1,7 +1,7 @@
 import { permissionsFor } from '../people/feature-policy.js';
-import { orgPeople, matchPerson, orgBoardName, ORG_BOARDS } from './store.js';
+import { orgPeople, matchPerson, orgBoardName, ORG_BOARDS, isWorkAdmin } from './store.js';
 import { loadOrg } from './diary.js';
-import { settings, fault } from './center-db.js';
+import { settings, fault, scopedDiaryRecord } from './center-db.js';
 
 export const WORK_ROLES=['总监','经理','主管','运营','运营助理','员工'];
 export const roleLevel=role=>({总监:5,经理:4,主管:3,运营:2,运营助理:1,员工:1})[role]||1;
@@ -64,9 +64,36 @@ export async function access(user){
   const me=candidates.length===1?candidates[0]:legacyOwner?byId.get(String(matched.id)):null;
   if(!me||me.status==='离职')fault('当前账号未关联在职员工，请先核对组织中心',403);
   const ctx={me,people,active,byId,config,bundle,permissions:permissionsFor(user,"work"),director:me.role==='总监',manager:me.role==='经理',management:['总监','经理','主管'].includes(me.role)};
+  ctx.canManageSeniorReportTemplates=ctx.director&&isWorkAdmin({username:login});
   ctx.visiblePeople=active.filter(p=>canSeePerson(ctx,p));ctx.boards=ORG_BOARDS.filter(b=>ctx.director||ctx.visiblePeople.some(p=>p.board===b.code));return ctx;
 }
 export function canSeePerson(ctx,p){return Boolean(p)&&(ctx.director||p.id===ctx.me.id||(ctx.management&&p.ancestorIds.includes(ctx.me.id)));}
+export function canUseWorkSettings(ctx,right='enter'){
+  return (ctx.director||ctx.permissions.configured)&&ctx.permissions.can('settings',right);
+}
+export function reportTemplateRoles(ctx){
+  return ctx.canManageSeniorReportTemplates?WORK_ROLES:WORK_ROLES.filter(role=>role!=='总监'&&role!=='经理');
+}
+export function diarySettingsScopes(person){
+  return !person||person.role==='总监' ? [] : [person.id,...(person.ancestorIds||[])];
+}
+export function diarySettingsOwner(ctx, teamId, right='enter'){
+  if(teamId===undefined||teamId==='')return ctx.me;
+  if(!ctx.director||!canUseWorkSettings(ctx,right))fault('只有总监可以切换日报设置团队',403);
+  const manager=ctx.byId.get(String(teamId));
+  if(manager?.role!=='经理'||manager.status==='离职')fault('没有这个在职经理团队',404);
+  return manager;
+}
+export const DIARY_TEMPLATE_KIND='diary-template';
+export function diaryReportTemplate(person){
+  return scopedDiaryRecord(DIARY_TEMPLATE_KIND,diarySettingsScopes(person));
+}
+export function canSeeShopDiaryAuthor(ctx,person){
+  if(!person)return false;
+  if(person.id===ctx.me.id||ctx.director)return true;
+  if(ctx.me.role==='运营')return person.role==='运营助理'&&person.parentId===ctx.me.id;
+  return (ctx.management||ctx.me.orgRole==='储备')&&person.ancestorIds.includes(ctx.me.id);
+}
 export function isDirectAssistant(ctx,person){
   return ctx.me.role==='运营'&&person?.role==='运营助理'&&person.status!=='离职'&&person.parentId===ctx.me.id;
 }
