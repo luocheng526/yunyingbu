@@ -1,5 +1,6 @@
 /* 工作汇报店铺日报。 */
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { dbMode, getPool, query } from "../profile/auth.js";
 import { record, scopedDiaryRecord, writeRecord } from "./center-db.js";
 import { listGrants, listPeople, listShops, hydratePeopleRoster } from "../people/store.js";
@@ -821,12 +822,7 @@ function normalizeReport(input, shopKey, knownImages, previous, standardDetails,
     }
     if (PRODUCT_PROOF_FIELDS.has(id)) {
       const products = Array.isArray(value?.products) ? value.products : previous?.items?.[id]?.products;
-      if (standardDetails) {
-        const saved = previous?.items?.[id]?.products || [];
-        const entries = normalizeDiaryProducts(id, products, 100000, shopKey, knownImages);
-        const byPosition = new Map([...saved, ...entries].map(entry => [entry.position, entry]));
-        if (byPosition.size) items[id].products = [...byPosition.values()].sort((a, b) => a.position - b.position);
-      } else if (Array.isArray(products)) {
+      if (Array.isArray(products)) {
         items[id].products = normalizeDiaryProducts(id, products, items[id].count, shopKey, knownImages);
       }
     }
@@ -974,15 +970,15 @@ export async function prepareDiarySave(user, input, isAdmin, combined = false, s
     if (status === "已提交" && late && late.count > 0 && !String(late.detail || "").trim()) {
       return fail(400, `${allowed.get(shopKey).name}：请填写即将超时订单的原因`);
     }
-    if (combined && !standardDetails && status === "已提交") {
+    if (combined && status === "已提交") {
       for (const [metricId, fields] of PRODUCT_PROOF_FIELDS) {
         const item = payload.items[metricId];
         if (!item?.count) continue;
         const products = item.products || [];
         const previous = current?.items?.[metricId];
-        const alreadySubmitted = current?.status === "已提交" && previous?.count === item.count &&
-          !previous.products?.length && !products.length;
-        if (alreadySubmitted) continue;
+        // Allow editing the rest of an older submission while its product entries stay intact.
+        if (current?.status === "已提交" && previous?.count === item.count &&
+            isDeepStrictEqual(products, previous.products || [])) continue;
         for (let position = 1; position <= item.count; position++) {
           const record = products[position - 1]?.position === position ? products[position - 1] : {};
           const missing = Object.entries(fields).filter(([kind]) => !record[kind]).map(([, label]) => label);

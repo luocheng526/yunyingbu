@@ -165,7 +165,7 @@ for (const [metricId, label, kinds] of [
   test('unified daily requires a separate SKU and screenshots for each '+label, async () => {
     const user = users.assistantB;
     const date = today();
-    const { shops } = await getDiary(user, { date }, false);
+    const { shops, combinedDetailFormat } = await getDiary(user, { date }, false);
     const shopId = shops[0].id;
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     const products = [];
@@ -180,7 +180,7 @@ for (const [metricId, label, kinds] of [
     }
     const lastKind = kinds.at(-1);
     const incomplete = [products[0], { ...products[1], [lastKind]: products[0][lastKind] }, products[2]];
-    const input = { date, submit: false, shopDiary: { reports: [
+    const input = { date, submit: false, shopDiary: { detailFormat: combinedDetailFormat, reports: [
       { shopId, revision: 0, items: { [metricId]: { count: 3, products: incomplete } } }
     ], removed: [] } };
     const draftReport = await saveDaily(user, input);
@@ -198,7 +198,7 @@ for (const [metricId, label, kinds] of [
   });
 }
 
-test('unified daily accepts standard product details and retains earlier SKU records', async () => {
+test('unified daily retains earlier product notes and requires SKU details when the count changes', async () => {
   const user = users.assistantB;
   const date = today();
   const { shops, combinedDetailFormat } = await getDiary(user, { date }, false);
@@ -212,11 +212,14 @@ test('unified daily accepts standard product details and retains earlier SKU rec
     name: '截图.png', mime: 'image/png',
     data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' });
   assert.ok(image.ok, image.error);
-  await saveDaily(user, { date, submit: true, shopDiary: { detailFormat: combinedDetailFormat, reports: [
+  const input = { date, submit: true, shopDiary: { detailFormat: combinedDetailFormat, reports: [
     { shopId, revision: 1, items: { 上品: { count: 3, detail: '补充文字', images: [image.image] } } }
-  ], removed: [] } });
+  ], removed: [] } };
+  await assert.rejects(() => saveDaily(user, input), /请补齐第 1 个新增商品/);
+  input.shopDiary.reports[0].items.上品.count = 1;
+  await saveDaily(user, input);
   const { mine } = await getDiary(user, { date }, false);
-  assert.equal(mine[0].items.上品.count, 3);
+  assert.equal(mine[0].items.上品.count, 1);
   assert.equal(mine[0].items.上品.detail, '补充文字');
   assert.deepEqual(mine[0].items.上品.products, products);
   assert.equal(mine[0].items.上品.images[0].id, image.image.id);

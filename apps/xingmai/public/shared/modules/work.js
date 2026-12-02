@@ -571,6 +571,10 @@
     (Number(current.count) > 0 ? ' checked' : '') + '></label>'
    : quantityField(node, current);
   var open = byProduct ? (productDetailsView(node.id).open ?? Boolean(current.products?.length)) : metricFilled(current);
+  var earlierDetails = byProduct && (current.detail || current.sku || current.spus || current.images?.length)
+   ? '<details class="work-fold"><summary>历史明细</summary><div class="work-summary-note">' +
+    esc([current.sku, current.spus, current.detail].filter(Boolean).join("\n")) + '</div>' + imageButtons(current.images) + '</details>'
+   : '';
   var detail = yesNo
    ? '<label class="work-field">是否全部完成<select data-diary-detail><option value=""></option><option' +
     (current.detail === "是" ? " selected" : "") +
@@ -605,7 +609,7 @@
    "<i></i></button></div><div class=\"work-diary-more\"" +
    (open ? "" : " hidden") +
    ">" +
-   (byProduct ? '<div data-listed-details="' + esc(node.id) + '">' + renderProductDetails(node.id, current) + '</div>'
+   (byProduct ? '<div data-listed-details="' + esc(node.id) + '">' + renderProductDetails(node.id, current) + '</div>' + earlierDetails
     : standardDetails ? standardPhotoDetails(current)
     : spus + choiceField(node, current) + detail + shotField(current.images)) +
    "</div></div>"
@@ -716,7 +720,7 @@
         ? Object.assign({}, node, { name: combinedDiaryName(node) })
         : node;
        return metricRow(displayNode, (draft && draft.items && draft.items[node.id]) || {},
-        combined && !standardDetails && Object.hasOwn(productImageLabels, node.id),
+        combined && Object.hasOwn(productImageLabels, node.id),
         standardDetails || (combined && pack.skuPhotoMetrics?.includes(node.id)));
       })
       .join("");
