@@ -13,7 +13,7 @@ import { noticeCard } from './notice-cards.js';
 export { deliverReminder };
 
 const MINUTE = 60000;
-const ATTENDANCE_LEAD_MINUTES = 10;
+const ATTENDANCE_SYNC_AT = '10:00';
 const time = value => Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value || '') ? value : value + '+08:00');
 const labelTime = value => String(value || '').replace('T', ' ');
 const terminal = task => ['已完成', '已取消'].includes(task.status);
@@ -76,11 +76,6 @@ export async function dailyReminderPlan(ctx, now = new Date()) {
   });
 }
 
-export function attendanceSyncDue(deadline, now = new Date()) {
-  const minutes = hm => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
-  return minutes(shanghaiNow(now).hm) >= Math.max(0, minutes(deadline) - ATTENDANCE_LEAD_MINUTES);
-}
-
 let running = null, timer = null;
 export function runWorkReminders(now = new Date(), options = {}) {
   if (running) return running;
@@ -92,8 +87,9 @@ async function runCycle(now, options) {
   const currentTime = () => new Date(now.getTime() + Date.now() - started);
   await readyDiary();
   const ctx = await organizationContext();
-  if (attendanceSyncDue(ctx.config.deadline, now)) {
-    try { await syncDiaryAttendance(shanghaiNow(now).date); }
+  const clock = shanghaiNow(now);
+  if (clock.hm >= ATTENDANCE_SYNC_AT) {
+    try { await syncDiaryAttendance(clock.date); }
     catch { console.error('工作汇报排班和请假快照保存失败'); }
   }
   const taskPlan = taskReminderPlan(await reminderTasks(), ctx, now);
@@ -139,5 +135,5 @@ export async function reminderStatus(ctx) {
       nextAttemptAt: n.nextAttemptAt, providerErrorCode: n.providerErrorCode || undefined }));
   return { ok: true, active: people.length, bound: people.length - unbound.length, unbound, recent,
     attendanceSync: await attendanceSnapshotStatus(shanghaiNow().date),
-    rule: `北京时间：截止前 ${ctx.config.dueSoonMinutes} 分钟提醒；持续逾期 / 验收超时每日 ${ctx.config.repeatReminderAt} 催办；日报 ${ctx.config.deadline} 催交。` };
+    rule: `北京时间：每日 ${ATTENDANCE_SYNC_AT} 同步钉钉排班和请假；截止前 ${ctx.config.dueSoonMinutes} 分钟提醒；持续逾期 / 验收超时每日 ${ctx.config.repeatReminderAt} 催办；日报 ${ctx.config.deadline} 催交。` };
 }

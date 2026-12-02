@@ -192,7 +192,7 @@ test('new reminder rules validate input and status endpoint requires director ri
 });
 
 for (const scheduleFails of [false, true]) {
-  test(scheduleFails ? '失败批次当天只运行一次，待核对人员不催交' : '17:50只同步一次，催交和页面复用当日数据', async t => {
+  test(scheduleFails ? '10:00后补跑失败批次，当天不重复，待核对人员不催交' : '10:00只同步一次，催交和页面复用当日数据', async t => {
     const env = { DINGTALK_CLIENT_ID: 'test-key', DINGTALK_CLIENT_SECRET: 'test-secret' };
     for (const [key, value] of Object.entries(env)) {
       const saved = process.env[key];
@@ -231,12 +231,15 @@ for (const scheduleFails of [false, true]) {
     const ctx = await organizationContext();
     const page = await centerData(director, { date });
     assert.equal(page.people.find(p => p.id === '4').required, true);
+    assert.equal(page.people.find(p => p.id === '8').required, true);
     assert.deepEqual((await dailyReminderPlan(ctx, at('18:00'))).filter(p => ['4', '8'].includes(p.personId)), []);
-    await runWorkReminders(at('17:49:59'), options);
+    await runWorkReminders(at('09:59:59'), options);
     assert.deepEqual(paths, []);
 
-    await runWorkReminders(at('17:50:00'), options);
+    await runWorkReminders(at(scheduleFails ? '16:30:00' : '10:00:00'), options);
     assert.deepEqual(paths, ['/topapi/attendance/schedule/listbyusers', '/topapi/attendance/getleavestatus']);
+    assert.equal((await centerData(director, { date })).counts.should, page.counts.should - 1);
+    assert.deepEqual(reminders, []);
     const saved = exportCenterRecords();
     resetCenterRecords();
     importCenterRecords(saved);
