@@ -50,16 +50,21 @@ test("查看历史奋斗时长时实时核对当前名册和钉钉目录", async
   });
   const current = await api("/hr/effort?month=2026-11");
   const rosterSize = current.choices.people.length;
+  const { people } = await api("/hr/roster");
+  const currentOpsRoster = people.filter((person) => String(person.department || person.center).includes("运营")).length;
+  assert.equal(current.currentRoster, currentOpsRoster);
   assert.ok(current.watch.orgMiss.some((person) => person.personId === staff.orgPersonId));
   const historicalPerson = { name: staff.name, department, hours: 12.5, days: [{ date: "2026-11-24", hours: 12.5 }] };
   await saveEffortMonth("2026-11", {
-    hours: 12.5, people: [historicalPerson], unmatched: 1,
+    hours: 12.5, roster: 1, people: [historicalPerson], unmatched: 1,
     watch: { conflict: true, compared: "0/1", orgMiss: [{ name: staff.name }] }
   });
   await saveDingUsers([{ userId: "current-user", userName: staff.name, department }]);
   const fixed = await api("/hr/effort?month=2026-11");
   assert.equal(fixed.saved, true);
   assert.equal(fixed.hours, 12.5);
+  assert.equal(fixed.currentRoster, currentOpsRoster);
+  assert.equal(fixed.roster, 1);
   assert.deepEqual(fixed.people, [historicalPerson]);
   assert.equal(fixed.watch.compared, `1/${rosterSize}`);
   assert.equal(fixed.unmatched, current.unmatched - 1);
