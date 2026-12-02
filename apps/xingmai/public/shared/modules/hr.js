@@ -1,4 +1,4 @@
-!function(){var t=[{id:"attendance",label: "数据看板"},{id:"overtime",label: "奋斗时长"},{id:"recruit",label: "招聘管理"},{id:"staff",label: "员工管理"},{id:"clock",label: "考勤管理"},{id:"org",label: "组织架构"}],e=["男","女"];function a(t){return String(null==t?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}function r(){var t=new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date),e={};return t.forEach((function(t){e[t.type]=t.value})),e.year+"-"+e.month+"-"+e.day}function n(t,e){return t.map((function(t){return'<option value="'+a(t)+'"'+(t===e?"selected":"")+">"+a(t)+"</option>"})).join("")}function o(t,e){var a=e||{},r={Accept:"application/json"};return a.body&&(r["Content-Type"]="application/json"),fetch(t,{method:a.method||"GET",credentials:"same-origin",headers:r,body:a.body?JSON.stringify(a.body):void 0}).then((function(t){return t.json().catch((function(){return{}})).then((function(e){if(!t.ok||!1===e.ok){var a=new Error(e&&e.error||"读取失败");throw a.status=t.status,a}return e||{}}))}))}function l(t,e){return'<div class="hr-card hr-table-wrap" data-list><table class="hr-table"><thead><tr>'+t.map((function(t){return"<th>"+a(t)+"</th>"})).join("")+"</tr></thead><tbody>"+e+"</tbody></table></div>"}function d(t,e){return'<tr><td colspan="'+t+'"><div class="hr-empty">'+a(e)+"</div></td></tr>"}function s(t,e,r){return'<label class="hr-field '+(r||"")+'">'+a(t)+e+"</label>"}function c(t,e,a){var r=t.querySelector("[data-list]");r&&(r.outerHTML=l(e,a))}function u(t,e,a){if(!a&&(e==="已保存"||e==="已调整部门")&&window.XmSaveFeedback)window.XmSaveFeedback.saved();var r=t.querySelector("[data-msg]");r&&(r.textContent=e||"",r.classList.toggle("is-error",!!a))}function p(t,r,o,i){stopOrgConnections(t);var c;a("钉钉是来源，这里只显示已经拉下来的记录。没有就空着。"),a(o),t.querySelector("[data-dashboard-header]").innerHTML="attendance"===r?dashboardHeaderMarkup():"",c="attendance"===r?dashboardMarkup():"overtime"===r?effortMarkup(o):"recruit"===r?'<section class="hr-panel hr-home hr-recruit hr-recruit-kpis"><div class="hr-home-head"><div><h2>招聘管理</h2><p>看本月登记、面试和入职。职位发布、初筛、Offer、年龄和招聘周期还没有录入。</p></div><span class="hr-link"><label class="hr-month">月份<input type="month" data-join-month value="'+a(String(i).slice(0,7))+'" /></label><select disabled><option>甄选</option></select><button type="button" class="hr-primary" data-act="recruit-new">登记待入职</button></span></div><div data-recruit></div><form class="hr-form hr-card" data-form="recruit" hidden>'+s("姓名",'<input name="name" required maxlength="64" autocomplete="off" />')+s("性别",'<select name="gender"><option value="">请选择</option>'+n(e,"")+"</select>")+s("应聘岗位",'<input name="position" maxlength="64" autocomplete="off" />')+s("预计入职时间",'<input name="expectedJoin" type="date" />')+s("联系电话",'<input name="phone" maxlength="32" autocomplete="off" />')+s("籍贯",'<input name="hometown" maxlength="64" autocomplete="off" />')+s("渠道",'<input name="channel" maxlength="64" autocomplete="off" />')+s("邀约人",'<input name="inviter" maxlength="64" autocomplete="off" />')+s("备注",'<input name="note" maxlength="500" autocomplete="off" />',"hr-field-grow")+s("情况说明",'<textarea name="detail" maxlength="1000" rows="3"></textarea>',"hr-field-wide")+'<button class="hr-primary" type="submit">登记待入职</button></form><form class="hr-form hr-card" data-form="onboard" hidden>'+s("姓名",'<input name="name" required maxlength="64" autocomplete="off" />')+s("性别",'<select name="gender"><option value="">请选择</option>'+n(e,"")+"</select>")+s("入职部门",'<input name="department" maxlength="64" autocomplete="off" />')+s("岗位",'<input name="position" maxlength="64" autocomplete="off" />')+s("入职日期",'<input name="joinedOn" type="date" />')+s("联系电话",'<input name="phone" maxlength="32" autocomplete="off" />')+s("籍贯",'<input name="hometown" maxlength="64" autocomplete="off" />')+s("渠道",'<input name="channel" maxlength="64" autocomplete="off" />')+s("邀约人",'<input name="inviter" maxlength="64" autocomplete="off" />')+s("备注",'<input name="note" maxlength="500" autocomplete="off" />',"hr-field-grow")+s("情况说明",'<textarea name="detail" maxlength="1000" rows="3"></textarea>',"hr-field-wide")+'<button class="hr-primary" type="submit">登记入职情况</button></form><p class="hr-msg" data-msg></p></section>':"clock"===r?'<section class="hr-panel hr-home hr-clock"><div class="hr-home-head"><div><h2>考勤管理</h2><p>查看近期出勤、待处理事项和已留档的请假记录。</p></div><span class="hr-link hr-clock-head"><select disabled><option>甄选</option></select><button type="button" class="hr-primary" data-act="clock-export">导出报表</button></span></div><div data-clock></div><p class="hr-msg" data-msg></p></section>':"pay"===r?'<section class="hr-panel"><div class="hr-toolbar"><span>薪酬金额还没有录入，这里不显示工资。绩效先用本月已留档的奋斗时长。</span><label class="hr-month">月份<input type="month" data-month value="'+a(o)+'" /></label></div><div class="hr-stats" data-pay-kpis></div><section class="hr-card hr-board-card" data-pay-teams></section><p class="hr-msg" data-msg></p></section>':"train"===r?'<section class="hr-panel"><div class="hr-card hr-board-card"><h3>培训发展</h3><div class="hr-empty">培训记录还没有录入。</div></div></section>':"org"===r?'<section class="hr-panel hr-home"><div class="hr-home-head"><div><h2>组织架构</h2><p>罗成管理运营部、技术部、人事部。其他部门在甄选打卡。编制和职级还没有录入。</p></div><span class="hr-link"><button type="button" class="hr-mini" data-act="staff-pick">导入</button><input type="file" accept=".csv,text/csv" data-staff-file hidden /><button type="button" class="hr-mini" data-act="org-export">导出</button><button type="button" class="hr-primary" data-act="org-new">新建部门</button></span></div><div data-org></div><p class="hr-msg" data-msg></p></section>':'<section class="hr-panel hr-home hr-staff"><div class="hr-home-head"><div><h2>员工管理</h2><p>管理入职、在职和离职。</p></div><span class="hr-link"><button type="button" class="hr-mini" data-act="staff-pick">批量导入</button><input type="file" accept=".xlsx,.csv" data-staff-file hidden /><button type="button" class="hr-mini" data-act="staff-template">下载模板</button><button type="button" class="hr-mini" data-act="staff-sync">从打卡带入</button><button type="button" class="hr-primary" data-act="staff-new">新增员工</button></span></div><div data-staff></div>'+staffFormMarkup()+'<p class="hr-msg" data-msg></p></section>',t.querySelector(".hr-body").innerHTML=c}function f(t){var e={staff:'<circle cx="8" cy="5.2" r="2.1"/><path d="M3.2 13.2c.6-2.3 2.4-3.4 4.8-3.4s4.2 1.1 4.8 3.4"/>',hired:'<path d="M8 3.2v6M5.6 7.2 8 9.6l2.4-2.4M3.4 12.8h9.2"/>',left:'<path d="M8 9.6V3.6M5.6 5.6 8 3.2l2.4 2.4M3.4 12.8h9.2"/>',lunch:'<path d="M3.8 7.2h8.4v1.3a4.2 4.2 0 0 1-8.4 0zM6.2 4.6V7M8 3.8V7M9.8 4.6V7"/>',cake:'<path d="M3.5 12.6h9V8h-9zM8 4.2v3.6M6.6 5.1c.4.7 2.4.7 2.8 0"/>'};return'<svg viewBox="0 0 16 16" aria-hidden="true">'+(e[t]||e.staff)+"</svg>"}function h(t){var e=Number(t)||0;return(e>0?"+":"")+e}function m(t){var n=window.XmUI,o={staff:"users",hired:"check",left:"close",lunch:"file",cake:"award"},i={staff:"blue",hired:"green",left:"orange",lunch:"orange",cake:"purple"};return n.StatCard({label:t.label,value:String(null==t.value?0:t.value),unit:t.unit||"",note:t.hint||"",trend:t.good?"up":"",tone:t.tone||i[t.icon]||"blue",icon:o[t.icon]||"chart"})}function g(t,e){var r=t||[];if(!r.length)return'<div class="hr-empty">这个范围还没有数据</div>';var n=r.map((function(t){return Number(t[e])||0})),o=Math.max.apply(null,n.concat([1])),i=n.map((function(t,e){return[1===n.length?32:32+e/(n.length-1)*600,198-t/o*182]})),l=i.map((function(t){return t[0].toFixed(1)+","+t[1].toFixed(1)})).join(" "),d=i[i.length-1],s=r[r.length-1],c="rate"===e?s.rate+"%":String(s[e]||0),u=i[0][0].toFixed(1)+",198 "+l+" "+d[0].toFixed(1)+",198",p=[0,.5,1].map((function(t){var e=(198-182*t).toFixed(1),a=0===t?"0":1===t?String(Math.round(o)):"";return'<line x1="32" y1="'+e+'" x2="632" y2="'+e+'" stroke="#eef2f6"/>'+(a?'<text x="2" y="'+(Number(e)+4)+'" font-size="11" fill="#98a2b3">'+a+"</text>":"")})).join(""),f=Math.max(32,Math.min(540,d[0]-48)),h=Math.max(2,d[1]-40);return'<svg class="hr-line" viewBox="0 0 640 220" role="img">'+p+'<polygon points="'+u+'" fill="rgba(47,107,255,.14)"/><polyline points="'+l+'" fill="none" stroke="#2f6bff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="'+d[0].toFixed(1)+'" cy="'+d[1].toFixed(1)+'" r="4" fill="#fff" stroke="#2f6bff" stroke-width="2"/><rect x="'+f.toFixed(1)+'" y="'+h.toFixed(1)+'" width="92" height="30" rx="8" fill="#fff" stroke="#e7edf5"/><text x="'+(f+8).toFixed(1)+'" y="'+(h+13).toFixed(1)+'" font-size="11" fill="#98a2b3">'+a(String(s.date||"").slice(5))+'</text><text x="'+(f+8).toFixed(1)+'" y="'+(h+25).toFixed(1)+'" font-size="12" font-weight="700" fill="#2f6bff">'+a(c)+'</text><text x="32" y="216" font-size="11" fill="#98a2b3">'+a(String(r[0].date||"").slice(5))+'</text><text x="632" y="216" text-anchor="end" font-size="11" fill="#98a2b3">'+a(String(s.date||"").slice(5))+"</text></svg>"}var b=["#2f6bff","#22c55e","#f5a524","#8b5cf6","#22c3ee","#f43f8a","#94a3b8"];function v(t,e){var r=t.reduce((function(t,e){return t+(Number(e.count)||0)}),0)||1,n=2*Math.PI*52,o=0;return'<svg class="hr-donut" viewBox="0 0 140 140">'+t.map((function(t,e){var a=(Number(t.count)||0)/r*n,i='<circle cx="70" cy="70" r="52" fill="none" stroke="'+(t.color||b[e%b.length])+'" stroke-width="16" stroke-linecap="butt" stroke-dasharray="'+a.toFixed(2)+" "+(n-a).toFixed(2)+'" stroke-dashoffset="'+(-o).toFixed(2)+'" transform="rotate(-90 70 70)"/>';return o+=a,i})).join("")+'<text x="70" y="66" text-anchor="middle" font-size="12" fill="#98a2b3">'+a(e.label)+'</text><text x="70" y="90" text-anchor="middle" font-size="26" font-weight="700" fill="#1d2939">'+a(e.value)+"</text></svg>"}function x(t){var e=t.reduce((function(t,e){return t+(Number(e.count)||0)}),0)||1;return'<ul class="hr-legend">'+t.map((function(t,r){var n=null!=t.ratio?t.ratio:Math.round((Number(t.count)||0)/e*1e3)/10;return'<li><i class="hr-dot" style="background:'+(t.color||b[r%b.length])+'"></i><span>'+a(t.name||t.label)+"</span><b>"+a(t.count||0)+"</b><em>"+a(n)+"%</em></li>"})).join("")+"</ul>"}
+!function(){var t=[{id:"attendance",label: "数据看板"},{id:"overtime",label: "奋斗时长"},{id:"recruit",label: "招聘管理"},{id:"staff",label: "员工管理"},{id:"clock",label: "考勤管理"},{id:"org",label: "组织架构"}],e=["男","女"];function a(t){return String(null==t?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}function r(){var t=new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date),e={};return t.forEach((function(t){e[t.type]=t.value})),e.year+"-"+e.month+"-"+e.day}function n(t,e){return t.map((function(t){return'<option value="'+a(t)+'"'+(t===e?"selected":"")+">"+a(t)+"</option>"})).join("")}function o(t,e){var a=e||{},r={Accept:"application/json"};return a.body&&(r["Content-Type"]="application/json"),fetch(t,{method:a.method||"GET",credentials:"same-origin",headers:r,body:a.body?JSON.stringify(a.body):void 0}).then((function(t){return t.json().catch((function(){return{}})).then((function(e){if(!t.ok||!1===e.ok){var a=new Error(e&&e.error||"读取失败");throw a.status=t.status,a}return e||{}}))}))}function l(t,e){return'<div class="hr-card hr-table-wrap" data-list><table class="hr-table"><thead><tr>'+t.map((function(t){return"<th>"+a(t)+"</th>"})).join("")+"</tr></thead><tbody>"+e+"</tbody></table></div>"}function d(t,e){return'<tr><td colspan="'+t+'"><div class="hr-empty">'+a(e)+"</div></td></tr>"}function s(t,e,r){return'<label class="hr-field '+(r||"")+'">'+a(t)+e+"</label>"}function c(t,e,a){var r=t.querySelector("[data-list]");r&&(r.outerHTML=l(e,a))}function u(t,e,a){if(!a&&(e==="已保存"||e==="已调整部门")&&window.XmSaveFeedback)window.XmSaveFeedback.saved();var r=t.querySelector("[data-msg]");r&&(r.textContent=e||"",r.classList.toggle("is-error",!!a))}function p(t,r,o,i){stopOrgConnections(t);stopRecruitTrend(t);var c;a("钉钉是来源，这里只显示已经拉下来的记录。没有就空着。"),a(o),t.querySelector("[data-dashboard-header]").innerHTML="attendance"===r?dashboardHeaderMarkup():"",c="attendance"===r?dashboardMarkup():"overtime"===r?effortMarkup(o):"recruit"===r?recruitMarkup(i):"clock"===r?'<section class="hr-panel hr-home hr-clock"><div class="hr-home-head"><div><h2>考勤管理</h2><p>查看近期出勤、待处理事项和已留档的请假记录。</p></div><span class="hr-link hr-clock-head"><select disabled><option>甄选</option></select><button type="button" class="hr-primary" data-act="clock-export">导出报表</button></span></div><div data-clock></div><p class="hr-msg" data-msg></p></section>':"pay"===r?'<section class="hr-panel"><div class="hr-toolbar"><span>薪酬金额还没有录入，这里不显示工资。绩效先用本月已留档的奋斗时长。</span><label class="hr-month">月份<input type="month" data-month value="'+a(o)+'" /></label></div><div class="hr-stats" data-pay-kpis></div><section class="hr-card hr-board-card" data-pay-teams></section><p class="hr-msg" data-msg></p></section>':"train"===r?'<section class="hr-panel"><div class="hr-card hr-board-card"><h3>培训发展</h3><div class="hr-empty">培训记录还没有录入。</div></div></section>':"org"===r?'<section class="hr-panel hr-home"><div class="hr-home-head"><div><h2>组织架构</h2><p>罗成管理运营部、技术部、人事部。其他部门在甄选打卡。编制和职级还没有录入。</p></div><span class="hr-link"><button type="button" class="hr-mini" data-act="staff-pick">导入</button><input type="file" accept=".csv,text/csv" data-staff-file hidden /><button type="button" class="hr-mini" data-act="org-export">导出</button><button type="button" class="hr-primary" data-act="org-new">新建部门</button></span></div><div data-org></div><p class="hr-msg" data-msg></p></section>':'<section class="hr-panel hr-home hr-staff"><div class="hr-home-head"><div><h2>员工管理</h2><p>管理入职、在职和离职。</p></div><span class="hr-link"><button type="button" class="hr-mini" data-act="staff-pick">批量导入</button><input type="file" accept=".xlsx,.csv" data-staff-file hidden /><button type="button" class="hr-mini" data-act="staff-template">下载模板</button><button type="button" class="hr-mini" data-act="staff-sync">从打卡带入</button><button type="button" class="hr-primary" data-act="staff-new">新增员工</button></span></div><div data-staff></div>'+staffFormMarkup()+'<p class="hr-msg" data-msg></p></section>',t.querySelector(".hr-body").innerHTML=c}function f(t){var e={staff:'<circle cx="8" cy="5.2" r="2.1"/><path d="M3.2 13.2c.6-2.3 2.4-3.4 4.8-3.4s4.2 1.1 4.8 3.4"/>',hired:'<path d="M8 3.2v6M5.6 7.2 8 9.6l2.4-2.4M3.4 12.8h9.2"/>',left:'<path d="M8 9.6V3.6M5.6 5.6 8 3.2l2.4 2.4M3.4 12.8h9.2"/>',lunch:'<path d="M3.8 7.2h8.4v1.3a4.2 4.2 0 0 1-8.4 0zM6.2 4.6V7M8 3.8V7M9.8 4.6V7"/>',cake:'<path d="M3.5 12.6h9V8h-9zM8 4.2v3.6M6.6 5.1c.4.7 2.4.7 2.8 0"/>'};return'<svg viewBox="0 0 16 16" aria-hidden="true">'+(e[t]||e.staff)+"</svg>"}function h(t){var e=Number(t)||0;return(e>0?"+":"")+e}function m(t){var n=window.XmUI,o={staff:"users",hired:"check",left:"close",lunch:"file",cake:"award"},i={staff:"blue",hired:"green",left:"orange",lunch:"orange",cake:"purple"};return n.StatCard({label:t.label,value:String(null==t.value?0:t.value),unit:t.unit||"",note:t.hint||"",trend:t.good?"up":"",tone:t.tone||i[t.icon]||"blue",icon:o[t.icon]||"chart"})}function g(t,e){var r=t||[];if(!r.length)return'<div class="hr-empty">这个范围还没有数据</div>';var n=r.map((function(t){return Number(t[e])||0})),o=Math.max.apply(null,n.concat([1])),i=n.map((function(t,e){return[1===n.length?32:32+e/(n.length-1)*600,198-t/o*182]})),l=i.map((function(t){return t[0].toFixed(1)+","+t[1].toFixed(1)})).join(" "),d=i[i.length-1],s=r[r.length-1],c="rate"===e?s.rate+"%":String(s[e]||0),u=i[0][0].toFixed(1)+",198 "+l+" "+d[0].toFixed(1)+",198",p=[0,.5,1].map((function(t){var e=(198-182*t).toFixed(1),a=0===t?"0":1===t?String(Math.round(o)):"";return'<line x1="32" y1="'+e+'" x2="632" y2="'+e+'" stroke="#eef2f6"/>'+(a?'<text x="2" y="'+(Number(e)+4)+'" font-size="11" fill="#98a2b3">'+a+"</text>":"")})).join(""),f=Math.max(32,Math.min(540,d[0]-48)),h=Math.max(2,d[1]-40);return'<svg class="hr-line" viewBox="0 0 640 220" role="img">'+p+'<polygon points="'+u+'" fill="rgba(47,107,255,.14)"/><polyline points="'+l+'" fill="none" stroke="#2f6bff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="'+d[0].toFixed(1)+'" cy="'+d[1].toFixed(1)+'" r="4" fill="#fff" stroke="#2f6bff" stroke-width="2"/><rect x="'+f.toFixed(1)+'" y="'+h.toFixed(1)+'" width="92" height="30" rx="8" fill="#fff" stroke="#e7edf5"/><text x="'+(f+8).toFixed(1)+'" y="'+(h+13).toFixed(1)+'" font-size="11" fill="#98a2b3">'+a(String(s.date||"").slice(5))+'</text><text x="'+(f+8).toFixed(1)+'" y="'+(h+25).toFixed(1)+'" font-size="12" font-weight="700" fill="#2f6bff">'+a(c)+'</text><text x="32" y="216" font-size="11" fill="#98a2b3">'+a(String(r[0].date||"").slice(5))+'</text><text x="632" y="216" text-anchor="end" font-size="11" fill="#98a2b3">'+a(String(s.date||"").slice(5))+"</text></svg>"}var b=["#2f6bff","#22c55e","#f5a524","#8b5cf6","#22c3ee","#f43f8a","#94a3b8"];function v(t,e){var r=t.reduce((function(t,e){return t+(Number(e.count)||0)}),0)||1,n=2*Math.PI*52,o=0;return'<svg class="hr-donut" viewBox="0 0 140 140">'+t.map((function(t,e){var a=(Number(t.count)||0)/r*n,i='<circle cx="70" cy="70" r="52" fill="none" stroke="'+(t.color||b[e%b.length])+'" stroke-width="16" stroke-linecap="butt" stroke-dasharray="'+a.toFixed(2)+" "+(n-a).toFixed(2)+'" stroke-dashoffset="'+(-o).toFixed(2)+'" transform="rotate(-90 70 70)"/>';return o+=a,i})).join("")+'<text x="70" y="66" text-anchor="middle" font-size="12" fill="#98a2b3">'+a(e.label)+'</text><text x="70" y="90" text-anchor="middle" font-size="26" font-weight="700" fill="#1d2939">'+a(e.value)+"</text></svg>"}function x(t){var e=t.reduce((function(t,e){return t+(Number(e.count)||0)}),0)||1;return'<ul class="hr-legend">'+t.map((function(t,r){var n=null!=t.ratio?t.ratio:Math.round((Number(t.count)||0)/e*1e3)/10;return'<li><i class="hr-dot" style="background:'+(t.color||b[r%b.length])+'"></i><span>'+a(t.name||t.label)+"</span><b>"+a(t.count||0)+"</b><em>"+a(n)+"%</em></li>"})).join("")+"</ul>"}
   function dashboardHeaderMarkup() {
     return `
       <header class="hr-dashboard-head">
@@ -2000,7 +2000,11 @@ function applyHrSearch(root, state, input) {
     renderClockLeave(root, clockView(root, state.view));
     return;
   }
-  const field = ["data-staff-search", "data-recruit-q", "data-org-q", "data-org-person", "data-clock-q"].find((name) => input.hasAttribute(name));
+  if (state.tab === "recruit" && input.hasAttribute("data-recruit-search")) {
+    if (state.view.pending) recruitPendingRows(input.closest(".hr-recruit"), state.view);
+    return;
+  }
+  const field = ["data-staff-search", "data-org-q", "data-org-person", "data-clock-q"].find((name) => input.hasAttribute(name));
   if (!field) return;
   const focused = document.activeElement === input;
   const start = input.selectionStart;
@@ -2010,9 +2014,6 @@ function applyHrSearch(root, state, input) {
   if (field === "data-staff-search") {
     root.setAttribute("data-staff-page", "1");
     S(root, state.view);
-  } else if (field === "data-recruit-q") {
-    root.setAttribute("data-recruit-page", "1");
-    T(root, state.view);
   } else if (field === "data-clock-q") {
     if ((root.getAttribute(field) || "") === input.value) return;
     root.setAttribute(field, input.value);
@@ -2338,7 +2339,1316 @@ function mountOrgConnections(root, chart) {
  orgConnectionObservers.set(root, observer);
 }
 
-function C(t,e){var n=t.querySelector("[data-org]");if(!n)return;var o=E(t,e),i="";document.activeElement&&document.activeElement.hasAttribute&&document.activeElement.hasAttribute("data-org-person")&&(i="data-org-person");var s=r().slice(0,7),c=o.active.filter(function(t){return 0===String(t.joinedOn||"").indexOf(s)}).length,u=[["#e8f1ff","#2f6bff","people"],["#e9fbf1","#16a34a","dept"],["#f3e8ff","#8b5cf6","bag"],["#fff6e8","#f5a524","stack"],["#fff1f0","#f04438","gap"]],p=[["在职人数",o.total+" 人","本月入职 "+c+" 人"],["部门数量","3","运营部、技术部、人事部"],["岗位数量",String(o.posNames.length),o.posNames.join("、")],["编制总数","未录入","还没有编制"],["缺编岗位","未录入","还没有编制"]],m=["#2f6bff","#16a34a","#8b5cf6","#0891b2","#f5a524"],x=o.rows.length?o.rows.map(function(t,e){var r="离职"===t.status?"hr-pill hr-pill-off":"hr-pill hr-pill-ok";return'<tr><td><i class="hr-org-av" style="background:'+u[e%u.length][0]+";color:"+m[e%m.length]+'">'+a(String(t.name||"").slice(0,1))+"</i>"+a(t.name)+"</td><td>"+a(t.jobNumber)+"</td><td>"+a(t.position)+"</td><td>"+a(t.department)+"</td><td>"+a(t.joinedOn)+'</td><td><span class="'+r+'">'+a(t.status)+'</span></td></tr>'}).join(""):d(6,"没有匹配的人员");if(n.innerHTML='<div class="hr-org-box"><div class="hr-home-kpis">'+p.map(function(t,e){var r=u[e],n=String(t[1]),o=/^(\d+) 人$/.test(n)?n.replace(" 人","<small>人</small>"):a(n);return'<article class="hr-home-kpi"><i class="hr-home-icon" style="background:'+r[0]+";color:"+r[1]+'">'+O(r[2])+'</i><div class="hr-home-kpi-main"><span>'+t[0]+"</span><b>"+o+"</b><em>"+a(t[2])+"</em></div></article>"}).join("")+'</div><div class="hr-org-main"><div class="hr-org-tabs">'+[["chart","组织架构图"],["info","组织信息"],["quota","编制分析"],["report","汇报关系"]].map(function(t){return'<button type="button" data-org-view="'+t[0]+'" aria-selected="'+(o.view===t[0])+'">'+t[1]+"</button>"}).join("")+'</div>'+o.main+'</div><section class="hr-org-members"><div class="hr-org-member-head"><h3>部门成员（'+a(o.label)+'）</h3><button type="button" class="hr-primary" data-act="org-add">添加成员</button></div><div class="hr-org-filters"><input data-org-person placeholder="搜索员工姓名 / 工号" value="'+a(o.personQ)+'" /><select data-org-status><option value="在职"'+( "在职"===o.status?" selected":"")+'>在职状态：在职</option><option value="离职"'+( "离职"===o.status?" selected":"")+'>在职状态：离职</option><option value=""'+( ""===o.status?" selected":"")+'>在职状态：全部</option></select><select data-org-pos><option value="">岗位：全部</option>'+o.posNames.map(function(t){return'<option value="'+t+'"'+(o.pos===t?" selected":"")+">"+t+"</option>"}).join("")+"</select></div>"+l(["姓名","工号","岗位","所属部门","入职日期","状态"],x).replace("hr-card ","")+"</section></div>",mountOrgConnections(t,n.querySelector(".hr-org-main > .hr-org-chart")),i){var y=n.querySelector("["+i+"]");y&&(y.focus(),y.setSelectionRange&&y.setSelectionRange(y.value.length,y.value.length))}}var recruitPending=null,recruitFill=function(t,e){recruitPending=[t,e]},T=recruitFill;(function(){try{var e=Uint8Array.from(atob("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"),function(c){return c.charCodeAt(0)});new Response(new Blob([e]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text().then(function(n){recruitFill=T=new Function("r","m","h","a","g","l","d","A","return "+n)(r,m,h,a,g,l,d,A);recruitPending&&recruitFill(recruitPending[0],recruitPending[1])})}catch(e){}})();
+function C(t,e){var n=t.querySelector("[data-org]");if(!n)return;var o=E(t,e),i="";document.activeElement&&document.activeElement.hasAttribute&&document.activeElement.hasAttribute("data-org-person")&&(i="data-org-person");var s=r().slice(0,7),c=o.active.filter(function(t){return 0===String(t.joinedOn||"").indexOf(s)}).length,u=[["#e8f1ff","#2f6bff","people"],["#e9fbf1","#16a34a","dept"],["#f3e8ff","#8b5cf6","bag"],["#fff6e8","#f5a524","stack"],["#fff1f0","#f04438","gap"]],p=[["在职人数",o.total+" 人","本月入职 "+c+" 人"],["部门数量","3","运营部、技术部、人事部"],["岗位数量",String(o.posNames.length),o.posNames.join("、")],["编制总数","未录入","还没有编制"],["缺编岗位","未录入","还没有编制"]],m=["#2f6bff","#16a34a","#8b5cf6","#0891b2","#f5a524"],x=o.rows.length?o.rows.map(function(t,e){var r="离职"===t.status?"hr-pill hr-pill-off":"hr-pill hr-pill-ok";return'<tr><td><i class="hr-org-av" style="background:'+u[e%u.length][0]+";color:"+m[e%m.length]+'">'+a(String(t.name||"").slice(0,1))+"</i>"+a(t.name)+"</td><td>"+a(t.jobNumber)+"</td><td>"+a(t.position)+"</td><td>"+a(t.department)+"</td><td>"+a(t.joinedOn)+'</td><td><span class="'+r+'">'+a(t.status)+'</span></td></tr>'}).join(""):d(6,"没有匹配的人员");if(n.innerHTML='<div class="hr-org-box"><div class="hr-home-kpis">'+p.map(function(t,e){var r=u[e],n=String(t[1]),o=/^(\d+) 人$/.test(n)?n.replace(" 人","<small>人</small>"):a(n);return'<article class="hr-home-kpi"><i class="hr-home-icon" style="background:'+r[0]+";color:"+r[1]+'">'+O(r[2])+'</i><div class="hr-home-kpi-main"><span>'+t[0]+"</span><b>"+o+"</b><em>"+a(t[2])+"</em></div></article>"}).join("")+'</div><div class="hr-org-main"><div class="hr-org-tabs">'+[["chart","组织架构图"],["info","组织信息"],["quota","编制分析"],["report","汇报关系"]].map(function(t){return'<button type="button" data-org-view="'+t[0]+'" aria-selected="'+(o.view===t[0])+'">'+t[1]+"</button>"}).join("")+'</div>'+o.main+'</div><section class="hr-org-members"><div class="hr-org-member-head"><h3>部门成员（'+a(o.label)+'）</h3><button type="button" class="hr-primary" data-act="org-add">添加成员</button></div><div class="hr-org-filters"><input data-org-person placeholder="搜索员工姓名 / 工号" value="'+a(o.personQ)+'" /><select data-org-status><option value="在职"'+( "在职"===o.status?" selected":"")+'>在职状态：在职</option><option value="离职"'+( "离职"===o.status?" selected":"")+'>在职状态：离职</option><option value=""'+( ""===o.status?" selected":"")+'>在职状态：全部</option></select><select data-org-pos><option value="">岗位：全部</option>'+o.posNames.map(function(t){return'<option value="'+t+'"'+(o.pos===t?" selected":"")+">"+t+"</option>"}).join("")+"</select></div>"+l(["姓名","工号","岗位","所属部门","入职日期","状态"],x).replace("hr-card ","")+"</section></div>",mountOrgConnections(t,n.querySelector(".hr-org-main > .hr-org-chart")),i){var y=n.querySelector("["+i+"]");y&&(y.focus(),y.setSelectionRange&&y.setSelectionRange(y.value.length,y.value.length))}}
+
+const recruitSections = [
+  { key: "demand", title: "招聘需求", unit: "人待招" },
+  { key: "interview", title: "今日面试", unit: "场" },
+  { key: "pending", title: "待入职", unit: "人" }
+];
+const recruitFields = [
+  ["gender", "性别"], ["position", "应聘职位"], ["expectedJoin", "预计入职时间"], ["phone", "联系电话"],
+  ["hometown", "籍贯"], ["education", "学历"], ["channel", "渠道"], ["inviter", "邀约人"]
+];
+const recruitMonthlyItems = [
+  { key: "demands", label: "需求", unit: "人", icon: "file" },
+  { key: "interviews", label: "面试", unit: "场", icon: "users" },
+  { key: "joined", label: "入职", unit: "人", icon: "check" }
+];
+const recruitTrendSeries = [
+  { key: "demands", label: "需求人数", unit: "人" },
+  { key: "interviews", label: "面试场次", unit: "场" },
+  { key: "joined", label: "入职人数", unit: "人" }
+];
+const recruitTrendCharts = new WeakMap();
+const recruitAnimations = new WeakMap();
+const recruitReduceMotion = typeof window === "undefined" ? null : window.matchMedia?.("(prefers-reduced-motion: reduce)");
+const recruitRingEdge = ["50% -5%", "105% -5%", "105% 50%", "105% 105%", "50% 105%", "-5% 105%", "-5% 50%", "-5% -5%", "50% -5%"];
+const recruitChartMotion = {
+  trend: { duration: 1250, frames: [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0)" }] },
+  ring: { duration: 1350, frames: recruitRingEdge.map((edge, step) => ({
+    clipPath: "polygon(50% 50%, " + recruitRingEdge.map((point, index) => index <= step ? point : edge).join(", ") + ")"
+  })) },
+  value: {
+    duration: 420, easing: "cubic-bezier(.32,.08,.55,1)",
+    frames: [{ opacity: .5, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]
+  }
+};
+
+function recruitDateLabel(day, options) {
+  return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", ...options })
+    .format(new Date(day + "T12:00:00+08:00"));
+}
+
+function recruitMarkup(today) {
+  return `
+    <section class="hr-recruit">
+      <header class="hr-recruit-head">
+        <h2>招聘管理</h2>
+        <label class="hr-recruit-date hr-recruit-month-picker">统计月份
+          <input type="month" data-recruit-month value="${a(today.slice(0, 7))}" required />
+        </label>
+      </header>
+      <section class="hr-recruit-monthly" data-recruit-monthly aria-label="月度招聘统计" aria-busy="true">
+        ${recruitMonthlyItems.map(({ key, label, unit, icon }) => `
+          <button type="button" class="hr-recruit-month-stat" data-recruit-month-stat="${key}" aria-haspopup="dialog" disabled>
+            <span class="hr-recruit-month-icon">${window.XmUI.icon(icon)}</span>
+            <span class="hr-recruit-month-copy">
+              <span data-recruit-month-label>本月${label}</span>
+              <span class="hr-recruit-month-value"><strong data-recruit-motion="value">—</strong> <span>${unit}</span></span>
+            </span>
+            <span class="hr-recruit-month-detail">查看明细</span>
+          </button>`).join("")}
+        <p class="hr-recruit-month-error" data-recruit-month-error hidden>
+          月度统计暂时读不到 <button type="button" class="hr-recruit-link" data-recruit-month-retry>重新加载</button>
+        </p>
+      </section>
+      ${recruitInsightsMarkup()}
+      <div class="hr-recruit-board" data-recruit aria-busy="true">
+        <div class="hr-recruit-board-bar">
+          <div class="hr-recruit-tabs" role="group" aria-label="招聘管理板块">
+            ${recruitSections.map(({ key, title, unit }) => `
+              <button type="button" class="hr-recruit-tab" id="hr-recruit-tab-${key}" data-recruit-section="${key}" aria-pressed="${key === "interview"}" aria-controls="hr-recruit-report-${key}">
+                <span>${title}</span><span class="hr-recruit-count"><strong data-recruit-count>—</strong><span>${unit}</span></span>
+              </button>`).join("")}
+          </div>
+          <div class="hr-recruit-view-tools">
+            <div class="hr-recruit-controls" data-recruit-section-tools="interview">
+              <label class="hr-recruit-date">面试日期 <input type="date" data-recruit-date value="${a(today)}" required /></label>
+              <button type="button" class="hr-recruit-button is-primary" data-recruit-open="interview">安排面试</button>
+            </div>
+            <div class="hr-recruit-controls" data-recruit-section-tools="pending" hidden>
+              <label class="hr-recruit-search">${window.XmUI.icon("search")}
+                <input type="search" data-recruit-search aria-label="搜索待入职人员" placeholder="搜索姓名、职位或电话" autocomplete="off" />
+              </label>
+              <button type="button" class="hr-recruit-button is-primary" data-recruit-open="pending">登记待入职</button>
+            </div>
+            <div class="hr-recruit-controls" data-recruit-section-tools="demand" hidden>
+              <button type="button" class="hr-recruit-button is-primary" data-recruit-open="demand" hidden>填报招聘需求</button>
+            </div>
+          </div>
+        </div>
+        <div class="hr-recruit-feedback">
+          <p class="hr-recruit-message" data-msg role="status"></p>
+          <button type="button" class="hr-recruit-link" data-recruit-followup hidden></button>
+        </div>
+        <section class="hr-recruit-report" id="hr-recruit-report-interview" aria-labelledby="hr-recruit-tab-interview">
+          <div class="hr-recruit-daily-bar">
+            <h3 data-recruit-interview-title>面试情况</h3>
+            <dl class="hr-recruit-metrics" data-recruit-metrics></dl>
+          </div>
+          <div data-recruit-results="interview"><p class="hr-recruit-loading">正在读取…</p></div>
+        </section>
+        <section class="hr-recruit-report" id="hr-recruit-report-pending" aria-labelledby="hr-recruit-tab-pending" hidden>
+          <div data-recruit-results="pending"><p class="hr-recruit-loading">正在读取…</p></div>
+        </section>
+        <section class="hr-recruit-report" id="hr-recruit-report-demand" aria-labelledby="hr-recruit-tab-demand" hidden>
+          <div data-recruit-results="demand"><p class="hr-recruit-loading">正在读取…</p></div>
+        </section>
+      </div>
+      <dialog class="hr-recruit-dialog" data-recruit-dialog aria-labelledby="hr-recruit-dialog-title"></dialog>
+    </section>`;
+}
+
+function recruitEmpty(icon, title, description) {
+  return window.XmUI.EmptyState({ icon, title, description });
+}
+
+function recruitTable(label, columns, rows, { demand = false } = {}) {
+  return `<div class="hr-recruit-table-wrap" tabindex="0" role="region" aria-label="${a(label)}">
+    <table class="hr-recruit-table${demand ? " is-demand" : ""}">
+      <thead><tr>${columns.map((column) => `<th scope="col">${a(column)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table>
+  </div>`;
+}
+
+function recruitCell(value) {
+  return value ? a(value) : '<span class="hr-recruit-muted">—</span>';
+}
+
+function recruitRowAction(kind, record) {
+  return `<button type="button" class="hr-recruit-link" data-recruit-edit="${kind}" data-id="${a(record.id)}"
+    aria-label="编辑 ${a(record.name || record.candidateName)}">编辑</button>`;
+}
+
+function recruitPendingRows(panel, { pending, demands }) {
+  const input = panel.querySelector("[data-recruit-search]");
+  const query = input.value.trim().toLowerCase();
+  const visible = pending.filter((person) =>
+    [person.name, person.position, person.phone].some((value) => String(value || "").toLowerCase().includes(query))
+  );
+  const demandNames = new Map(demands.map((demand) => [demand.id, demand.department + " · " + demand.position]));
+  const fields = [...recruitFields, ["note", "备注"], ["detail", "情况说明"]];
+  panel.querySelector('[data-recruit-results="pending"]').innerHTML = visible.length
+    ? recruitTable("待入职明细", ["序号", "姓名", ...fields.map(([, label]) => label), "对应招聘需求", "操作"],
+      visible.map((person, index) => [
+        index + 1, `<strong>${a(person.name)}</strong>`, ...fields.map(([key]) => recruitCell(person[key])),
+        recruitCell(demandNames.get(person.demandId)),
+        `<span class="hr-recruit-row-actions">${recruitRowAction("pending", person)}
+          <button type="button" class="hr-recruit-link" data-recruit-enroll="${a(person.id)}"
+            aria-label="登记入职 ${a(person.name)}">登记入职</button></span>`
+      ]))
+    : query ? recruitEmpty("search", "没有匹配的人员", "试试姓名、职位或电话") :
+      recruitEmpty("check", "暂无待入职人员", "登记后可在这里办理入职");
+}
+
+function showRecruitSection(panel, key) {
+  for (const button of panel.querySelectorAll("[data-recruit-section]")) {
+    const selected = button.dataset.recruitSection === key;
+    button.setAttribute("aria-pressed", String(selected));
+    panel.querySelector("#" + button.getAttribute("aria-controls")).hidden = !selected;
+  }
+  for (const tools of panel.querySelectorAll("[data-recruit-section-tools]")) {
+    tools.hidden = tools.dataset.recruitSectionTools !== key;
+  }
+}
+
+function recruitInterviewTable(label, interviews, monthly = false) {
+  const columns = ["序号", "姓名", ...recruitFields.map(([, field]) => field), monthly ? "面试日期及时间" : "面试时间", "面试结果", "通知结果"];
+  if (!monthly) columns.push("操作");
+  return recruitTable(label, columns, interviews.map((item, index) => {
+    const status = item.result || "待定";
+    const tone = ["通过", "待入职"].includes(status) ? "success" : status === "待定" ? "waiting" : "muted";
+    const time = monthly ? item.interviewAt.replace("T", " ").slice(0, 16) : item.interviewAt.slice(11, 16);
+    const row = [
+      index + 1, `<strong>${a(item.candidateName)}</strong>`, ...recruitFields.map(([key]) => recruitCell(item[key])),
+      `<time datetime="${a(item.interviewAt.replace(" ", "T"))}">${a(time)}</time><span class="hr-recruit-cell-sub">${a(item.attendance || "待确认")}</span>`,
+      `<span class="hr-recruit-status is-${tone}">${a(status)}</span>${item.note ? `<span class="hr-recruit-cell-sub">${a(item.note)}</span>` : ""}`,
+      recruitCell(item.notificationResult)
+    ];
+    if (!monthly) row.push(recruitRowAction("interview", item));
+    return row;
+  }));
+}
+
+function recruitInterviewRows(panel, interviews) {
+  const day = panel.querySelector("[data-recruit-date]").value || r();
+  const next = new Date(day + "T00:00:00Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  const tomorrow = next.toISOString().slice(0, 10);
+  const dayRows = interviews.filter((item) => item.interviewAt.slice(0, 10) === day);
+  const visits = dayRows.filter((item) => item.attendance === "已到访").length;
+  const bookings = interviews.filter((item) => item.interviewAt.slice(0, 10) === tomorrow).length;
+  const title = recruitDateLabel(day, { year: "numeric", month: "long", day: "numeric" }) + "面试情况";
+  panel.querySelector("[data-recruit-interview-title]").textContent = title;
+  panel.querySelector("[data-recruit-metrics]").innerHTML = `
+    <div><dt>到访面试人数</dt><dd><strong data-recruit-visits>${visits}</strong><span>人</span></dd></div>
+    <div><dt>次日面试预约 <small>${a(recruitDateLabel(tomorrow, { month: "long", day: "numeric" }))}</small></dt>
+      <dd><strong data-recruit-bookings>${bookings}</strong><span>场</span></dd></div>`;
+  panel.querySelector('[data-recruit-results="interview"]').innerHTML = dayRows.length
+    ? recruitInterviewTable(title, dayRows)
+    : recruitEmpty("users", "这一天暂无面试", "可选择其他日期或安排面试");
+}
+
+function renderRecruitDemand(panel, { demands, demandAuthor, demandError }) {
+  const count = panel.querySelector('[data-recruit-section="demand"] [data-recruit-count]');
+  const results = panel.querySelector('[data-recruit-results="demand"]');
+  panel.querySelector('[data-recruit-open="demand"]').hidden = !demandAuthor;
+  if (demandError) {
+    count.textContent = "—";
+    results.innerHTML = '<div class="hr-recruit-loading">招聘需求暂时读不到 <button type="button" class="hr-recruit-link" data-recruit-retry>重新加载</button></div>';
+    return;
+  }
+  count.textContent = demands.reduce((sum, demand) => sum + (demand.status === "招聘中" ? (demand.remainingCount ?? demand.headcount) : 0), 0);
+  results.innerHTML = demands.length ? recruitDemandTable(demands, demandAuthor) :
+    recruitEmpty("file", "暂无招聘需求", "由罗成、韩梦凯、沈子晗填报");
+}
+
+function recruitDemandTable(demands, demandAuthor = "") {
+  const columns = ["招聘岗位", "用人部门", "需求人数", "招聘进度", "期望到岗日期", "候选人条件", "用人要求", "填报人", "填报日期", "状态"];
+  if (demandAuthor) columns.push("操作");
+  const dateFormat = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit"
+  });
+  const ordered = demands.slice().sort((left, right) => Number(left.status === "已结束") - Number(right.status === "已结束") || right.id - left.id);
+  return recruitTable("招聘需求", columns, ordered.map((demand) => {
+    const { pendingCount = 0, joinedCount = 0, remainingCount = demand.headcount } = demand;
+    const status = demand.status === "已结束" ? demand.status :
+      joinedCount >= demand.headcount ? "已招满" : remainingCount === 0 ? "名额已满" : demand.status;
+    const statusTone = status === "已结束" ? "is-muted" : status === "已招满" ? "is-success" : "";
+    const criteria = [demand.genderRequirement, demand.localityRequirement, demand.graduationRequirement, demand.educationRequirement]
+      .filter((value) => value && value !== "不限");
+    const peopleButton = (kind, label, count) => `<button type="button" class="hr-recruit-progress-link"
+      data-recruit-demand-people="${kind}" data-id="${a(demand.id)}" aria-haspopup="dialog"
+      aria-label="查看 ${a(demand.department)} ${a(demand.position)} 的${label}人员，${count} 人">
+      ${label} <span data-demand-${kind}>${count}</span></button>`;
+    const row = [
+      `<strong>${a(demand.position)}</strong>`, recruitCell(demand.department), `${a(demand.headcount)} 人`,
+      `<div class="hr-recruit-demand-progress">
+        <strong>还需 <span data-demand-remaining>${remainingCount}</span> 人</strong>
+        <div class="hr-recruit-progress-links">${peopleButton("pending", "待入职", pendingCount)}
+          ${peopleButton("joined", "已入职", joinedCount)}</div>
+      </div>`,
+      recruitCell(demand.expectedOn),
+      criteria.length ? `<span class="hr-recruit-criteria">${criteria.map((value) => `<span>${a(value)}</span>`).join("")}</span>`
+        : '<span class="hr-recruit-muted">不限</span>',
+      recruitCell(demand.requirements), recruitCell(demand.createdBy),
+      recruitCell(demand.createdAt && dateFormat.format(new Date(demand.createdAt))),
+      `<span class="hr-recruit-status ${statusTone}">${a(status)}</span>`
+    ];
+    if (demandAuthor) row.push(demand.createdBy === demandAuthor
+      ? `<button type="button" class="hr-recruit-link" data-recruit-edit="demand" data-id="${a(demand.id)}" aria-label="编辑 ${a(demand.position)} 招聘需求">编辑</button>`
+      : recruitCell(""));
+    return row;
+  }), { demand: true });
+}
+
+function recruitInsightsMarkup() {
+  return `
+    <div class="hr-recruit-insights" data-recruit-insights aria-busy="true">
+      <section class="hr-recruit-insight" aria-labelledby="hr-recruit-trend-title">
+        <header class="hr-recruit-insight-head">
+          <h3 id="hr-recruit-trend-title">招聘趋势</h3>
+          <div class="hr-recruit-trend-modes" role="group" aria-label="趋势统计方式">
+            <button type="button" data-recruit-trend-mode="daily" aria-pressed="false">每日</button>
+            <button type="button" data-recruit-trend-mode="cumulative" aria-pressed="true">累计</button>
+          </div>
+        </header>
+        <div class="hr-recruit-trend-legend">${recruitTrendSeries.map(({ key, label }) =>
+          `<span><i class="hr-recruit-chart-dot is-${key}" aria-hidden="true"></i>${label}</span>`).join("")}</div>
+        <div class="hr-recruit-chart-frame" data-recruit-chart tabindex="-1" role="group"
+          aria-label="招聘趋势图，使用左右方向键查看每日数据">
+          <canvas data-recruit-chart-grid aria-hidden="true"></canvas>
+          <canvas data-recruit-motion="trend" aria-hidden="true"></canvas>
+          <p class="hr-recruit-chart-empty" data-recruit-chart-empty>正在读取趋势…</p>
+          <div class="hr-recruit-chart-tooltip" data-recruit-chart-tip hidden aria-hidden="true"></div>
+          <p class="hr-recruit-chart-reader" data-recruit-chart-reader role="status"></p>
+        </div>
+      </section>
+      <section class="hr-recruit-insight" aria-labelledby="hr-recruit-progress-title">
+        <header class="hr-recruit-insight-head">
+          <h3 id="hr-recruit-progress-title">需求进度</h3>
+          <span class="hr-recruit-insight-scope">招聘中</span>
+        </header>
+        <div class="hr-recruit-progress-body" data-recruit-progress>
+          <p class="hr-recruit-chart-empty">正在读取进度…</p>
+        </div>
+      </section>
+    </div>`;
+}
+
+function recruitTrendPoints(report, mode) {
+  const [year, month] = report.month.split("-").map(Number);
+  const totalDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const points = Array.from({ length: totalDays }, (_, index) => ({
+    date: report.month + "-" + String(index + 1).padStart(2, "0"), demands: 0, interviews: 0, joined: 0
+  }));
+  function add(date, key, amount) {
+    const day = Number(String(date).slice(8, 10));
+    if (String(date).startsWith(report.month) && points[day - 1]) points[day - 1][key] += amount;
+  }
+  report.demands.forEach((demand) => {
+    const stamp = Date.parse(demand.createdAt);
+    if (Number.isFinite(stamp)) add(new Date(stamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 10), "demands", demand.headcount);
+  });
+  report.interviews.forEach((interview) => add(interview.interviewAt, "interviews", 1));
+  report.joined.forEach((person) => add(person.joinedOn, "joined", 1));
+  const last = points.findLastIndex((point) => point.demands || point.interviews || point.joined);
+  if (last < 0) return [];
+  const today = r();
+  const days = today.startsWith(report.month) ? Math.max(2, last + 1, Number(today.slice(8))) : totalDays;
+  const visible = points.slice(0, days);
+  if (mode === "cumulative") {
+    const totals = { demands: 0, interviews: 0, joined: 0 };
+    for (const point of visible) {
+      for (const { key } of recruitTrendSeries) {
+        totals[key] += point[key];
+        point[key] = totals[key];
+      }
+    }
+  }
+  return visible;
+}
+
+function stopRecruitAnimation(mark) {
+  const playback = recruitAnimations.get(mark);
+  if (!playback) return;
+  playback.observer?.disconnect();
+  playback.animation.cancel();
+  recruitAnimations.delete(mark);
+}
+
+function playRecruitAnimation(mark) {
+  stopRecruitAnimation(mark);
+  if (recruitReduceMotion?.matches || !mark.animate || mark.hidden || mark.textContent === "—") return;
+  const { frames, duration, easing = "linear" } = recruitChartMotion[mark.dataset.recruitMotion];
+  const animation = mark.animate(frames, { duration, easing, fill: "backwards" });
+  const playback = { animation, observer: null };
+  recruitAnimations.set(mark, playback);
+  animation.onfinish = () => {
+    playback.observer?.disconnect();
+    if (recruitAnimations.get(mark) === playback) recruitAnimations.delete(mark);
+  };
+  if (!window.IntersectionObserver) return;
+  animation.pause();
+  animation.currentTime = 0;
+  playback.observer = new IntersectionObserver(([entry]) => {
+    if (recruitAnimations.get(mark) !== playback) return;
+    if (!mark.isConnected) {
+      stopRecruitAnimation(mark);
+      return;
+    }
+    if (!entry.isIntersecting || !entry.intersectionRect.width ||
+        entry.intersectionRect.height < Math.min(36, entry.boundingClientRect.height * .2)) return;
+    playback.observer.disconnect();
+    playback.observer = null;
+    if (recruitReduceMotion?.matches) stopRecruitAnimation(mark);
+    else animation.play();
+  }, { threshold: [0, .2] });
+  playback.observer.observe(mark.parentElement || mark);
+}
+
+function stopRecruitTrend(root) {
+  root.querySelectorAll("[data-recruit-motion]").forEach(stopRecruitAnimation);
+  const frame = root.querySelector("[data-recruit-chart]");
+  const chart = frame && recruitTrendCharts.get(frame);
+  if (chart) {
+    chart.resize.disconnect();
+    chart.appearance.disconnect();
+    recruitReduceMotion?.removeEventListener("change", chart.stopReducedMotion);
+  }
+}
+
+function getRecruitTrendChart(frame) {
+  const existing = recruitTrendCharts.get(frame);
+  if (existing) return existing;
+  const chart = {
+    frame, canvas: frame.querySelector('[data-recruit-motion="trend"]'), grid: frame.querySelector("[data-recruit-chart-grid]"),
+    tip: frame.querySelector("[data-recruit-chart-tip]"),
+    reader: frame.querySelector("[data-recruit-chart-reader]"), points: [], active: -1, mode: "cumulative"
+  };
+  const redraw = () => drawRecruitTrend(chart);
+  chart.resize = new ResizeObserver(redraw);
+  chart.resize.observe(frame);
+  const pane = frame.closest(".xm-pane");
+  let paneActive = pane?.classList.contains("is-active");
+  chart.appearance = new MutationObserver(() => {
+    const nextActive = pane?.classList.contains("is-active");
+    if (nextActive !== paneActive) {
+      paneActive = nextActive;
+      frame.closest(".hr-recruit")?.querySelectorAll("[data-recruit-motion]")
+        .forEach(paneActive ? playRecruitAnimation : stopRecruitAnimation);
+    }
+    redraw();
+  });
+  chart.appearance.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  if (pane) chart.appearance.observe(pane, { attributes: true, attributeFilter: ["class"] });
+  chart.stopReducedMotion = () => {
+    if (recruitReduceMotion?.matches) frame.closest(".hr-recruit")?.querySelectorAll("[data-recruit-motion]").forEach(stopRecruitAnimation);
+  };
+  recruitReduceMotion?.addEventListener("change", chart.stopReducedMotion);
+  const pointAtPointer = (event) => {
+    if (!chart.plot) return;
+    const offset = event.clientX - frame.getBoundingClientRect().left - chart.plot.left;
+    const index = Math.max(0, Math.min(chart.points.length - 1, Math.round(offset / chart.plot.width * (chart.points.length - 1))));
+    if (chart.active === index) return;
+    chart.active = index;
+    redraw();
+  };
+  frame.addEventListener("pointermove", pointAtPointer);
+  frame.addEventListener("pointerdown", pointAtPointer);
+  frame.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "touch") return;
+    chart.active = -1;
+    redraw();
+  });
+  frame.addEventListener("keydown", (event) => {
+    if (!chart.points.length || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const last = chart.points.length - 1;
+    if (event.key === "Home") chart.active = 0;
+    else if (event.key === "End") chart.active = last;
+    else if (chart.active < 0) chart.active = event.key === "ArrowLeft" ? last : 0;
+    else chart.active = Math.min(last, Math.max(0, chart.active + (event.key === "ArrowLeft" ? -1 : 1)));
+    redraw();
+  });
+  frame.addEventListener("blur", () => {
+    chart.active = -1;
+    redraw();
+  });
+  recruitTrendCharts.set(frame, chart);
+  return chart;
+}
+
+function drawRecruitTrend(chart) {
+  const { frame, canvas, grid, points, tip } = chart;
+  const width = Math.round(frame.clientWidth), height = Math.round(frame.clientHeight);
+  if (!points.length || width < 85 || height < 80) {
+    chart.plot = null;
+    tip.hidden = true;
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  const axes = grid.getContext("2d");
+  if (!ctx || !axes) return;
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
+  for (const surface of [canvas, grid]) {
+    if (surface.width === pixelWidth && surface.height === pixelHeight) continue;
+    surface.width = pixelWidth;
+    surface.height = pixelHeight;
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  axes.setTransform(ratio, 0, 0, ratio, 0, 0);
+  axes.clearRect(0, 0, width, height);
+  const style = getComputedStyle(frame);
+  const color = (name) => style.getPropertyValue(name).trim();
+  const maximum = Math.max(...points.flatMap((point) => recruitTrendSeries.map(({ key }) => point[key])));
+  const tick = Math.max(1, Math.ceil(maximum / 4));
+  const top = 10, bottom = height - 28;
+  const left = Math.max(30, String(tick * 4).length * 7 + 9);
+  const plotWidth = width - left - 14;
+  chart.plot = { left, width: plotWidth };
+  const x = (index) => left + index / Math.max(1, points.length - 1) * plotWidth;
+  const y = (value) => bottom - value / (tick * 4) * (bottom - top);
+  axes.font = "12px system-ui, sans-serif";
+  axes.textBaseline = "middle";
+  axes.fillStyle = color("--xm-muted");
+  axes.strokeStyle = color("--xm-line");
+  axes.lineWidth = 1;
+  for (let index = 0; index <= 4; index++) {
+    const position = y(index * tick);
+    axes.beginPath();
+    axes.moveTo(left, position);
+    axes.lineTo(width - 14, position);
+    axes.stroke();
+    axes.textAlign = "right";
+    axes.fillText(String(index * tick), left - 7, position);
+  }
+  axes.textAlign = "center";
+  const labels = Math.min(points.length, width < 450 ? 5 : 7);
+  for (let index = 0; index < labels; index++) {
+    const point = Math.round(index / Math.max(1, labels - 1) * (points.length - 1));
+    axes.fillText(Number(points[point].date.slice(8)) + "日", x(point), height - 10);
+  }
+  const trace = (key) => {
+    ctx.beginPath();
+    ctx.moveTo(x(0), y(points[0][key]));
+    for (let index = 1; index < points.length; index++) {
+      const start = x(index - 1), end = x(index), offset = (end - start) * .42;
+      ctx.bezierCurveTo(start + offset, y(points[index - 1][key]), end - offset, y(points[index][key]), end, y(points[index][key]));
+    }
+  };
+  trace("demands");
+  ctx.lineTo(x(points.length - 1), bottom);
+  ctx.lineTo(x(0), bottom);
+  ctx.closePath();
+  const fill = ctx.createLinearGradient(0, top, 0, bottom);
+  fill.addColorStop(0, color("--hr-recruit-chart-fill"));
+  fill.addColorStop(1, "transparent");
+  ctx.fillStyle = fill;
+  ctx.fill();
+  const active = chart.active;
+  if (active >= 0) {
+    const guide = x(active);
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = color("--xm-muted");
+    ctx.moveTo(guide, top);
+    ctx.lineTo(guide, bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  for (const { key } of recruitTrendSeries) {
+    const stroke = color("--hr-recruit-chart-" + key);
+    trace(key);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (active >= 0 || points.length <= 7) {
+      for (const [index, point] of points.entries()) {
+        if (points.length > 7 && index !== active) continue;
+        ctx.beginPath();
+        ctx.arc(x(index), y(point[key]), index === active ? 4 : 2.6, 0, Math.PI * 2);
+        ctx.fillStyle = stroke;
+        ctx.fill();
+        ctx.strokeStyle = color("--xm-card");
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+  }
+  tip.hidden = active < 0;
+  if (active >= 0) {
+    const point = points[active];
+    const date = recruitDateLabel(point.date, { month: "long", day: "numeric" });
+    tip.innerHTML = `<strong>${a(date)} · ${chart.mode === "daily" ? "当日" : "累计"}</strong>${recruitTrendSeries.map(({ key, label, unit }) =>
+      `<span><i class="hr-recruit-chart-dot is-${key}" aria-hidden="true"></i>${label}<b>${point[key]} ${unit}</b></span>`).join("")}`;
+    tip.style.left = Math.max(4, Math.min(x(active) + 12, width - tip.offsetWidth - 4)) + "px";
+    if (document.activeElement === frame) chart.reader.textContent =
+      date + "，" + recruitTrendSeries.map(({ key, label, unit }) => label + " " + point[key] + " " + unit).join("，");
+  }
+}
+
+function renderRecruitTrend(panel, report, error = false) {
+  const frame = panel.querySelector("[data-recruit-chart]");
+  const mode = panel.querySelector('[data-recruit-trend-mode][aria-pressed="true"]').dataset.recruitTrendMode;
+  const points = report ? recruitTrendPoints(report, mode) : [];
+  const empty = frame.querySelector("[data-recruit-chart-empty]");
+  const chart = getRecruitTrendChart(frame);
+  stopRecruitAnimation(chart.canvas);
+  empty.hidden = Boolean(points.length);
+  empty.textContent = report ? "这个月暂无招聘记录" : error ? "暂时读不到趋势" : "正在读取趋势…";
+  chart.canvas.hidden = !points.length;
+  chart.grid.hidden = !points.length;
+  chart.reader.textContent = "";
+  frame.tabIndex = points.length ? 0 : -1;
+  Object.assign(chart, { points, mode, active: -1 });
+  drawRecruitTrend(chart);
+  if (points.length) playRecruitAnimation(chart.canvas);
+}
+
+function renderRecruitInsights(panel, report, error = false) {
+  panel.querySelector("[data-recruit-insights]").setAttribute("aria-busy", String(!report && !error));
+  renderRecruitTrend(panel, report, error);
+  const progress = panel.querySelector("[data-recruit-progress]");
+  progress.querySelectorAll("[data-recruit-motion]").forEach(stopRecruitAnimation);
+  if (!report) {
+    progress.innerHTML = `<p class="hr-recruit-chart-empty">${error ? "暂时读不到进度" : "正在读取进度…"}</p>`;
+    return;
+  }
+  const totals = { planned: 0, joined: 0, pending: 0, remaining: 0 };
+  for (const demand of report.demands) {
+    if (demand.status !== "招聘中") continue;
+    totals.planned += demand.headcount;
+    totals.joined += demand.joinedCount || 0;
+    totals.pending += demand.pendingCount || 0;
+    totals.remaining += demand.remainingCount ?? demand.headcount;
+  }
+  const total = totals.joined + totals.pending + totals.remaining;
+  const joined = total ? totals.joined / total * 100 : 0;
+  const pending = total ? (totals.joined + totals.pending) / total * 100 : 0;
+  progress.innerHTML = `
+    <div class="hr-recruit-progress-ring" style="--joined:${joined}%;--pending:${pending}%">
+      ${total ? '<span class="hr-recruit-progress-arc" data-recruit-motion="ring" aria-hidden="true"></span>' : ""}
+      <div><strong>${totals.planned}</strong><span>计划人数</span></div>
+    </div>
+    <dl class="hr-recruit-progress-legend">${[["joined", "已入职", "joined"], ["pending", "待入职", "interviews"], ["remaining", "还需招聘", "demands"]]
+      .map(([key, label, tone]) => `<div><dt><i class="hr-recruit-chart-dot is-${tone}" aria-hidden="true"></i>${label}</dt>
+        <dd><strong>${totals[key]}</strong><span>人</span></dd></div>`).join("")}</dl>`;
+  if (total) playRecruitAnimation(progress.querySelector("[data-recruit-motion]"));
+}
+
+async function refreshRecruitMonthly(panel, state) {
+  const summary = panel.querySelector("[data-recruit-monthly]");
+  const picker = panel.querySelector("[data-recruit-month]");
+  const currentMonth = r().slice(0, 7);
+  const month = picker.value || currentMonth;
+  picker.value = month;
+  const ticket = Number(summary.dataset.ticket || 0) + 1;
+  summary.dataset.ticket = String(ticket);
+  const current = () => state.alive && panel.isConnected && summary.dataset.ticket === String(ticket);
+  const error = summary.querySelector("[data-recruit-month-error]");
+  const buttons = [...summary.querySelectorAll("[data-recruit-month-stat]")];
+  state.recruitMonthly = null;
+  renderRecruitInsights(panel, null);
+  summary.setAttribute("aria-busy", "true");
+  error.hidden = true;
+  buttons.forEach((button, index) => {
+    button.disabled = true;
+    const value = button.querySelector("strong");
+    stopRecruitAnimation(value);
+    value.textContent = "—";
+    button.querySelector("[data-recruit-month-label]").textContent =
+      (month === currentMonth ? "本月" : Number(month.slice(5)) + "月") + recruitMonthlyItems[index].label;
+  });
+  try {
+    const report = await o("/api/hr/recruit-monthly?month=" + encodeURIComponent(month));
+    if (!current()) return;
+    state.recruitMonthly = report;
+    renderRecruitInsights(panel, report);
+    const counts = {
+      demands: report.demands.reduce((sum, row) => sum + row.headcount, 0),
+      interviews: report.interviews.length,
+      joined: report.joined.length
+    };
+    buttons.forEach((button) => {
+      const value = button.querySelector("strong");
+      value.textContent = counts[button.dataset.recruitMonthStat];
+      playRecruitAnimation(value);
+      button.disabled = false;
+    });
+  } catch {
+    if (current()) {
+      error.hidden = false;
+      renderRecruitInsights(panel, null, true);
+    }
+  } finally {
+    if (current()) summary.setAttribute("aria-busy", "false");
+  }
+}
+
+function openRecruitMonthly(panel, report, kind) {
+  const dialog = panel.querySelector("[data-recruit-dialog]");
+  const { label } = recruitMonthlyItems.find((item) => item.key === kind);
+  const title = report.month.slice(0, 4) + "年" + Number(report.month.slice(5)) + "月 · " + label + "明细";
+  const rows = report[kind];
+  let content;
+  if (!rows.length) content = recruitEmpty("file", "这个月暂无" + label + "记录");
+  else if (kind === "demands") content = recruitDemandTable(rows);
+  else if (kind === "interviews") content = recruitInterviewTable(title, rows, true);
+  else content = recruitTable(title, ["姓名", "工号", "部门", "岗位", "实际入职日期", "操作"], rows.map((person) => [
+    `<strong>${a(person.name)}</strong>`, recruitCell(person.jobNumber), recruitCell(person.department),
+    recruitCell(person.position), recruitCell(person.joinedOn),
+    `<button type="button" class="hr-recruit-link" data-recruit-followup="profile" data-id="${a(person.id)}"
+      aria-label="查看 ${a(person.name)} 的员工档案">员工档案</button>`
+  ]));
+  const basis = { demands: "按填报日期", interviews: "按面试日期", joined: "按员工档案的实际入职日期" }[kind];
+  dialog.innerHTML = `
+    <header class="hr-recruit-dialog-head">
+      <h3 id="hr-recruit-dialog-title">${a(title)}</h3>
+      <button type="button" class="hr-recruit-close" data-recruit-close aria-label="关闭">${window.XmUI.icon("close")}</button>
+    </header>
+    <p class="hr-recruit-muted hr-recruit-month-basis">${basis}</p>
+    <div class="hr-recruit-month-content" data-kind="${kind}">${content}</div>`;
+  if (dialog.open) dialog.querySelector("[data-recruit-close]").focus();
+  else dialog.showModal();
+}
+
+async function openRecruitDemandPeople(panel, demand, kind) {
+  const dialog = panel.querySelector("[data-recruit-dialog]");
+  const pending = kind === "pending";
+  const label = pending ? "待入职" : "已入职";
+  const fromMonth = dialog.open && dialog.querySelector('.hr-recruit-month-content[data-kind="demands"], [data-recruit-demand-back]');
+  dialog.innerHTML = `
+    <header class="hr-recruit-dialog-head">
+      <h3 id="hr-recruit-dialog-title">${label}人员</h3>
+      <div class="hr-recruit-controls">
+        ${fromMonth ? '<button type="button" class="hr-recruit-button" data-recruit-demand-back>返回月度需求</button>' : ""}
+        <button type="button" class="hr-recruit-close" data-recruit-close aria-label="关闭">${window.XmUI.icon("close")}</button>
+      </div>
+    </header>
+    <p class="hr-recruit-muted hr-recruit-month-basis">${a(demand.department)} · ${a(demand.position)} · ${a(demand.createdBy)}填报</p>
+    <div class="hr-recruit-demand-roster" data-recruit-demand-results aria-busy="true">
+      <p class="hr-recruit-loading" role="status">正在读取人员…</p>
+    </div>`;
+  if (dialog.open) dialog.querySelector("[data-recruit-close]").focus();
+  else dialog.showModal();
+  const results = dialog.querySelector("[data-recruit-demand-results]");
+  const current = () => results.isConnected && dialog.open;
+  try {
+    const [recruitResponse, staffResponse] = await Promise.all([
+      o("/api/hr/recruits"), pending ? null : o("/api/hr/staff")
+    ]);
+    if (!current()) return;
+    const linked = (recruitResponse.recruits || []).filter((person) =>
+      person.demandId === demand.id && !person.cancelledAt && (pending ? !person.joined : person.joined && person.staffId));
+    if (!linked.length) {
+      results.innerHTML = recruitEmpty("users", "这条需求暂无" + label + "人员");
+      return;
+    }
+    if (pending) {
+      linked.sort((left, right) => (left.expectedJoin || "9999").localeCompare(right.expectedJoin || "9999") || right.id - left.id);
+      results.innerHTML = recruitTable(label + "人员", ["姓名", "应聘职位", "预计入职日期", "联系电话"], linked.map((person) => [
+        `<strong>${a(person.name)}</strong>`, recruitCell(person.position), recruitCell(person.expectedJoin), recruitCell(person.phone)
+      ]));
+      return;
+    }
+    const staffById = new Map((staffResponse.staff || []).map((person) => [person.id, person]));
+    const joinedById = new Map();
+    for (const record of linked) {
+      if (joinedById.has(record.staffId)) continue;
+      const person = staffById.get(record.staffId);
+      joinedById.set(record.staffId, person || { name: record.name, position: record.position });
+    }
+    const people = [...joinedById.values()].sort((left, right) => (right.joinedOn || "").localeCompare(left.joinedOn || "") ||
+      left.name.localeCompare(right.name, "zh"));
+    results.innerHTML = recruitTable(label + "人员", ["姓名", "部门", "岗位", "工号", "实际入职日期", "操作"], people.map((person) => [
+      `<strong>${a(person.name)}</strong>`, recruitCell(person.department), recruitCell(person.position),
+      recruitCell(person.jobNumber), recruitCell(person.joinedOn),
+      person.id ? `<button type="button" class="hr-recruit-link" data-recruit-followup="profile" data-id="${a(person.id)}"
+        aria-label="查看 ${a(person.name)} 的员工档案">员工档案</button>` : recruitCell("")
+    ]));
+  } catch {
+    if (current()) results.innerHTML = `<p class="hr-recruit-loading" role="status">人员名单暂时读不到
+      <button type="button" class="hr-recruit-link" data-recruit-demand-people="${kind}" data-id="${a(demand.id)}">重新加载</button></p>`;
+  } finally {
+    if (current()) results.setAttribute("aria-busy", "false");
+  }
+}
+
+function renderRecruit(panel, view) {
+  panel.querySelector('[data-recruit-section="interview"] [data-recruit-count]').textContent =
+    view.interviews.filter((item) => item.interviewAt.slice(0, 10) === r()).length;
+  panel.querySelector('[data-recruit-section="pending"] [data-recruit-count]').textContent = view.pending.length;
+  renderRecruitDemand(panel, view);
+  recruitInterviewRows(panel, view.interviews);
+  recruitPendingRows(panel, view);
+}
+
+async function refreshRecruit(root, state, ticket) {
+  const panel = root.querySelector(".hr-recruit");
+  const grid = panel.querySelector("[data-recruit]");
+  grid.setAttribute("aria-busy", "true");
+  const monthly = refreshRecruitMonthly(panel, state);
+  const current = () => state.alive && state.ticket === ticket && panel.isConnected;
+  try {
+    const [recruitResponse, interviewResponse, demandResponse] = await Promise.all([
+      o("/api/hr/recruits"), o("/api/hr/interviews"), o("/api/hr/recruit-demands").catch(() => null)
+    ]);
+    if (!current()) return;
+    const recruits = recruitResponse.recruits || [];
+    const pending = recruits.filter((person) => !person.joined && !person.cancelledAt).sort((left, right) =>
+      (left.expectedJoin || "9999").localeCompare(right.expectedJoin || "9999") ||
+      String(right.recordDate || "").localeCompare(String(left.recordDate || "")) || right.id - left.id);
+    const interviews = (interviewResponse.interviews || []).filter((item) => item.interviewAt)
+      .sort((left, right) => left.interviewAt.replace("T", " ").localeCompare(right.interviewAt.replace("T", " ")));
+    state.view = {
+      pending, recruits, interviews, demands: demandResponse?.demands || [],
+      demandAuthor: demandResponse?.author || "", demandError: !demandResponse
+    };
+    renderRecruit(panel, state.view);
+  } catch (error) {
+    if (!current()) return;
+    u(root, error.status === 403 ? "没有智能人事权限" : error.message || "招聘记录读取失败", true);
+    for (const loading of grid.querySelectorAll(".hr-recruit-loading")) loading.textContent = "读取失败";
+    if (!panel.querySelector("[data-recruit-retry]")) {
+      panel.querySelector(".hr-recruit-head").insertAdjacentHTML("beforeend",
+        '<button type="button" class="hr-recruit-button" data-recruit-retry>重新加载</button>');
+    }
+    return;
+  } finally {
+    if (current()) grid.setAttribute("aria-busy", "false");
+  }
+  panel.querySelector(".hr-recruit-head [data-recruit-retry]")?.remove();
+  await monthly;
+}
+
+function recruitDemandPicker(kind, record, demands) {
+  const inInterview = kind === "interview";
+  const hidden = inInterview && !["通过", "待入职"].includes(record?.result);
+  const locked = Boolean(record?.demandLocked);
+  const current = record?.demandId || "";
+  const options = demands.filter((demand) => demand.status === "招聘中" || demand.id === current).map((demand) => {
+    const label = `${demand.department} · ${demand.position}（${demand.createdBy}，还需 ${demand.remainingCount ?? demand.headcount} 人）`;
+    return `<option value="${a(demand.id)}"${demand.id === current ? " selected" : ""}>${a(label)}</option>`;
+  }).join("");
+  return `<label class="hr-field hr-field-wide hr-recruit-demand-field" data-recruit-demand-field
+      ${hidden ? "hidden" : ""} ${locked ? "data-locked" : ""}>
+    对应招聘需求
+    <select name="demandId" aria-label="对应招聘需求" ${hidden || locked ? "disabled" : ""}>
+      <option value="">暂不关联</option>${options}
+    </select>
+    ${locked ? "" : "<small>选定后，待入职人员占用该需求的名额。</small>"}
+  </label>`;
+}
+
+function recruitFormMarkup(kind, record, day, demands) {
+  const pending = kind === "pending";
+  const id = record?.id;
+  const text = (key, length = 64, attrs = "") =>
+    `<input name="${key}" maxlength="${length}" value="${a(record?.[key] ?? (key === "position" ? "运营助理" : ""))}" ${attrs} />`;
+  const textarea = (key, length) =>
+    `<textarea name="${key}" maxlength="${length}" rows="2">${a(record?.[key] || "")}</textarea>`;
+  const select = (key, values, fallback = "") =>
+    `<select name="${key}">${n(values, record?.[key] || fallback)}</select>`;
+  const name = pending ? "name" : "candidateName";
+  const common =
+    s("姓名", text(name, 64, "required autofocus")) +
+    s("性别", select("gender", ["", ...e])) +
+    s("应聘职位", text("position")) +
+    s("预计入职时间", text("expectedJoin", 10, 'type="date"')) +
+    s("联系电话", text("phone", 32, 'type="tel"')) +
+    s("籍贯", text("hometown")) +
+    s("学历", text("education")) +
+    s("渠道", text("channel")) +
+    s("邀约人", text("inviter"));
+  const interviewDate = record?.interviewAt?.slice(0, 10) || day;
+  const time = record?.interviewAt?.slice(11, 16) || "";
+  const fields = pending ? common +
+    s("备注", textarea("note", 500), "hr-field-wide") +
+    s("情况说明", textarea("detail", 1000), "hr-field-wide") :
+    s("面试日期", `<input name="date" type="date" value="${a(interviewDate)}" required />`) +
+    s("面试时间", `<input name="time" type="time" value="${a(time)}" required />`) +
+    s("面试官", text("interviewer")) + common +
+    s("到访情况", select("attendance", ["待确认", "已到访", "未到访"], "待确认")) +
+    s("面试结果", select("result", ["待定", "通过", "未通过", "未到场", "待入职"], "待定")) +
+    s("面试说明", textarea("note", 500), "hr-field-grow") +
+    s("通知结果", textarea("notificationResult", 500), "hr-field-grow");
+  return `
+    <form data-recruit-form="${kind}" data-id="${a(id || "")}">
+      <div class="hr-recruit-fields">${fields}${recruitDemandPicker(kind, record, demands)}</div>
+      <p class="hr-recruit-dialog-error" data-recruit-error role="alert"></p>
+      <div class="hr-recruit-dialog-actions">
+        ${id && pending ? `<button type="button" class="hr-recruit-button is-danger" data-recruit-cancel="${a(id)}">取消待入职</button>` : ""}
+        ${id && !pending ? `<button type="button" class="hr-recruit-button is-danger" data-recruit-delete="interview" data-id="${a(id)}">删除记录</button>` : ""}
+        <button type="button" class="hr-recruit-button" data-recruit-close>取消</button>
+        <button type="submit" class="hr-recruit-button is-primary">保存</button>
+      </div>
+    </form>`;
+}
+
+function recruitDemandForm(record, author) {
+  const choice = (key, label, options) => s(label,
+    `<select name="${key}" aria-label="${label}">${n(options, record?.[key] || "不限")}</select>`);
+  return `
+    <form data-recruit-demand-form data-id="${a(record?.id || "")}">
+      <p class="hr-recruit-enrollment-name"><span>填报人</span><strong>${a(author)}</strong></p>
+      <div class="hr-recruit-fields">
+        ${s("招聘岗位", `<input name="position" value="${a(record?.position || "运营助理")}" maxlength="64" required autofocus />`)}
+        ${s("用人部门", `<input name="department" value="${a(record?.department || "")}" maxlength="64" required />`)}
+        ${s("需求人数", `<input name="headcount" type="number" min="1" max="2147483647" step="1" value="${a(record?.headcount ?? 1)}" required />`)}
+        ${s("期望到岗日期", `<input type="date" name="expectedOn" value="${a(record?.expectedOn || "")}" />`)}
+        ${choice("genderRequirement", "性别要求", ["不限", ...e])}
+        ${choice("localityRequirement", "是否本地", ["不限", "本地", "外地"])}
+        ${choice("graduationRequirement", "是否刚毕业", ["不限", "刚毕业", "非刚毕业"])}
+        ${s("学历要求", `<input name="educationRequirement" maxlength="64" value="${a(record?.educationRequirement === "不限" ? "" : record?.educationRequirement || "")}" placeholder="不限" />`)}
+        ${record ? choice("status", "状态", ["招聘中", "已结束"]) : ""}
+        ${s("用人要求", `<textarea name="requirements" maxlength="1000" rows="3" placeholder="可填经验、技能和其他说明">${a(record?.requirements || "")}</textarea>`, "hr-field-wide")}
+      </div>
+      <p class="hr-recruit-dialog-error" data-recruit-error role="alert"></p>
+      <div class="hr-recruit-dialog-actions">
+        <button type="button" class="hr-recruit-button" data-recruit-close>取消</button>
+        <button type="submit" class="hr-recruit-button is-primary">保存</button>
+      </div>
+    </form>`;
+}
+
+function openRecruitDialog(panel, kind, record, view) {
+  const dialog = panel.querySelector("[data-recruit-dialog]");
+  const pending = kind === "pending";
+  const demand = kind === "demand";
+  const title = demand ? (record ? "编辑招聘需求" : "填报招聘需求") :
+    record ? (pending ? "编辑待入职记录" : "编辑面试记录") : (pending ? "登记待入职" : "安排面试");
+  const form = demand ? recruitDemandForm(record, view.demandAuthor) :
+    recruitFormMarkup(kind, record, panel.querySelector("[data-recruit-date]").value, view?.demands || []);
+  dialog.innerHTML = `
+    <header class="hr-recruit-dialog-head">
+      <h3 id="hr-recruit-dialog-title">${title}</h3>
+      <button type="button" class="hr-recruit-close" data-recruit-close aria-label="关闭">${window.XmUI.icon("close")}</button>
+    </header>${form}`;
+  dialog.showModal();
+}
+
+function openRecruitEnrollment(panel, person, demand) {
+  const dialog = panel.querySelector("[data-recruit-dialog]");
+  dialog.innerHTML = `
+    <header class="hr-recruit-dialog-head">
+      <h3 id="hr-recruit-dialog-title">登记入职</h3>
+      <button type="button" class="hr-recruit-close" data-recruit-close aria-label="关闭">${window.XmUI.icon("close")}</button>
+    </header>
+    <p class="hr-recruit-enrollment-name"><strong>${a(person.name)}</strong>${person.expectedJoin ?
+      `<span>预计入职 ${a(person.expectedJoin)}</span>` : ""}</p>
+    <form data-recruit-enrollment="${a(person.id)}">
+      <div class="hr-recruit-fields">
+        ${s("实际入职日期", `<input name="joinedOn" type="date" value="${a(r())}" required autofocus />`)}
+        ${s("入职部门", `<input name="department" value="${a(demand?.department || "")}" list="hr-recruit-enrollment-departments" maxlength="64" required />`)}
+        ${s("入职岗位", `<input name="position" value="${a(person.position)}" maxlength="64" required />`)}
+        ${s("工号", '<input name="jobNumber" maxlength="64" />')}
+      </div>
+      <datalist id="hr-recruit-enrollment-departments">${staffDepartmentOptions()}</datalist>
+      <p class="hr-recruit-dialog-error" data-recruit-error role="alert"></p>
+      <div class="hr-recruit-dialog-actions">
+        <button type="button" class="hr-recruit-button" data-recruit-close>取消</button>
+        <button type="submit" class="hr-recruit-button is-primary">确认入职</button>
+      </div>
+    </form>`;
+  dialog.showModal();
+}
+
+function recruitFeedback(root, message, followup = "", id = "") {
+  u(root, message, false);
+  const action = root.querySelector("[data-recruit-followup]");
+  action.hidden = !followup;
+  action.dataset.recruitFollowup = followup;
+  action.dataset.id = id;
+  if (followup) action.textContent = followup === "profile" ? "查看员工档案" : "查看待入职";
+}
+
+async function saveRecruitChange(root, state, dialog, path, options, success) {
+  if (dialog.hasAttribute("data-saving")) return;
+  dialog.setAttribute("data-saving", "");
+  const buttons = [...dialog.querySelectorAll("button")];
+  buttons.forEach((button) => { button.disabled = true; });
+  const errorNode = dialog.querySelector("[data-recruit-error]");
+  errorNode.textContent = "";
+  try {
+    const result = await o(path, options);
+    if (!dialog.isConnected) return;
+    if (options.body?.interviewAt) dialog.closest(".hr-recruit").querySelector("[data-recruit-date]").value =
+      options.body.interviewAt.slice(0, 10);
+    dialog.close();
+    const staffId = result.staff?.id || (result.recruit?.joined && result.recruit.staffId);
+    const pendingId = result.interview?.pendingRecruitId;
+    if (staffId) recruitFeedback(root, "已登记入职，员工列表和档案已更新", "profile", String(staffId));
+    else if (pendingId) recruitFeedback(root, "面试已保存，候选人已转入待入职", "pending", String(pendingId));
+    else recruitFeedback(root, success);
+    await D(root, state);
+  } catch (error) {
+    errorNode.textContent = error.message || "保存失败";
+  } finally {
+    dialog.removeAttribute("data-saving");
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+function bindRecruit(root, state) {
+  root.addEventListener("click", (event) => {
+    const button = event.target.closest(".hr-recruit button");
+    if (!button || state.tab !== "recruit") return;
+    const panel = button.closest(".hr-recruit");
+    const dialog = panel.querySelector("[data-recruit-dialog]");
+    if (button.hasAttribute("data-recruit-close")) {
+      dialog.close();
+      return;
+    }
+    if (button.hasAttribute("data-recruit-retry")) {
+      recruitFeedback(root, "");
+      D(root, state);
+      return;
+    }
+    if (button.hasAttribute("data-recruit-month-retry")) {
+      refreshRecruitMonthly(panel, state);
+      return;
+    }
+    if (button.hasAttribute("data-recruit-trend-mode")) {
+      panel.querySelectorAll("[data-recruit-trend-mode]").forEach((control) => control.setAttribute("aria-pressed", String(control === button)));
+      if (state.recruitMonthly) renderRecruitTrend(panel, state.recruitMonthly);
+      return;
+    }
+    const monthStat = button.dataset.recruitMonthStat;
+    if (monthStat) {
+      if (state.recruitMonthly) openRecruitMonthly(panel, state.recruitMonthly, monthStat);
+      return;
+    }
+    if (button.hasAttribute("data-recruit-demand-back")) {
+      if (state.recruitMonthly) openRecruitMonthly(panel, state.recruitMonthly, "demands");
+      return;
+    }
+    const demandPeople = button.dataset.recruitDemandPeople;
+    if (demandPeople) {
+      const id = Number(button.dataset.id);
+      const demand = state.view?.demands?.find((item) => item.id === id) ||
+        state.recruitMonthly?.demands?.find((item) => item.id === id);
+      if (demand) openRecruitDemandPeople(panel, demand, demandPeople);
+      return;
+    }
+    const followup = button.dataset.recruitFollowup;
+    if (followup === "profile") {
+      openStaffProfile(root, button.dataset.id);
+      I(root, state, "staff");
+      return;
+    }
+    if (followup === "pending") {
+      showRecruitSection(panel, "pending");
+      const search = panel.querySelector("[data-recruit-search]");
+      search.value = "";
+      if (state.view?.pending) recruitPendingRows(panel, state.view);
+      panel.querySelector(`[data-recruit-enroll="${button.dataset.id}"]`)?.focus();
+      return;
+    }
+    const section = button.dataset.recruitSection;
+    if (section) {
+      if (!panel.querySelector("[data-recruit-retry]")) recruitFeedback(root, "");
+      showRecruitSection(panel, section);
+      return;
+    }
+    const kind = button.dataset.recruitOpen;
+    if (kind) {
+      if (kind !== "demand" || state.view?.demandAuthor) openRecruitDialog(panel, kind, null, state.view);
+      return;
+    }
+    const edit = button.dataset.recruitEdit;
+    if (edit) {
+      const records = edit === "demand" ? state.view?.demands : edit === "pending" ? state.view?.pending : state.view?.interviews;
+      const record = records?.find((item) => String(item.id) === button.dataset.id);
+      if (record) {
+        const linked = edit === "interview" ? state.view.recruits.find((person) => person.sourceInterviewId === record.id) : null;
+        const formRecord = linked ? {
+          ...record, demandId: linked.demandId, demandLocked: Boolean(linked.demandId || linked.joined || linked.cancelledAt)
+        } : record;
+        openRecruitDialog(panel, edit, formRecord, state.view);
+      }
+      return;
+    }
+    const enroll = button.dataset.recruitEnroll;
+    if (enroll) {
+      const person = state.view?.pending?.find((item) => String(item.id) === enroll);
+      if (person) openRecruitEnrollment(panel, person, state.view.demands.find((item) => item.id === person.demandId));
+      return;
+    }
+    const cancel = button.dataset.recruitCancel;
+    if (cancel) {
+      if (window.confirm("取消该候选人的待入职并释放招聘名额？")) {
+        saveRecruitChange(root, state, dialog, "/api/hr/recruits/" + encodeURIComponent(cancel) + "/cancel",
+          { method: "POST", body: {} }, "已取消待入职");
+      }
+      return;
+    }
+    const id = encodeURIComponent(button.dataset.id || "");
+    const remove = button.dataset.recruitDelete;
+    if (remove && window.confirm("删除这条记录？")) {
+      const resource = remove === "pending" ? "recruits" : "interviews";
+      saveRecruitChange(root, state, dialog, "/api/hr/" + resource + "/" + id, { method: "DELETE" }, "已删除记录");
+    }
+  });
+  root.addEventListener("change", (event) => {
+    const input = event.target;
+    if (state.tab !== "recruit") return;
+    if (input.matches('[data-recruit-form="interview"] [name="result"]')) {
+      const field = input.form.querySelector("[data-recruit-demand-field]");
+      field.hidden = !["通过", "待入职"].includes(input.value);
+      field.querySelector("select").disabled = field.hidden || field.hasAttribute("data-locked");
+      return;
+    }
+    if (input.matches("[data-recruit-month]")) {
+      refreshRecruitMonthly(input.closest(".hr-recruit"), state);
+      return;
+    }
+    if (!input.matches("[data-recruit-date]")) return;
+    if (!input.value || !input.validity.valid) input.value = r();
+    if (state.view?.interviews) recruitInterviewRows(input.closest(".hr-recruit"), state.view.interviews);
+  });
+  root.addEventListener("submit", (event) => {
+    const demand = event.target.closest("[data-recruit-demand-form]");
+    if (demand && state.tab === "recruit") {
+      event.preventDefault();
+      const id = demand.dataset.id;
+      const path = "/api/hr/recruit-demands" + (id ? "/" + encodeURIComponent(id) : "");
+      saveRecruitChange(root, state, demand.closest("dialog"), path, {
+        method: id ? "PUT" : "POST", body: Object.fromEntries(new FormData(demand))
+      }, "已保存");
+      return;
+    }
+    const enrollment = event.target.closest("[data-recruit-enrollment]");
+    if (enrollment && state.tab === "recruit") {
+      event.preventDefault();
+      const id = encodeURIComponent(enrollment.dataset.recruitEnrollment);
+      const body = Object.fromEntries(new FormData(enrollment));
+      saveRecruitChange(root, state, enrollment.closest("dialog"), "/api/hr/recruits/" + id + "/join", {
+        method: "POST", body
+      }, "已登记入职");
+      return;
+    }
+    const form = event.target.closest("[data-recruit-form]");
+    if (!form || state.tab !== "recruit") return;
+    event.preventDefault();
+    const pending = form.dataset.recruitForm === "pending";
+    const id = form.dataset.id;
+    const body = Object.fromEntries(new FormData(form));
+    if (pending) {
+      if (!id) body.recordDate = r();
+    } else {
+      body.interviewAt = body.date + " " + body.time;
+      delete body.date;
+      delete body.time;
+      if (!body.demandId) delete body.demandId;
+    }
+    const path = "/api/hr/" + (pending ? "recruits" : "interviews") + (id ? "/" + encodeURIComponent(id) : "");
+    saveRecruitChange(root, state, form.closest("dialog"), path, { method: id ? "PUT" : "POST", body }, "已保存");
+  });
+  root.addEventListener("cancel", (event) => {
+    if (event.target.matches("[data-recruit-dialog][data-saving]")) event.preventDefault();
+  }, true);
+}
+
+function mountRecruitStyles() {
+  if (document.getElementById("xm-hr-recruit-style")) return;
+  const style = document.createElement("style");
+  style.id = "xm-hr-recruit-style";
+  style.textContent = `
+    .hr-page:has(.hr-recruit) .hr-refresh { display: none }
+    .hr-recruit {
+      --hr-recruit-chart-demands: #2569d9;
+      --hr-recruit-chart-interviews: #7950cb;
+      --hr-recruit-chart-joined: #0c826c;
+      --hr-recruit-chart-fill: rgba(37, 105, 217, .17);
+      container-type: inline-size; padding: 17px 0 24px; color: var(--xm-ink)
+    }
+    html[data-theme="dark"] .hr-recruit {
+      --hr-recruit-chart-demands: #6eacff;
+      --hr-recruit-chart-interviews: #bc9af8;
+      --hr-recruit-chart-joined: #73dcb9;
+      --hr-recruit-chart-fill: rgba(110, 172, 255, .22)
+    }
+    html[data-theme="pink"] .hr-recruit {
+      --hr-recruit-chart-demands: #ca4384;
+      --hr-recruit-chart-fill: rgba(202, 67, 132, .16)
+    }
+    .hr-recruit-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 15px }
+    .hr-recruit-head h2 { margin: 0 auto 0 0; font-size: clamp(22px, 2.2vw, 28px); line-height: 1.35; font-weight: 720 }
+    .hr-recruit-muted, .hr-recruit-message { color: var(--xm-muted); font-size: 13px }
+    .hr-recruit-feedback { display: flex; align-items: baseline; gap: 10px; padding: 9px 16px; border-bottom: 1px solid var(--xm-line); font-size: 13px }
+    .hr-recruit-feedback:has(.hr-recruit-message:empty):has([data-recruit-followup][hidden]) { display: none }
+    .hr-recruit-message { margin: 0 }
+    .hr-recruit-message:empty, .hr-recruit-dialog-error:empty, .hr-recruit-report[hidden], .hr-recruit-controls[hidden] { display: none }
+    .hr-recruit-message.is-error, .hr-recruit-dialog-error { color: #b22738 }
+    .hr-recruit-monthly { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px }
+    .hr-recruit-month-stat { --recruit-accent: var(--xm-primary); min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 13px; padding: 16px; border: 1px solid color-mix(in srgb, var(--recruit-accent) 16%, var(--xm-line)); border-radius: 12px; background: linear-gradient(118deg, color-mix(in srgb, var(--recruit-accent) 5%, var(--xm-card)), var(--xm-card) 70%); color: var(--xm-ink); text-align: start; font: inherit; cursor: pointer }
+    .hr-recruit-month-stat[data-recruit-month-stat="interviews"] { --recruit-accent: #7546c1 }
+    .hr-recruit-month-stat[data-recruit-month-stat="joined"] { --recruit-accent: #087b65 }
+    .hr-recruit-month-stat:hover:not(:disabled) { border-color: color-mix(in srgb, var(--recruit-accent) 58%, var(--xm-line)); background: color-mix(in srgb, var(--recruit-accent) 6%, var(--xm-card)) }
+    .hr-recruit-month-stat:disabled { color: var(--xm-muted); cursor: default }
+    .hr-recruit-month-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--recruit-accent); background: color-mix(in srgb, var(--recruit-accent) 12%, var(--xm-card)) }
+    .hr-recruit-month-icon svg { width: 20px; height: 20px }
+    .hr-recruit-month-copy { display: grid; gap: 7px; min-width: 0 }
+    .hr-recruit-month-copy > span:first-child { font-size: 14px; font-weight: 650; white-space: nowrap }
+    .hr-recruit-month-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px; color: var(--xm-muted); font-size: 13px }
+    .hr-recruit-month-value strong { color: var(--recruit-accent); font-size: 30px; line-height: 1; font-variant-numeric: tabular-nums }
+    .hr-recruit-month-detail { align-self: end; color: var(--recruit-accent); font-size: 12px; font-weight: 600; white-space: nowrap }
+    .hr-recruit-month-stat:disabled .hr-recruit-month-detail { visibility: hidden }
+    .hr-recruit-month-error { grid-column: 1 / -1; margin: 0; color: var(--xm-muted); font-size: 13px }
+    .hr-recruit-insights { display: grid; grid-template-columns: minmax(0, 2.25fr) minmax(260px, 1fr); gap: 12px; margin-bottom: 18px }
+    .hr-recruit-insight { display: flex; flex-direction: column; min-width: 0; padding: 15px 16px 10px; border: 1px solid var(--xm-line); border-radius: 12px; background: var(--xm-card); box-shadow: 0 4px 14px rgba(22,44,79,.04) }
+    .hr-recruit-insight-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 29px }
+    .hr-recruit-insight-head h3 { margin: 0; font-size: 16px }
+    .hr-recruit-insight-scope { padding: 3px 7px; border: 1px solid var(--xm-line); border-radius: 5px; color: var(--xm-muted); font-size: 12px }
+    .hr-recruit-trend-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--xm-primary) 5%, var(--xm-card)); border: 1px solid var(--xm-line) }
+    .hr-recruit-trend-modes button { border: 1px solid transparent; border-radius: 5px; padding: 2px 8px; background: transparent; color: var(--xm-muted); font: inherit; font-size: 12px; cursor: pointer }
+    .hr-recruit-trend-modes button[aria-pressed="true"] { color: var(--xm-primary); border-color: var(--xm-line); background: var(--xm-card); font-weight: 650 }
+    .hr-recruit-trend-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 15px; margin: 9px 0 7px; color: var(--xm-muted); font-size: 12px }
+    .hr-recruit-trend-legend > span, .hr-recruit-progress-legend dt { display: flex; align-items: center; gap: 6px; white-space: nowrap }
+    .hr-recruit-chart-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--hr-recruit-chart-demands) }
+    .hr-recruit-chart-dot.is-interviews { background: var(--hr-recruit-chart-interviews) }
+    .hr-recruit-chart-dot.is-joined { background: var(--hr-recruit-chart-joined) }
+    .hr-recruit-chart-frame { position: relative; height: 179px; min-width: 0; margin-top: 3px; border-radius: 7px }
+    .hr-recruit-chart-frame:focus-visible { outline: 2px solid var(--xm-primary); outline-offset: 2px }
+    .hr-recruit-chart-frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair }
+    .hr-recruit-chart-frame [data-recruit-chart-grid] { pointer-events: none }
+    .hr-recruit-chart-empty { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; color: var(--xm-muted); font-size: 13px; text-align: center }
+    .hr-recruit-chart-empty[hidden], .hr-recruit-chart-tooltip[hidden] { display: none }
+    .hr-recruit-chart-tooltip { position: absolute; z-index: 1; top: 12px; display: grid; gap: 5px; min-width: 145px; padding: 8px 9px; border: 1px solid var(--xm-line); border-radius: 8px; color: var(--xm-ink); background: var(--xm-card); box-shadow: 0 4px 16px rgba(22,44,79,.16); font-size: 12px; pointer-events: none }
+    .hr-recruit-chart-tooltip > span { display: flex; align-items: center; gap: 6px }
+    .hr-recruit-chart-tooltip b { padding-inline-start: 9px; margin-inline-start: auto; font-variant-numeric: tabular-nums }
+    .hr-recruit-chart-reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+    .hr-recruit-progress-body { position: relative; flex: 1; display: grid; grid-template-columns: minmax(0, 130px) minmax(0, 1fr); align-items: center; gap: 17px; min-height: 160px; padding-block: 10px }
+    .hr-recruit-progress-ring { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 50%; background: var(--xm-line) }
+    .hr-recruit-progress-arc { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: conic-gradient(var(--hr-recruit-chart-joined) 0 var(--joined), var(--hr-recruit-chart-interviews) var(--joined) var(--pending), var(--hr-recruit-chart-demands) var(--pending) 100%) }
+    .hr-recruit-progress-ring > div { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 78%; aspect-ratio: 1; border-radius: 50%; background: var(--xm-card); color: var(--xm-muted); font-size: 12px }
+    .hr-recruit-progress-ring strong { color: var(--xm-ink); font-size: 26px; font-variant-numeric: tabular-nums }
+    .hr-recruit-progress-legend { display: grid; gap: 3px; margin: 0 }
+    .hr-recruit-progress-legend > div { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--xm-line); font-size: 13px }
+    .hr-recruit-progress-legend > div:last-child { border-bottom: 0 }
+    .hr-recruit-progress-legend dd { display: flex; align-items: baseline; gap: 3px; margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums }
+    .hr-recruit-progress-legend dd span { color: var(--xm-muted); font-size: 12px }
+    .hr-recruit-board { min-width: 0; overflow: hidden; border: 1px solid var(--xm-line); border-radius: 12px; background: var(--xm-card); box-shadow: 0 5px 18px rgba(22,44,79,.045) }
+    .hr-recruit-board-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 7px 14px; border-bottom: 1px solid var(--xm-line) }
+    .hr-recruit-tabs { display: flex; gap: 3px; min-width: 0; max-width: 100%; overflow: auto; padding: 3px }
+    .hr-recruit-tab { display: flex; flex: none; align-items: center; gap: 7px; min-height: 35px; padding: 5px 9px; border: 1px solid transparent; border-radius: 7px; color: var(--xm-muted); background: transparent; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer }
+    .hr-recruit-tab:hover, .hr-recruit-tab[aria-pressed="true"] { color: var(--xm-primary); background: color-mix(in srgb, var(--xm-primary) 8%, var(--xm-card)) }
+    .hr-recruit-tab[aria-pressed="true"] { border-color: color-mix(in srgb, var(--xm-primary) 15%, var(--xm-line)) }
+    .hr-recruit-count { display: flex; align-items: baseline; gap: 2px; padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, currentColor 8%, transparent); font-size: 12px; font-variant-numeric: tabular-nums }
+    .hr-recruit-count strong { font-weight: 650 }
+    .hr-recruit-view-tools { max-width: 100%; margin-inline-start: auto }
+    .hr-recruit-report { min-width: 0 }
+    .hr-recruit-daily-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 11px 16px; border-bottom: 1px solid var(--xm-line) }
+    .hr-recruit-daily-bar h3 { margin: 0; font-size: 15px }
+    .hr-recruit-controls, .hr-recruit-date { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+    .hr-recruit-date { color: var(--xm-muted); font-size: 13px; white-space: nowrap }
+    .hr-recruit-date input { min-width: 0; min-height: 34px; border: 1px solid var(--xm-line); border-radius: 8px; padding: 4px 7px; background: var(--xm-card); color: var(--xm-ink); font: inherit; box-sizing: border-box }
+    .hr-recruit .hr-recruit-month-picker { gap: 9px; font-weight: 600; color: var(--xm-ink) }
+    .hr-recruit .hr-recruit-month-picker input { color-scheme: light; min-height: 38px; padding-inline: 11px; border-color: color-mix(in srgb, var(--xm-primary) 26%, var(--xm-line)); font-variant-numeric: tabular-nums }
+    html[data-theme="dark"] .hr-recruit .hr-recruit-month-picker input { color-scheme: dark }
+    .hr-recruit-button { flex: none; min-height: 34px; padding: 5px 10px; border: 1px solid var(--xm-line); border-radius: 8px; color: var(--xm-ink); background: var(--xm-card); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer }
+    .hr-recruit-button:hover, .hr-recruit-close:hover { background: color-mix(in srgb, var(--xm-primary) 7%, var(--xm-card)); border-color: var(--xm-primary) }
+    .hr-recruit-button.is-primary { border-color: var(--xm-primary); background: var(--xm-primary); color: #fff }
+    .hr-recruit-button.is-primary:hover { background: color-mix(in srgb, var(--xm-primary) 88%, #03152c) }
+    .hr-recruit-button.is-danger { color: #b22738; margin-right: auto }
+    .hr-recruit-button:disabled, .hr-recruit-close:disabled { opacity: .5; cursor: wait }
+    .hr-recruit-search { display: flex; align-items: center; flex: 1 1 175px; gap: 6px; max-width: 245px; min-width: 0; padding: 0 8px; border: 1px solid var(--xm-line); border-radius: 8px; min-height: 34px; box-sizing: border-box; color: var(--xm-muted) }
+    .hr-recruit-search svg { width: 15px; height: 15px; flex: none }
+    .hr-recruit-search input { flex: 1; width: 100%; min-width: 0; padding: 4px 0; border: 0; background: transparent; color: var(--xm-ink); font: inherit; font-size: 13px }
+    .hr-recruit-search input::placeholder { color: var(--xm-muted) }
+    .hr-recruit-search:focus-within, .hr-recruit-table-wrap:focus-visible { outline: 2px solid var(--xm-primary); outline-offset: -2px }
+    .hr-recruit .hr-recruit-search input:focus-visible { outline: 0 }
+    .hr-recruit-metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 }
+    .hr-recruit-metrics > div { display: flex; align-items: center; gap: 7px }
+    .hr-recruit-metrics dt { color: var(--xm-muted); font-size: 13px; font-weight: 550 }
+    .hr-recruit-metrics dt small { margin-left: 5px; color: var(--xm-muted); font-size: 12px; font-weight: 400; white-space: nowrap }
+    .hr-recruit-metrics dd { display: flex; gap: 4px; align-items: baseline; margin: 0; color: var(--xm-primary); font-size: 12px; white-space: nowrap }
+    .hr-recruit-metrics dd strong { font-size: 17px; line-height: 1; font-variant-numeric: tabular-nums }
+    .hr-recruit-table-wrap { min-width: 0; max-height: 64vh; overflow: auto; }
+    .hr-recruit-table { width: 100%; min-width: 1080px; border-collapse: separate; border-spacing: 0; font-size: 13px; text-align: start }
+    .hr-recruit-table.is-demand { min-width: 1120px }
+    .hr-recruit-table.is-demand td:nth-child(7) { max-width: 280px; white-space: pre-wrap }
+    .hr-recruit-demand-progress { display: grid; gap: 2px; white-space: nowrap }
+    .hr-recruit-demand-progress strong { color: var(--xm-primary); font-size: 13px }
+    .hr-recruit-progress-links { display: flex; align-items: center; gap: 9px }
+    .hr-recruit-progress-link { border: 0; padding: 2px 0; background: transparent; color: var(--xm-primary); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer }
+    .hr-recruit-progress-link:hover { text-decoration: underline }
+    .hr-recruit-progress-link span { font-weight: 650; font-variant-numeric: tabular-nums }
+    .hr-recruit-criteria { display: flex; flex-wrap: wrap; gap: 4px; max-width: 195px }
+    .hr-recruit-criteria > span { padding: 2px 6px; border-radius: 6px; color: var(--xm-ink); background: color-mix(in srgb, var(--xm-primary) 7%, var(--xm-card)); font-size: 12px }
+    .hr-recruit-table th, .hr-recruit-table td { padding: 11px 9px; border-bottom: 1px solid var(--xm-line); vertical-align: middle }
+    .hr-recruit-table th { position: sticky; top: 0; z-index: 1; background: color-mix(in srgb, var(--xm-primary) 5%, var(--xm-card)); color: var(--xm-muted); text-align: start; font-size: 13px; font-weight: 650; white-space: nowrap }
+    .hr-recruit-table td { overflow-wrap: anywhere; background: var(--xm-card) }
+    .hr-recruit-table:not(.is-demand) td:nth-child(6), .hr-recruit-table time { white-space: nowrap; font-variant-numeric: tabular-nums }
+    .hr-recruit-table td:first-child, .hr-recruit-table th:first-child { padding-left: 16px }
+    .hr-recruit-table td:last-child, .hr-recruit-table th:last-child { padding-right: 16px; text-align: end }
+    .hr-recruit-table td:nth-child(2) { min-width: 52px }
+    .hr-recruit-table td:nth-child(n + 11):not(:last-child) { max-width: 220px; white-space: pre-wrap }
+    .hr-recruit-table tbody tr:last-child td { border-bottom: 0 }
+    .hr-recruit-table tbody tr:hover td { background: color-mix(in srgb, var(--xm-primary) 3%, var(--xm-card)) }
+    .hr-recruit-cell-sub { display: block; margin-top: 3px; color: var(--xm-muted); font-size: 12px }
+    .hr-recruit-status { display: inline-block; border-radius: 6px; padding: 2px 6px; color: var(--xm-primary); background: color-mix(in srgb, var(--xm-primary) 8%, var(--xm-card)); font-size: 12px; line-height: 1.5; white-space: nowrap }
+    .hr-recruit-status.is-success { color: #087b65; background: #e5f5ee }
+    .hr-recruit-status.is-muted { color: var(--xm-muted); background: color-mix(in srgb, var(--xm-muted) 11%, var(--xm-card)) }
+    .hr-recruit-link { border: 0; padding: 3px 0; background: transparent; color: var(--xm-primary); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer }
+    .hr-recruit-link:hover { text-decoration: underline }
+    .hr-recruit-row-actions { display: inline-flex; align-items: center; gap: 12px; white-space: nowrap }
+    .hr-recruit-enrollment-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; color: var(--xm-muted); font-size: 13px }
+    .hr-recruit-enrollment-name strong { color: var(--xm-ink); font-size: 15px }
+    .hr-recruit-loading { text-align: center; padding: 28px 10px; color: var(--xm-muted); font-size: 14px }
+    .hr-recruit .xm-ui-empty-state { min-height: 176px; padding: 20px 12px; box-sizing: border-box }
+    .hr-recruit-dialog { width: min(680px, calc(100vw - 24px)); max-width: none; border: 1px solid var(--xm-line); border-radius: 14px; padding: 18px; box-sizing: border-box; color: var(--xm-ink); background: var(--xm-card); box-shadow: 0 18px 80px rgba(12,25,51,.25) }
+    .hr-recruit-dialog:has([data-recruit-enrollment]) { width: min(520px, calc(100vw - 24px)) }
+    .hr-recruit-dialog:has(.hr-recruit-month-content) { width: min(1320px, calc(100vw - 24px)) }
+    .hr-recruit-dialog:has(.hr-recruit-demand-roster) { width: min(820px, calc(100vw - 24px)) }
+    .hr-recruit-month-basis { margin: -7px 0 12px }
+    .hr-recruit-month-content, .hr-recruit-demand-roster { border: 1px solid var(--xm-line); border-radius: 9px; overflow: hidden }
+    .hr-recruit-month-content[data-kind="joined"] .hr-recruit-table { min-width: 640px }
+    .hr-recruit-demand-roster .hr-recruit-table { min-width: 590px }
+    .hr-recruit-dialog::backdrop { background: rgba(15,24,40,.46) }
+    .hr-recruit-dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px }
+    .hr-recruit-dialog-head h3 { margin: 0; font-size: 18px }
+    .hr-recruit-close { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--xm-line); border-radius: 7px; color: var(--xm-muted); background: var(--xm-card); cursor: pointer }
+    .hr-recruit-close svg { width: 18px; height: 18px }
+    .hr-recruit-fields { display: flex; gap: 10px; flex-wrap: wrap }
+    .hr-recruit-fields .hr-field { font-size: 13px }
+    .hr-recruit-demand-field[hidden] { display: none }
+    .hr-recruit-demand-field small { color: var(--xm-muted); font-size: 12px }
+    .hr-recruit-fields .hr-field:not(.hr-field-wide, .hr-field-grow) { flex-basis: 28% }
+    [data-recruit-enrollment] .hr-recruit-fields .hr-field { flex-basis: 42% }
+    .hr-recruit-dialog-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 16px }
+    .hr-recruit-dialog-error { margin: 10px 0 0; font-size: 13px }
+    html[data-theme="dark"] .hr-recruit-month-stat[data-recruit-month-stat="interviews"] { --recruit-accent: #bd9cf8 }
+    html[data-theme="dark"] .hr-recruit-month-stat[data-recruit-month-stat="joined"] { --recruit-accent: #6bdbb9 }
+    html[data-theme="dark"] .hr-recruit-message.is-error, html[data-theme="dark"] .hr-recruit-dialog-error, html[data-theme="dark"] .hr-recruit-button.is-danger { color: #ff9aa6 }
+    @container (max-width: 900px) {
+      .hr-recruit-progress-body { grid-template-columns: minmax(0, 106px) minmax(0, 1fr); gap: 11px }
+    }
+    @container (max-width: 700px) {
+      .hr-recruit-insights { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 13px }
+      .hr-recruit-progress-body { grid-template-columns: minmax(0, 96px) minmax(0, 1fr); gap: 16px; min-height: 122px }
+    }
+    @container (max-width: 620px) {
+      .hr-recruit-monthly { gap: 7px; margin-bottom: 13px }
+      .hr-recruit-month-stat { grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 10px }
+      .hr-recruit-month-icon { display: none }
+      .hr-recruit-month-copy > span:first-child { font-size: 13px }
+      .hr-recruit-month-value strong { font-size: 24px }
+      .hr-recruit-month-detail { font-size: 11px }
+      .hr-recruit-board-bar { padding: 6px 8px }
+      .hr-recruit-tabs { gap: 1px; padding-inline: 1px }
+      .hr-recruit-tab { gap: 3px; padding-inline: 6px; font-size: 13px }
+      .hr-recruit-count { padding-inline: 3px }
+      .hr-recruit-daily-bar { padding: 9px 11px }
+      .hr-recruit-insight { padding: 10px }
+      .hr-recruit-chart-frame { height: 154px }
+    }
+    @container (max-width: 260px) {
+      .hr-recruit-monthly { grid-template-columns: minmax(0, 1fr) }
+      .hr-recruit-month-stat { grid-template-columns: minmax(0, 1fr) auto }
+      .hr-recruit-progress-body { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 4px }
+      .hr-recruit-progress-ring { width: 87px }
+      .hr-recruit-progress-legend { width: 100% }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 function mountEffortStyles() {
   if (document.getElementById("hr-effort-style")) return;
   const style = document.createElement("style");
@@ -2659,11 +3969,14 @@ function mountEffortStyles() {
   document.head.appendChild(style);
 }
 
-function D(t,state){var e=++state.ticket,n=state.tab;if("attendance"===n){return void refreshDashboard(t,state,e)}if("overtime"===n){var s=t.querySelector("[data-month]"),c=s&&s.value?s.value:r().slice(0,7);return state.effort=state.effort||{},void o("/api/hr/effort?month="+encodeURIComponent(c)).then((function(t){return state.effort[c]=t,t})).then((function(a){state.alive&&e===state.ticket&&state.tab===n&&(state.view=a,w(t,a))})).catch((function(a){state.alive&&e===state.ticket&&u(t,a.message||"读取失败",!0)}))}if("clock"===n){return void refreshClockView(t,state,r().slice(0,7),e)}if("pay"===n){var h=t.querySelector("[data-month]"),m=h&&h.value?h.value:r().slice(0,7);return state.effort=state.effort||{},void(state.effort[m]?Promise.resolve(state.effort[m]):o("/api/hr/effort?month="+encodeURIComponent(m)).then((function(t){return state.effort[m]=t,t}))).then((function(r){state.alive&&e===state.ticket&&state.tab===n&&(state.view=r,function(t,e){var r=t.querySelector("[data-pay-kpis]");r&&(r.innerHTML=[{label: "薪酬",value:"未录入"},{label: "本月人均时长",value:e.average||0},{label: "参与人数",value:e.participants||0}].map((function(t){return'<div class="hr-kpi"><b>'+a(t.value)+"</b><span>"+a(t.label)+"</span></div>"})).join(""));var n=e.teams||[],o=t.querySelector("[data-pay-teams]");o&&(o.innerHTML="<h3>各部门人均时长</h3>"+(n.length?n.map((function(t){return'<div class="hr-rank"><div class="hr-rank-top"><span>'+a(t.name)+"</span><b>"+a(t.average||0)+"小时</b></div></div>"})).join(""):'<div class="hr-empty">这个月还没留档奋斗时长。</div>')),e.saved?u(t,"",!1):u(t,"这个月的绩效还没留档。薪酬金额仍然不在这里。",!1)}(t,r))})).catch((function(a){state.alive&&e===state.ticket&&u(t,a.message||"读取失败",!0)}))}if("train"!==n){
+function D(t,state){var e=++state.ticket,n=state.tab;if("attendance"===n){return void refreshDashboard(t,state,e)}
+if("recruit"===n) return refreshRecruit(t,state,e);
+if("overtime"===n){var s=t.querySelector("[data-month]"),c=s&&s.value?s.value:r().slice(0,7);return state.effort=state.effort||{},void o("/api/hr/effort?month="+encodeURIComponent(c)).then((function(t){return state.effort[c]=t,t})).then((function(a){state.alive&&e===state.ticket&&state.tab===n&&(state.view=a,w(t,a))})).catch((function(a){state.alive&&e===state.ticket&&u(t,a.message||"读取失败",!0)}))}if("clock"===n){return void refreshClockView(t,state,r().slice(0,7),e)}if("pay"===n){var h=t.querySelector("[data-month]"),m=h&&h.value?h.value:r().slice(0,7);return state.effort=state.effort||{},void(state.effort[m]?Promise.resolve(state.effort[m]):o("/api/hr/effort?month="+encodeURIComponent(m)).then((function(t){return state.effort[m]=t,t}))).then((function(r){state.alive&&e===state.ticket&&state.tab===n&&(state.view=r,function(t,e){var r=t.querySelector("[data-pay-kpis]");r&&(r.innerHTML=[{label: "薪酬",value:"未录入"},{label: "本月人均时长",value:e.average||0},{label: "参与人数",value:e.participants||0}].map((function(t){return'<div class="hr-kpi"><b>'+a(t.value)+"</b><span>"+a(t.label)+"</span></div>"})).join(""));var n=e.teams||[],o=t.querySelector("[data-pay-teams]");o&&(o.innerHTML="<h3>各部门人均时长</h3>"+(n.length?n.map((function(t){return'<div class="hr-rank"><div class="hr-rank-top"><span>'+a(t.name)+"</span><b>"+a(t.average||0)+"小时</b></div></div>"})).join(""):'<div class="hr-empty">这个月还没留档奋斗时长。</div>')),e.saved?u(t,"",!1):u(t,"这个月的绩效还没留档。薪酬金额仍然不在这里。",!1)}(t,r))})).catch((function(a){state.alive&&e===state.ticket&&u(t,a.message||"读取失败",!0)}))}if("train"!==n){
 state.status ||= o("/api/hr/status").catch(() => ({ configured: false }));
-var g,v=state.status;if("staff"===n||"org"===n)g=o("/api/hr/staff");else{var x=t.querySelector("[data-join-month]");x&&x.value?x.value:r().slice(0,7),g=Promise.all([o("/api/hr/recruits"),o("/api/hr/onboards"),o("/api/hr/interviews").catch((function(){return{interviews:[]}})),o("/api/hr/talents").catch((function(){return{talents:[]}}))]).then((function(t){return{recruits:t[0].recruits||[],onboards:t[1].onboards||[],interviews:t[2].interviews||[],talents:t[3].talents||[]}}))}return Promise.all([v,g]).then((function(a){if(state.alive&&e===state.ticket&&state.tab===n){var r=Object.assign({configured:a[0].configured},a[1]);state.view=r,"attendance"===n?y(t,r):"overtime"===n?w(t,r):"staff"===n?S(t,r):"org"===n?C(t,r):"recruit"===n&&T(t,r)}})).catch((function(a){if(state.alive&&e===state.ticket){if(403===a.status){var r=document.querySelector('a[href="/hr"]');return r&&r.remove(),void(t.innerHTML='<div class="xm-page hr-page xm-ui-scope"><p class="hr-msg is-error">没有智能人事权限</p></div>')}u(t,a.message||"读取失败",!0);return false}}))}}function I(e,state,a){t.some((function(t){return t.id===a}))&&(state.tab=a,Array.prototype.forEach.call(e.querySelectorAll(".hr-tab"),(function(t){var e=t.getAttribute("data-tab")===a;t.setAttribute("aria-selected",e?"true":"false"),t.tabIndex=e?0:-1})),p(e,a,r().slice(0,7),r()),D(e,state))}function L(t,e){var a=t.elements[e];return a?String(a.value||"").trim():""}function H(t,e){var a=new Blob(["\ufeff"+e],{type:"text/csv;charset=utf-8"}),r=document.createElement("a");r.href=URL.createObjectURL(a),r.download=t,r.click(),URL.revokeObjectURL(r.href)}function P(form,person,people){form.elements.department.innerHTML=staffDepartmentOptions(people,person?.department);form.querySelector("[data-staff-enroll]").hidden=!person?.needsOrganization;form.elements.syncOrganization.checked=false;staffFields.forEach(([key])=>{form.elements[key].value=person?(staffEditValue(person,key)??""):key==="status"?"在职":""});var button=form.querySelector("button[type=submit]");if(person?.id)form.setAttribute("data-staff-id",String(person.id));else form.removeAttribute("data-staff-id");button.textContent=person?"保存修改":"登记"}var F="undefined"==typeof window?null:window;F&&(F.XmModules=F.XmModules||{},F.XmModules["/hr"]={mount:function(e){!function(){if(!document.getElementById("hr-page-style")){var t=document.createElement("style");t.id="hr-page-style",t.textContent=".hr-page{color:var(--xm-ink)}html[data-theme='dark'] .hr-msg.is-error{color:#ff7875}.hr-board-kpi b{order:2}.hr-board-kpi i{order:3;display:flex;width:52px}.hr-board-kpi span{order:1}",(function(){try{var e=Uint8Array.from(atob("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"),function(c){return c.charCodeAt(0)});new Response(new Blob([e]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text().then(function(a){t.textContent=a+".hr-todo{align-items:flex-start}.hr-todo .hr-todo-names{display:block;margin-top:4px;line-height:1.55;white-space:normal}button.hr-org-co{font:inherit;cursor:pointer}.hr-org-branch:after{content:'';position:absolute;left:50%;bottom:-18px;width:2px;height:18px;background:#8eb6ff}.hr-org-kids{align-items:flex-start}[data-staff]{display:flex;flex-direction:column;gap:16px}.hr-staff .hr-home-kpis,.hr-staff .hr-clock-grid{gap:16px}"})}catch(a){}})(),document.head.appendChild(t)}}();
+var g=o("/api/hr/staff"),v=state.status;return Promise.all([v,g]).then((function(a){if(state.alive&&e===state.ticket&&state.tab===n){var r=Object.assign({configured:a[0].configured},a[1]);state.view=r,"attendance"===n?y(t,r):"overtime"===n?w(t,r):"staff"===n?S(t,r):"org"===n&&C(t,r)}})).catch((function(a){if(state.alive&&e===state.ticket){if(403===a.status){var r=document.querySelector('a[href="/hr"]');return r&&r.remove(),void(t.innerHTML='<div class="xm-page hr-page xm-ui-scope"><p class="hr-msg is-error">没有智能人事权限</p></div>')}u(t,a.message||"读取失败",!0);return false}}))}}function I(e,state,a){t.some((function(t){return t.id===a}))&&(state.tab=a,Array.prototype.forEach.call(e.querySelectorAll(".hr-tab"),(function(t){var e=t.getAttribute("data-tab")===a;t.setAttribute("aria-selected",e?"true":"false"),t.tabIndex=e?0:-1})),p(e,a,r().slice(0,7),r()),D(e,state))}function L(t,e){var a=t.elements[e];return a?String(a.value||"").trim():""}function H(t,e){var a=new Blob(["\ufeff"+e],{type:"text/csv;charset=utf-8"}),r=document.createElement("a");r.href=URL.createObjectURL(a),r.download=t,r.click(),URL.revokeObjectURL(r.href)}function P(form,person,people){form.elements.department.innerHTML=staffDepartmentOptions(people,person?.department);form.querySelector("[data-staff-enroll]").hidden=!person?.needsOrganization;form.elements.syncOrganization.checked=false;staffFields.forEach(([key])=>{form.elements[key].value=person?(staffEditValue(person,key)??""):key==="status"?"在职":""});var button=form.querySelector("button[type=submit]");if(person?.id)form.setAttribute("data-staff-id",String(person.id));else form.removeAttribute("data-staff-id");button.textContent=person?"保存修改":"登记"}var F="undefined"==typeof window?null:window;F&&(F.XmModules=F.XmModules||{},F.XmModules["/hr"]={mount:function(e){!function(){if(!document.getElementById("hr-page-style")){var t=document.createElement("style");t.id="hr-page-style",t.textContent=".hr-page{color:var(--xm-ink)}html[data-theme='dark'] .hr-msg.is-error{color:#ff7875}.hr-board-kpi b{order:2}.hr-board-kpi i{order:3;display:flex;width:52px}.hr-board-kpi span{order:1}",(function(){try{var e=Uint8Array.from(atob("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"),function(c){return c.charCodeAt(0)});new Response(new Blob([e]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text().then(function(a){t.textContent=a+".hr-todo{align-items:flex-start}.hr-todo .hr-todo-names{display:block;margin-top:4px;line-height:1.55;white-space:normal}button.hr-org-co{font:inherit;cursor:pointer}.hr-org-branch:after{content:'';position:absolute;left:50%;bottom:-18px;width:2px;height:18px;background:#8eb6ff}.hr-org-kids{align-items:flex-start}[data-staff]{display:flex;flex-direction:column;gap:16px}.hr-staff .hr-home-kpis,.hr-staff .hr-clock-grid{gap:16px}"})}catch(a){}})(),document.head.appendChild(t)}}();
   mountStaffRosterStyles();
   mountEffortStyles();
+  mountRecruitStyles();
   if (!document.getElementById("xm-hr-org-chart-style")) {
     const orgChartStyle = document.createElement("style");
     orgChartStyle.id = "xm-hr-org-chart-style";
@@ -3091,7 +4404,7 @@ var g,v=state.status;if("staff"===n||"org"===n)g=o("/api/hr/staff");else{var x=t
     `;
     document.head.appendChild(dashboardStyle);
   }
-var state={tab:"attendance",ticket:0,alive:!0};function n(t){if(state.alive&&t.target&&t.target.closest){var a=t.target.closest(".hr-tab");if(!a&&"xm-notice-mask"===t.target.id)for(var r=e.querySelectorAll(".hr-tab"),n=0;n<r.length;n++){var o=r[n].getBoundingClientRect();t.clientX>=o.left&&t.clientX<=o.right&&t.clientY>=o.top&&t.clientY<=o.bottom&&(a=r[n])}a&&e.contains(a)&&I(e,state,a.getAttribute("data-tab"))}}return e.innerHTML='<div class="xm-page hr-page xm-ui-scope"><div data-dashboard-header></div><div class="hr-top"><div class="hr-tabs" role="tablist" aria-label="智能人事">'+t.map((function(t,e){var r=0===e;return'<button type="button" class="hr-tab" role="tab" data-tab="'+t.id+'" aria-selected="'+(r?"true":"false")+'" tabindex="'+(r?"0":"-1")+'">'+a(t.label)+"</button>"})).join("")+'</div><div class="hr-refresh"><span class="hr-updated" data-usage>本月用量读取中</span><span class="hr-updated" data-updated>尚未更新</span><button type="button" class="hr-primary" data-act="refresh-board">刷新数据</button></div></div><div class="hr-body" role="tabpanel"></div></div>',p(e,state.tab,r().slice(0,7),r()),window.addEventListener("click",n,!0),e.addEventListener("click",(function(t){const leaveCell=t.target.closest("[data-clock-leave-cell]");if(leaveCell&&state.tab==="clock"&&state.view)return void openClockLeaveDate(e,clockView(e,state.view),leaveCell);if(state.tab==="attendance"&&state.view&&handleDashboardAction(e,state.view,t.target))return;var a=t.target.closest("button[data-recruit-view],button[data-recruit-page],button[data-act='recruit-new'],button[data-act='onboard-new'],button[data-act='recruit-reset']");if(a&&e.contains(a)&&"recruit"===state.tab){if(t.preventDefault(),a.hasAttribute("data-recruit-view")&&(e.setAttribute("data-recruit-view",a.getAttribute("data-recruit-view")||"list"),e.setAttribute("data-recruit-page","1")),a.hasAttribute("data-recruit-page")){var n=Number(a.getAttribute("data-recruit-page"));n>=1&&e.setAttribute("data-recruit-page",String(n))}if("recruit-reset"===a.getAttribute("data-act")){["data-recruit-position","data-recruit-channel","data-recruit-stage","data-recruit-page"].forEach((function(t){e.removeAttribute(t)}));var i=e.querySelector("[data-recruit-q]");i&&(i.value="")}if("recruit-new"===a.getAttribute("data-act")||"onboard-new"===a.getAttribute("data-act")){var l=e.querySelector("form[data-form='"+("onboard-new"===a.getAttribute("data-act")?"onboard":"recruit")+"']");l&&(l.hidden=!1,l.scrollIntoView&&l.scrollIntoView())}state.view&&recruitFill(e,state.view)}else{var d=t.target.closest("button[data-staff-view],button[data-staff-page],button[data-staff-open],button[data-act='staff-new'],button[data-act='staff-reset'],button[data-act='staff-query']");if(d&&e.contains(d)&&"staff"===state.tab){if(t.preventDefault(),d.hasAttribute("data-staff-view")&&(e.setAttribute("data-staff-view",d.getAttribute("data-staff-view")||"list"),e.setAttribute("data-staff-page","1")),d.hasAttribute("data-staff-open")&&openStaffProfile(e,d.getAttribute("data-staff-open")),d.hasAttribute("data-staff-page")){var s=Number(d.getAttribute("data-staff-page"));s>=1&&e.setAttribute("data-staff-page",String(s))}if("staff-reset"===d.getAttribute("data-act")){["data-staff-dept","data-staff-state","data-staff-level","data-staff-from","data-staff-to","data-staff-page"].forEach((function(t){e.removeAttribute(t)}));var c=e.querySelector("[data-staff-search]");c&&(c.value="")}if("staff-new"===d.getAttribute("data-act")){var p=e.querySelector("form[data-form='staff']");p&&(p.hidden=!1,P(p,null,state.view?.staff),p.scrollIntoView&&p.scrollIntoView())}state.view&&S(e,state.view),d.hasAttribute("data-staff-open")&&focusStaffProfileDetails(e)}else{var f=t.target.closest("button[data-clock-view],button[data-clock-page],button[data-act='clock-reset'],button[data-act='clock-query'],button[data-act='clock-export']");if(f&&e.contains(f)&&state.view&&"clock"===state.tab){if(t.preventDefault(),f.hasAttribute("data-clock-view")&&(e.setAttribute("data-clock-view",f.getAttribute("data-clock-view")||"detail"),e.setAttribute("data-clock-page","1")),f.hasAttribute("data-clock-page")){var h=Number(f.getAttribute("data-clock-page"));h>=1&&e.setAttribute("data-clock-page",String(h))}const action=f.getAttribute("data-act");
+var state={tab:"attendance",ticket:0,alive:!0};function n(t){if(state.alive&&t.target&&t.target.closest){var a=t.target.closest(".hr-tab");if(!a&&"xm-notice-mask"===t.target.id)for(var r=e.querySelectorAll(".hr-tab"),n=0;n<r.length;n++){var o=r[n].getBoundingClientRect();t.clientX>=o.left&&t.clientX<=o.right&&t.clientY>=o.top&&t.clientY<=o.bottom&&(a=r[n])}a&&e.contains(a)&&I(e,state,a.getAttribute("data-tab"))}}return e.innerHTML='<div class="xm-page hr-page xm-ui-scope"><div data-dashboard-header></div><div class="hr-top"><div class="hr-tabs" role="tablist" aria-label="智能人事">'+t.map((function(t,e){var r=0===e;return'<button type="button" class="hr-tab" role="tab" data-tab="'+t.id+'" aria-selected="'+(r?"true":"false")+'" tabindex="'+(r?"0":"-1")+'">'+a(t.label)+"</button>"})).join("")+'</div><div class="hr-refresh"><span class="hr-updated" data-usage>本月用量读取中</span><span class="hr-updated" data-updated>尚未更新</span><button type="button" class="hr-primary" data-act="refresh-board">刷新数据</button></div></div><div class="hr-body" role="tabpanel"></div></div>',p(e,state.tab,r().slice(0,7),r()),window.addEventListener("click",n,!0),e.addEventListener("click",(function(t){const leaveCell=t.target.closest("[data-clock-leave-cell]");if(leaveCell&&state.tab==="clock"&&state.view)return void openClockLeaveDate(e,clockView(e,state.view),leaveCell);if(state.tab==="attendance"&&state.view&&handleDashboardAction(e,state.view,t.target))return;if(state.tab==="recruit")return;var d=t.target.closest("button[data-staff-view],button[data-staff-page],button[data-staff-open],button[data-act='staff-new'],button[data-act='staff-reset'],button[data-act='staff-query']");if(d&&e.contains(d)&&"staff"===state.tab){if(t.preventDefault(),d.hasAttribute("data-staff-view")&&(e.setAttribute("data-staff-view",d.getAttribute("data-staff-view")||"list"),e.setAttribute("data-staff-page","1")),d.hasAttribute("data-staff-open")&&openStaffProfile(e,d.getAttribute("data-staff-open")),d.hasAttribute("data-staff-page")){var s=Number(d.getAttribute("data-staff-page"));s>=1&&e.setAttribute("data-staff-page",String(s))}if("staff-reset"===d.getAttribute("data-act")){["data-staff-dept","data-staff-state","data-staff-level","data-staff-from","data-staff-to","data-staff-page"].forEach((function(t){e.removeAttribute(t)}));var c=e.querySelector("[data-staff-search]");c&&(c.value="")}if("staff-new"===d.getAttribute("data-act")){var p=e.querySelector("form[data-form='staff']");p&&(p.hidden=!1,P(p,null,state.view?.staff),p.scrollIntoView&&p.scrollIntoView())}state.view&&S(e,state.view),d.hasAttribute("data-staff-open")&&focusStaffProfileDetails(e)}else{var f=t.target.closest("button[data-clock-view],button[data-clock-page],button[data-act='clock-reset'],button[data-act='clock-query'],button[data-act='clock-export']");if(f&&e.contains(f)&&state.view&&"clock"===state.tab){if(t.preventDefault(),f.hasAttribute("data-clock-view")&&(e.setAttribute("data-clock-view",f.getAttribute("data-clock-view")||"detail"),e.setAttribute("data-clock-page","1")),f.hasAttribute("data-clock-page")){var h=Number(f.getAttribute("data-clock-page"));h>=1&&e.setAttribute("data-clock-page",String(h))}const action=f.getAttribute("data-act");
 if(action==="clock-reset"){
   clearClockDate(e);
   ["data-clock-q","data-clock-dept","data-clock-status"].forEach((name)=>e.removeAttribute(name));
@@ -3107,7 +4420,30 @@ if(action==="clock-export"){
   if(state.clockPending)return;
   const view=clockView(e,state.view);
   if(!view.detailReady)return;
-  var m=view.rows.map((function(t){return[t.name,t.job,t.dept,t.date,String(t.on||"").slice(11,16),String(t.off||"").slice(11,16),t.hours,t.status].map(j).join(",")}));return void H("考勤明细.csv",["姓名","工号","部门","日期","上班","下班","时长","状态"].join(",")+"\n"+m.join("\n"))}if(!state.clockPending)renderClock(e,state.view)}else{var g=t.target.closest("[data-org-dept],[data-org-view],[data-org-fold],[data-org-zoom]");if(g&&e.contains(g)&&state.view&&"org"===state.tab){if(t.preventDefault(),g.hasAttribute("data-org-zoom")){var b=g.getAttribute("data-org-zoom"),v=Number(e.getAttribute("data-org-zoom")||"100"),x="in"===b?Math.min(140,v+20):Math.max(60,v-20);e.setAttribute("data-org-zoom",String(x))}return["data-org-dept","data-org-view","data-org-fold"].forEach((function(t){g.hasAttribute(t)&&e.setAttribute(t,g.getAttribute(t)||"")})),void C(e,state.view)}var k=t.target.closest("[data-act='org-new']");if(k&&e.contains(k))return t.preventDefault(),void u(e,"部门来自花名册。在员工管理里填写部门，这里就会多出一个部门。",!1);var A=t.target.closest("[data-act='org-add']");if(A&&e.contains(A))return t.preventDefault(),void I(e,state,"staff");var M=t.target.closest("[data-act='org-export']");if(M&&e.contains(M)&&state.view)t.preventDefault(),m=E(e,state.view).rows.map((function(t){return[t.name,t.jobNumber,t.position,t.department,t.joinedOn,t.status].map(j).join(",")})),H("组织架构.csv",["姓名","工号","岗位","部门","入职日期","状态"].join(",")+"\n"+m.join("\n"));else{var F=t.target.closest("[data-act='refresh-board']");if(F&&e.contains(F)){if(t.preventDefault(),F.disabled)return;var V=r();return F.disabled=!0,F.textContent="正在拉取",void o("/api/hr/sync",{method:"POST",body:{date:V}}).then((function(t){!function(t,e){var a=t.querySelector("[data-updated]");a&&e&&(a.textContent=String(e).replace("T"," ").slice(0,16))}(e,t.updatedAt),state.home={},state.clocks={},state.effort={},"attendance"!==state.tab&&"clock"!==state.tab&&"pay"!==state.tab&&"overtime"!==state.tab||D(e,state),u(e,t.paused?"钉钉调用已暂停，先看已留档的数据":!1===t.configured?"钉钉还没配置":"已刷新 "+V,!1)})).catch((function(t){u(e,t.message,!0)})).then((function(){F.disabled=!1,F.textContent="刷新数据"}))}var B=t.target.closest("[data-act='download']");if(B&&e.contains(B))return t.preventDefault(),void(state.view&&function(t){var e=["姓名,部门,工号,角色,组织姓名,月累计（时.分）"];(t.people||[]).forEach((function(t){e.push([t.name,t.department,t.jobNumber,t.role,t.orgName,formatEffortHours(t.hours)].map(j).join(","))})),e.push(""),e.push("姓名,日期,下班,时长（时.分）"),(t.people||[]).forEach((function(t){(t.days||[]).forEach((function(a){e.push([t.name,a.date,String(a.offAt||"").slice(11,16),formatEffortHours(a.hours)].map(j).join(","))}))}));var a=new Blob(["\ufeff"+e.join("\n")],{type:"text/csv;charset=utf-8"}),r=document.createElement("a");r.href=URL.createObjectURL(a),r.download="奋斗时长-"+(t.month||"全部")+".csv",document.body.appendChild(r),r.click(),r.remove(),setTimeout((function(){URL.revokeObjectURL(r.href)}),1e3)}(state.view));var Y=t.target.closest("[data-act='bind']");if(Y&&e.contains(Y)){t.preventDefault();var X=Y.closest("[data-link]"),J=X&&X.querySelector("[data-pick-person]"),Q=X&&X.querySelector("[data-pick-user]"),G=Y.getAttribute("data-person")||(J?J.value:""),Z=Y.getAttribute("data-user")||(Q?Q.value:"");o("/api/hr/links",{method:"POST",body:{personId:Number(G),dingtalkUserId:Z}}).then((function(){state.effort={},D(e,state)})).catch((function(t){u(e,t.message,!0)}))}else{var $=t.target.closest("[data-act='unbind']");if($&&e.contains($))return t.preventDefault(),void o("/api/hr/links/"+encodeURIComponent($.getAttribute("data-person")),{method:"DELETE"}).then((function(){state.effort={},D(e,state)})).catch((function(t){u(e,t.message,!0)}));var _=t.target.closest("[data-watch-open]");if(_&&e.contains(_)){t.preventDefault();var K=_.getAttribute("data-watch-open");return e.setAttribute("data-watch",e.getAttribute("data-watch")===K?"":K),void(state.view&&w(e,state.view))}if((dt=t.target.closest("[data-effort]"))&&e.contains(dt)){t.preventDefault();var W=dt.getAttribute("data-effort");return e.setAttribute("data-open",e.getAttribute("data-open")===W?"":W),void(state.view&&w(e,state.view))}if(handleStaffTemplateAction(e,t))return;if((at=t.target.closest("[data-act='staff-pick']"))&&e.contains(at)){t.preventDefault();var et=e.querySelector("[data-staff-file]");et&&et.click()}else{var at;if((at=t.target.closest("[data-staff-pick]"))&&e.contains(at)){t.preventDefault();var rt=at.getAttribute("data-staff-pick");return e.setAttribute("data-staff-pick",e.getAttribute("data-staff-pick")===rt?"":rt),void(state.view&&S(e,state.view))}var nt=t.target.closest("[data-act='staff-sync']");if(nt&&e.contains(nt))return t.preventDefault(),nt.disabled=!0,void o("/api/hr/staff/sync",{method:"POST",body:{}}).then((function(t){u(e,t.added?"已从打卡带入 "+t.added+" 人，请在待同步中核对":"打卡里的运营人员都已经在花名册里",!1),D(e,state)})).catch((function(t){u(e,t.message,!0)})).then((function(){nt.disabled=!1}));var ot=t.target.closest("[data-act='join']");if(ot&&e.contains(ot))return t.preventDefault(),ot.disabled=!0,void o("/api/hr/recruits/"+encodeURIComponent(ot.getAttribute("data-id"))+"/join",{method:"POST",body:{}}).then((function(t){u(e,t.already?"已经登记过入职":"已登记入职，已写入员工管理的在职人员",!1),D(e,state)})).catch((function(t){u(e,t.message,!0),ot.disabled=!1}));var it=t.target.closest("[data-act='staff-edit']");if(it&&e.contains(it)){t.preventDefault();var lt=Number(it.getAttribute("data-id")),dt=(state.view&&state.view.staff||[]).filter((function(t){return Number(t.id)===lt}))[0],st=e.querySelector("form[data-form='staff']");dt&&st&&(st.hidden=!1,P(st,dt,state.view.staff),st.scrollIntoView&&st.scrollIntoView())}else{var ct=t.target.closest("[data-act='delete']");if(ct&&e.contains(ct)&&window.confirm(ct.getAttribute("data-kind")==="staff"?"从组织中心和智能人事员工名单删除？办理离职请编辑在职状态。":"删除这条记录？")){var ut=ct.getAttribute("data-kind");o("/api/hr"+("onboard"===ut?"/onboards/":ut.startsWith("staff")?"/staff/":"/recruits/")+ct.getAttribute("data-id"),{method:"DELETE"}).then((function(){D(e,state)})).catch((function(t){u(e,t.message,!0)}))}}}}}}}}})),bindStaffInline(e,state),e.addEventListener("submit",(function(t){var a=t.target.closest("form[data-form]");if(a&&e.contains(a)){t.preventDefault();var n=a.getAttribute("data-form"),i=e.querySelector("[data-join-month]"),l=i&&i.value?i.value:r().slice(0,7),d=r(),s=a.getAttribute("data-staff-id"),c="staff"===n?staffFormBody(a,(state.view?.staff||[]).find(person=>String(person.id)===s)):"onboard"===n?{name:L(a,"name"),gender:L(a,"gender"),department:L(a,"department"),position:L(a,"position"),joinedOn:L(a,"joinedOn"),phone:L(a,"phone"),hometown:L(a,"hometown"),channel:L(a,"channel"),inviter:L(a,"inviter"),note:L(a,"note"),detail:L(a,"detail")}:{name:L(a,"name"),gender:L(a,"gender"),position:L(a,"position"),expectedJoin:L(a,"expectedJoin"),phone:L(a,"phone"),hometown:L(a,"hometown"),channel:L(a,"channel"),inviter:L(a,"inviter"),note:L(a,"note"),detail:L(a,"detail"),recordDate:d.slice(0,7)===l?d:l+"-01"},p=a.querySelector("button[type='submit']");p&&(p.disabled=!0),o("/api/hr"+("staff"===n?s?"/staff/"+encodeURIComponent(s):"/staff":"onboard"===n?"/onboards":"/recruits"),{method:"staff"===n&&s?"PUT":"POST",body:c}).then((function(){a.reset(),"staff"===n&&(a.hidden=!0,P(a,null)),("recruit"===n||"onboard"===n)&&(a.hidden=!0),u(e,"已保存",!1),Promise.resolve(D(e,state)).then(()=>{if("staff"===n&&s)focusStaffProfileDetails(e,s)})})).catch((function(t){u(e,t.message,!0)})).then((function(){p&&(p.disabled=!1)}))}})),e.addEventListener("compositionstart",(event)=>hrComposing.add(event.target)),
+  var m=view.rows.map((function(t){return[t.name,t.job,t.dept,t.date,String(t.on||"").slice(11,16),String(t.off||"").slice(11,16),t.hours,t.status].map(j).join(",")}));return void H("考勤明细.csv",["姓名","工号","部门","日期","上班","下班","时长","状态"].join(",")+"\n"+m.join("\n"))}if(!state.clockPending)renderClock(e,state.view)}else{var g=t.target.closest("[data-org-dept],[data-org-view],[data-org-fold],[data-org-zoom]");if(g&&e.contains(g)&&state.view&&"org"===state.tab){if(t.preventDefault(),g.hasAttribute("data-org-zoom")){var b=g.getAttribute("data-org-zoom"),v=Number(e.getAttribute("data-org-zoom")||"100"),x="in"===b?Math.min(140,v+20):Math.max(60,v-20);e.setAttribute("data-org-zoom",String(x))}return["data-org-dept","data-org-view","data-org-fold"].forEach((function(t){g.hasAttribute(t)&&e.setAttribute(t,g.getAttribute(t)||"")})),void C(e,state.view)}var k=t.target.closest("[data-act='org-new']");if(k&&e.contains(k))return t.preventDefault(),void u(e,"部门来自花名册。在员工管理里填写部门，这里就会多出一个部门。",!1);var A=t.target.closest("[data-act='org-add']");if(A&&e.contains(A))return t.preventDefault(),void I(e,state,"staff");var M=t.target.closest("[data-act='org-export']");if(M&&e.contains(M)&&state.view)t.preventDefault(),m=E(e,state.view).rows.map((function(t){return[t.name,t.jobNumber,t.position,t.department,t.joinedOn,t.status].map(j).join(",")})),H("组织架构.csv",["姓名","工号","岗位","部门","入职日期","状态"].join(",")+"\n"+m.join("\n"));else{var F=t.target.closest("[data-act='refresh-board']");if(F&&e.contains(F)){if(t.preventDefault(),F.disabled)return;var V=r();return F.disabled=!0,F.textContent="正在拉取",void o("/api/hr/sync",{method:"POST",body:{date:V}}).then((function(t){!function(t,e){var a=t.querySelector("[data-updated]");a&&e&&(a.textContent=String(e).replace("T"," ").slice(0,16))}(e,t.updatedAt),state.home={},state.clocks={},state.effort={},"attendance"!==state.tab&&"clock"!==state.tab&&"pay"!==state.tab&&"overtime"!==state.tab||D(e,state),u(e,t.paused?"钉钉调用已暂停，先看已留档的数据":!1===t.configured?"钉钉还没配置":"已刷新 "+V,!1)})).catch((function(t){u(e,t.message,!0)})).then((function(){F.disabled=!1,F.textContent="刷新数据"}))}var B=t.target.closest("[data-act='download']");if(B&&e.contains(B))return t.preventDefault(),void(state.view&&function(t){var e=["姓名,部门,工号,角色,组织姓名,月累计（时.分）"];(t.people||[]).forEach((function(t){e.push([t.name,t.department,t.jobNumber,t.role,t.orgName,formatEffortHours(t.hours)].map(j).join(","))})),e.push(""),e.push("姓名,日期,下班,时长（时.分）"),(t.people||[]).forEach((function(t){(t.days||[]).forEach((function(a){e.push([t.name,a.date,String(a.offAt||"").slice(11,16),formatEffortHours(a.hours)].map(j).join(","))}))}));var a=new Blob(["\ufeff"+e.join("\n")],{type:"text/csv;charset=utf-8"}),r=document.createElement("a");r.href=URL.createObjectURL(a),r.download="奋斗时长-"+(t.month||"全部")+".csv",document.body.appendChild(r),r.click(),r.remove(),setTimeout((function(){URL.revokeObjectURL(r.href)}),1e3)}(state.view));var Y=t.target.closest("[data-act='bind']");if(Y&&e.contains(Y)){t.preventDefault();var X=Y.closest("[data-link]"),J=X&&X.querySelector("[data-pick-person]"),Q=X&&X.querySelector("[data-pick-user]"),G=Y.getAttribute("data-person")||(J?J.value:""),Z=Y.getAttribute("data-user")||(Q?Q.value:"");o("/api/hr/links",{method:"POST",body:{personId:Number(G),dingtalkUserId:Z}}).then((function(){state.effort={},D(e,state)})).catch((function(t){u(e,t.message,!0)}))}else{var $=t.target.closest("[data-act='unbind']");if($&&e.contains($))return t.preventDefault(),void o("/api/hr/links/"+encodeURIComponent($.getAttribute("data-person")),{method:"DELETE"}).then((function(){state.effort={},D(e,state)})).catch((function(t){u(e,t.message,!0)}));var _=t.target.closest("[data-watch-open]");if(_&&e.contains(_)){t.preventDefault();var K=_.getAttribute("data-watch-open");return e.setAttribute("data-watch",e.getAttribute("data-watch")===K?"":K),void(state.view&&w(e,state.view))}if((dt=t.target.closest("[data-effort]"))&&e.contains(dt)){t.preventDefault();var W=dt.getAttribute("data-effort");return e.setAttribute("data-open",e.getAttribute("data-open")===W?"":W),void(state.view&&w(e,state.view))}if(handleStaffTemplateAction(e,t))return;if((at=t.target.closest("[data-act='staff-pick']"))&&e.contains(at)){t.preventDefault();var et=e.querySelector("[data-staff-file]");et&&et.click()}else{var at;if((at=t.target.closest("[data-staff-pick]"))&&e.contains(at)){t.preventDefault();var rt=at.getAttribute("data-staff-pick");return e.setAttribute("data-staff-pick",e.getAttribute("data-staff-pick")===rt?"":rt),void(state.view&&S(e,state.view))}var nt=t.target.closest("[data-act='staff-sync']");if(nt&&e.contains(nt))return t.preventDefault(),nt.disabled=!0,void o("/api/hr/staff/sync",{method:"POST",body:{}}).then((function(t){u(e,t.added?"已从打卡带入 "+t.added+" 人，请在待同步中核对":"打卡里的运营人员都已经在花名册里",!1),D(e,state)})).catch((function(t){u(e,t.message,!0)})).then((function(){nt.disabled=!1}));var it=t.target.closest("[data-act='staff-edit']");if(it&&e.contains(it)){t.preventDefault();var lt=Number(it.getAttribute("data-id")),dt=(state.view&&state.view.staff||[]).filter((function(t){return Number(t.id)===lt}))[0],st=e.querySelector("form[data-form='staff']");dt&&st&&(st.hidden=!1,P(st,dt,state.view.staff),st.scrollIntoView&&st.scrollIntoView())}else{var ct=t.target.closest("[data-act='delete']");if(ct&&e.contains(ct)&&window.confirm(ct.getAttribute("data-kind")==="staff"?"从组织中心和智能人事员工名单删除？办理离职请编辑在职状态。":"删除这条记录？")){o("/api/hr/staff/"+encodeURIComponent(ct.getAttribute("data-id")),{method:"DELETE"}).then((function(){D(e,state)})).catch((function(t){u(e,t.message,!0)}))}}}}}}}})),bindStaffInline(e,state),bindRecruit(e,state),e.addEventListener("submit", async (event) => {
+  const form = event.target.closest('form[data-form="staff"]');
+  if (!form || !e.contains(form)) return;
+  event.preventDefault();
+  const id = form.getAttribute("data-staff-id");
+  const person = (state.view?.staff || []).find((item) => String(item.id) === id);
+  const button = form.querySelector('button[type="submit"]');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await o(id ? "/api/hr/staff/" + encodeURIComponent(id) : "/api/hr/staff",
+      { method: id ? "PUT" : "POST", body: staffFormBody(form, person) });
+    form.reset();
+    form.hidden = true;
+    P(form, null);
+    u(e, "已保存", false);
+    await D(e, state);
+    if (id) focusStaffProfileDetails(e, id);
+  } catch (error) {
+    u(e, error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}),e.addEventListener("compositionstart",(event)=>hrComposing.add(event.target)),
 e.addEventListener("compositionend",(event)=>{
   const input=event.target;
   hrComposing.delete(input);
@@ -3115,7 +4451,7 @@ e.addEventListener("compositionend",(event)=>{
 }),
 e.addEventListener("input",(event)=>{
   if(!event.isComposing&&!hrComposing.has(event.target))applyHrSearch(e,state,event.target);
-}),e.addEventListener("change",(function(t){var a=t.target;if(a&&e.contains(a))if(a.matches("[data-month], [data-range], [data-join-month]"))D(e,state);else{if(a.matches("[data-recruit-position],[data-recruit-channel],[data-recruit-stage]"))return e.setAttribute(a.hasAttribute("data-recruit-position")?"data-recruit-position":a.hasAttribute("data-recruit-channel")?"data-recruit-channel":"data-recruit-stage",a.value),e.setAttribute("data-recruit-page","1"),void(state.view&&"recruit"===state.tab&&T(e,state.view));if(a.matches("[data-staff-dept],[data-staff-state],[data-staff-level],[data-staff-from],[data-staff-to]"))return e.setAttribute(a.hasAttribute("data-staff-dept")?"data-staff-dept":a.hasAttribute("data-staff-state")?"data-staff-state":a.hasAttribute("data-staff-level")?"data-staff-level":a.hasAttribute("data-staff-from")?"data-staff-from":"data-staff-to",a.value),e.setAttribute("data-staff-page","1"),void(state.view&&"staff"===state.tab&&S(e,state.view));if(a.matches("[data-clock-date]")){
+}),e.addEventListener("change",(function(t){var a=t.target;if(a&&e.contains(a))if(a.matches("[data-month], [data-range]"))D(e,state);else{if(a.matches("[data-staff-dept],[data-staff-state],[data-staff-level],[data-staff-from],[data-staff-to]"))return e.setAttribute(a.hasAttribute("data-staff-dept")?"data-staff-dept":a.hasAttribute("data-staff-state")?"data-staff-state":a.hasAttribute("data-staff-level")?"data-staff-level":a.hasAttribute("data-staff-from")?"data-staff-from":"data-staff-to",a.value),e.setAttribute("data-staff-page","1"),void(state.view&&"staff"===state.tab&&S(e,state.view));if(a.matches("[data-clock-date]")){
   if(readClockDate(e))D(e,state);
   return;
 }
@@ -3140,4 +4476,4 @@ if(a.matches("[data-clock-dept],[data-clock-status]")){
   if(state.view&&state.tab==="clock"&&!state.clockPending)renderClock(e,state.view,true);
   return;
 }
-if(a.matches("[data-org-status]"))return e.setAttribute("data-org-status",a.value),void(state.view&&C(e,state.view));if(a.matches("[data-org-pos]"))return e.setAttribute("data-org-pos",a.value),void(state.view&&C(e,state.view));if(a.matches("[data-org-move]")){var r=Number(a.getAttribute("data-org-move")),n=a.value;if(!r||!n||!state.view)return;o("/api/hr/staff/"+encodeURIComponent(r),{method:"PUT",body:{department:n,replace:!1}}).then((function(t){var a=(state.view.staff||[]).filter((function(t){return Number(t.id)===r}))[0];a&&(a.department=t.staff&&t.staff.department||n),u(e,"已调整部门",!1),C(e,state.view)})).catch((function(t){u(e,t.message,!0),D(e,state)}))}else{if(a.matches("[data-staff-file],[data-staff-leave-file]")){var f=a.files&&a.files[0];a.value="";if(f)importStaffFile(e,state,f,a.hasAttribute("data-staff-leave-file"))}else a.matches("[data-staff-status]")&&o("/api/hr/staff/"+encodeURIComponent(a.getAttribute("data-id")),{method:"PUT",body:{status:a.value,replace:!1}}).then((function(){u(e,"已保存",!1);D(e,state)})).catch((function(t){u(e,t.message,!0)}))}}})),o("/api/hr/status").then((function(status){var slot=e.querySelector("[data-usage]");if(!slot||!status||!status.usage)return;var usage=status.usage,text=(usage.months||[]).map((function(row){return row.month+" "+row.total+"/"+row.cap})).join("，");slot.textContent=(text||"本月还没有用量")+(usage.paused?"，调用已暂停":"")+"。每月到 "+(usage.stopAt||9000)+" 自动停，避免超过 "+(usage.cap||10000)})).catch((function(){})),D(e,state),function(){state.alive=!1,stopOrgConnections(e),window.removeEventListener("click",n,!0),e.innerHTML=""}},unmount:function(){}})}();
+if(a.matches("[data-org-status]"))return e.setAttribute("data-org-status",a.value),void(state.view&&C(e,state.view));if(a.matches("[data-org-pos]"))return e.setAttribute("data-org-pos",a.value),void(state.view&&C(e,state.view));if(a.matches("[data-org-move]")){var r=Number(a.getAttribute("data-org-move")),n=a.value;if(!r||!n||!state.view)return;o("/api/hr/staff/"+encodeURIComponent(r),{method:"PUT",body:{department:n,replace:!1}}).then((function(t){var a=(state.view.staff||[]).filter((function(t){return Number(t.id)===r}))[0];a&&(a.department=t.staff&&t.staff.department||n),u(e,"已调整部门",!1),C(e,state.view)})).catch((function(t){u(e,t.message,!0),D(e,state)}))}else{if(a.matches("[data-staff-file],[data-staff-leave-file]")){var f=a.files&&a.files[0];a.value="";if(f)importStaffFile(e,state,f,a.hasAttribute("data-staff-leave-file"))}else a.matches("[data-staff-status]")&&o("/api/hr/staff/"+encodeURIComponent(a.getAttribute("data-id")),{method:"PUT",body:{status:a.value,replace:!1}}).then((function(){u(e,"已保存",!1);D(e,state)})).catch((function(t){u(e,t.message,!0)}))}}})),o("/api/hr/status").then((function(status){var slot=e.querySelector("[data-usage]");if(!slot||!status||!status.usage)return;var usage=status.usage,text=(usage.months||[]).map((function(row){return row.month+" "+row.total+"/"+row.cap})).join("，");slot.textContent=(text||"本月还没有用量")+(usage.paused?"，调用已暂停":"")+"。每月到 "+(usage.stopAt||9000)+" 自动停，避免超过 "+(usage.cap||10000)})).catch((function(){})),D(e,state),function(){state.alive=!1,stopOrgConnections(e),stopRecruitTrend(e),window.removeEventListener("click",n,!0),e.innerHTML=""}},unmount:function(){}})}();

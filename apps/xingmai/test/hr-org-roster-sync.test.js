@@ -3,7 +3,7 @@ import { once } from "node:events";
 import test from "node:test";
 import express from "express";
 import { hrRouter } from "../src/modules/hr/router.js";
-import { createStaff, resetHrStore, saveDingUsers, saveEffortMonth } from "../src/modules/hr/store.js";
+import { createRecruitDemand, createStaff, resetHrStore, saveDingUsers, saveEffortMonth } from "../src/modules/hr/store.js";
 import { effortReport } from "../src/modules/hr/sync.js";
 import { peopleRouter } from "../src/modules/people/router.js";
 import { resetSiteAcl, savePersonSiteAcl } from "../src/modules/people/site-acl.js";
@@ -19,9 +19,10 @@ test.beforeEach(() => {
 async function openApi(t) {
   const app = express();
   app.use(express.json(), (req, _res, next) => {
+    const account = req.get("x-test-account");
     req.user = req.get("x-test-hr")
       ? { username: "人事测试", department: "人事部" }
-      : { username: "罗成" };
+      : { username: account ? decodeURIComponent(account) : "罗成", displayName: "罗成" };
     next();
   });
   app.use("/api/people", peopleRouter);
@@ -30,10 +31,13 @@ async function openApi(t) {
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  return async (path, { method = "GET", body, hrOnly = false, status = 200 } = {}) => {
+  return async (path, { method = "GET", body, hrOnly = false, account, status = 200 } = {}) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
       method,
-      headers: { "Content-Type": "application/json", ...(hrOnly ? { "x-test-hr": "1" } : {}) },
+      headers: {
+        "Content-Type": "application/json", ...(hrOnly ? { "x-test-hr": "1" } : {}),
+        ...(account ? { "x-test-account": encodeURIComponent(account) } : {})
+      },
       body: body && JSON.stringify(body)
     });
     const result = await response.json();
@@ -350,6 +354,163 @@ test("招聘转入职时两边创建同一人员，重试保留原记录", async
   assert.equal(people.filter((person) => person.name === recruit.name).length, 1);
   assert.equal(people.find((person) => person.id === staff.orgPersonId).status, "在职");
   assert.equal((await api("/hr/staff")).staff[0].id, staff.id);
+});
+
+test("面试通过转为待入职，再使用实际入职信息登记同一员工档案", async (t) => {
+  const api = await openApi(t);
+  const { interview } = await api("/hr/interviews", {
+    method: "POST", status: 201, body: {
+      candidateName: "面试流程测试", position: "运营", phone: "000-0000-801", education: "本科",
+      interviewAt: "2026-12-02 09:00", expectedJoin: "2026-12-15", notificationResult: "已通知"
+    }
+  });
+  assert.deepEqual((await api("/hr/recruits")).recruits, []);
+  const interviewPath = "/hr/interviews/" + interview.id;
+  const pass = () => api(interviewPath, { method: "PUT", body: { result: "通过" } });
+  const outcomes = await Promise.all([pass(), pass()]);
+  const [pending] = (await api("/hr/recruits")).recruits;
+  assert.ok(outcomes.every(({ interview }) => interview.pendingRecruitId === pending.id));
+  assert.equal(pending.sourceInterviewId, interview.id);
+  assert.equal(pending.education, "本科");
+  assert.equal(pending.detail, "已通知");
+  await api("/hr/recruits/" + pending.id, { method: "PUT", body: { note: "待入职已补充资料" } });
+  await pass();
+  assert.equal((await api("/hr/recruits")).recruits[0].note, "待入职已补充资料");
+
+  const path = "/hr/recruits/" + pending.id + "/join";
+  const body = { joinedOn: "2026-12-16", department: "人事部", position: "人事助理", jobNumber: "FLOW-001" };
+  const attempts = await Promise.all([api(path, { method: "POST", body }), api(path, { method: "POST", body })]);
+  const { staff } = attempts.find((attempt) => !attempt.already);
+  assert.equal(attempts.filter((attempt) => attempt.already).length, 1);
+  const entries = (await api("/hr/staff")).staff.filter((person) => person.name === pending.name);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].id, staff.id);
+  assert.equal(entries[0].joinedOn, "2026-12-16");
+  assert.equal(entries[0].jobNumber, "FLOW-001");
+  assert.equal(entries[0].department, "人事部");
+  assert.equal(entries[0].position, "人事助理");
+  assert.equal(entries[0].education, "本科");
+  assert.equal((await pass()).interview.pendingRecruitId, null);
+  assert.equal((await api("/hr/recruits")).recruits.filter((person) => !person.joined).length, 0);
+});
+
+test("通过面试可关联符合姓名、岗位和手机的既有待入职记录", async (t) => {
+  const api = await openApi(t);
+  const { recruit } = await api("/hr/recruits", { method: "POST", status: 201, body: {
+    name: "已登记候选人", position: "运营", phone: "000-0000-802", recordDate: "2026-12-02", note: "保留登记备注"
+  } });
+  const { interview } = await api("/hr/interviews", { method: "POST", status: 201, body: {
+    candidateName: recruit.name, position: recruit.position, phone: recruit.phone, interviewAt: "2026-12-02 10:00", result: "通过"
+  } });
+  assert.equal(interview.pendingRecruitId, recruit.id);
+  const { recruits } = await api("/hr/recruits");
+  assert.equal(recruits.length, 1);
+  assert.equal(recruits[0].sourceInterviewId, interview.id);
+  assert.equal(recruits[0].note, "保留登记备注");
+});
+
+test("招聘需求独立填报，作者取自登录账号且每人只能编辑自己填报的记录", async (t) => {
+  const api = await openApi(t);
+  const path = "/hr/recruit-demands";
+  const draft = {
+    position: "运营助理", department: "运营部", headcount: 3, expectedOn: "2026-12-18",
+    requirements: "熟悉店铺后台", createdBy: "可伪造的请求字段",
+    localityRequirement: "本地", graduationRequirement: "刚毕业", educationRequirement: "大专及以上"
+  };
+  await api("/hr/recruits", { method: "POST", status: 201, body: { name: "待入职示例", recordDate: "2026-12-02" } });
+  assert.deepEqual((await api(path, { hrOnly: true })).demands, []);
+
+  await api(path, { method: "POST", hrOnly: true, status: 403, body: draft });
+  await api(path, { method: "POST", account: "仅HR查看", status: 403, body: draft });
+  await api(path, { method: "POST", status: 400, body: { ...draft, headcount: 1.5 } });
+  await api(path, { method: "POST", status: 400, body: { ...draft, localityRequirement: "无效" } });
+  const { demand: luo } = await api(path, { method: "POST", status: 201, account: "luocheng", body: draft });
+  const { demand: han } = await api(path, { method: "POST", status: 201, account: "韩梦凯", body: draft });
+  const { demand: shen } = await api(path, { method: "POST", status: 201, account: "沈子晗", body: draft });
+  assert.deepEqual([luo.createdBy, han.createdBy, shen.createdBy], ["罗成", "韩梦凯", "沈子晗"]);
+  await api(path + "/" + han.id, { method: "PUT", account: "沈子晗", status: 403, body: { headcount: 5 } });
+  await api(path + "/" + han.id, { method: "PUT", account: "韩梦凯", body: { headcount: 5, status: "已结束" } });
+  const { author, demands } = await api(path, { hrOnly: true });
+  assert.equal(author, "");
+  assert.equal(demands.length, 3);
+  const updated = demands.find((row) => row.id === han.id);
+  assert.equal(updated.headcount, 5);
+  assert.equal(updated.status, "已结束");
+  assert.equal(updated.requirements, draft.requirements);
+  assert.equal(updated.localityRequirement, "本地");
+  assert.equal(updated.graduationRequirement, "刚毕业");
+  assert.equal(updated.educationRequirement, "大专及以上");
+  assert.equal(updated.genderRequirement, "不限");
+});
+
+test("关联招聘需求后，待入职占用名额，入职转为已入职，取消释放名额", async (t) => {
+  const api = await openApi(t);
+  const { demand } = await api("/hr/recruit-demands", {
+    method: "POST", status: 201, body: { position: "运营助理", department: "运营部", headcount: 3 }
+  });
+  const progress = async () => {
+    const { demands } = await api("/hr/recruit-demands");
+    const { headcount, pendingCount, joinedCount, remainingCount } = demands.find((row) => row.id === demand.id);
+    return [headcount, pendingCount, joinedCount, remainingCount];
+  };
+  const arrange = async (candidateName) => (await api("/hr/interviews", {
+    method: "POST", status: 201, body: { candidateName, position: "运营助理", interviewAt: "2026-12-02 09:00" }
+  })).interview;
+  const pass = async (interview, body = { result: "通过", demandId: demand.id }) => (await api("/hr/interviews/" + interview.id, {
+    method: "PUT", body
+  })).interview;
+  const first = await arrange("需求测试候选人");
+  await api("/hr/interviews/" + first.id, { method: "PUT", status: 404, body: { result: "通过", demandId: 9999 } });
+  assert.equal((await api("/hr/interviews")).interviews[0].result, "待定");
+  assert.deepEqual(await progress(), [3, 0, 0, 3]);
+  const { pendingRecruitId } = await pass(first);
+  assert.equal((await pass(first)).pendingRecruitId, pendingRecruitId);
+  assert.deepEqual(await progress(), [3, 1, 0, 2]);
+  await api("/hr/recruits/" + pendingRecruitId + "/join", { method: "POST", body: {
+    joinedOn: "2026-12-02", department: "运营部", jobNumber: "FLOW-DEMAND"
+  } });
+  assert.deepEqual(await progress(), [3, 0, 1, 2]);
+
+  const second = await arrange("取消待入职候选人");
+  const { pendingRecruitId: cancelId } = await pass(second);
+  assert.deepEqual(await progress(), [3, 1, 1, 1]);
+  await api("/hr/recruits/" + cancelId, { method: "PUT", body: { demandId: "" } });
+  assert.deepEqual(await progress(), [3, 0, 1, 2]);
+  await api("/hr/recruits/" + cancelId, { method: "PUT", body: { demandId: demand.id } });
+  assert.deepEqual(await progress(), [3, 1, 1, 1]);
+  await api("/hr/recruits/" + cancelId + "/cancel", { method: "POST" });
+  await api("/hr/recruits/" + cancelId + "/cancel", { method: "POST" });
+  assert.equal((await pass(second)).pendingRecruitId, null);
+  await api("/hr/recruits/" + cancelId + "/join", { method: "POST", status: 409, body: {} });
+  assert.deepEqual(await progress(), [3, 0, 1, 2]);
+});
+
+test("月度招聘明细按填报日、面试日和实际入职日分别筛选", async (t) => {
+  const api = await openApi(t);
+  const demand = { position: "运营助理", department: "运营部", headcount: 2 };
+  await createRecruitDemand({ ...demand, position: "上月需求", status: "已结束" }, "罗成", new Date("2026-11-30T15:59:59Z"));
+  await createRecruitDemand(demand, "韩梦凯", new Date("2026-11-30T16:00:00Z"));
+  for (const [month, title] of [["2026-11", "十一"], ["2026-12", "十二"]]) {
+    await api("/hr/interviews", { method: "POST", status: 201, body: {
+      candidateName: title + "月面试", interviewAt: month + "-12 09:00"
+    } });
+  }
+  const { recruit } = await api("/hr/recruits", { method: "POST", status: 201, body: {
+    name: "跨月入职", recordDate: "2026-11-25", expectedJoin: "2026-11-30"
+  } });
+  await api("/hr/recruits/" + recruit.id + "/join", { method: "POST", body: {
+    joinedOn: "2026-12-01", department: "人事部", position: "助理", jobNumber: "MONTH-001"
+  } });
+  const november = await api("/hr/recruit-monthly?month=2026-11");
+  assert.deepEqual(november.demands.map((row) => row.position), ["上月需求"]);
+  assert.deepEqual(november.interviews.map((row) => row.candidateName), ["十一月面试"]);
+  assert.deepEqual(november.joined, []);
+  const december = await api("/hr/recruit-monthly?month=2026-12", { hrOnly: true });
+  assert.deepEqual(december.demands.map((row) => row.position), ["运营助理"]);
+  assert.deepEqual(december.interviews.map((row) => row.candidateName), ["十二月面试"]);
+  assert.deepEqual(december.joined.map((row) => [row.name, row.joinedOn]), [["跨月入职", "2026-12-01"]]);
+  assert.equal(december.joined[0].phone, undefined);
+  await api("/hr/recruit-monthly?month=2026-13", { status: 400 });
 });
 
 test("奋斗时长按原始分钟累计，再将个人和团队时长保留两位小数", () => {

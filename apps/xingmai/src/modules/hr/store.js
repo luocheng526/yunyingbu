@@ -7,8 +7,21 @@ export const GENDERS = ["男", "女"];
 export const STAFF_STATUSES = ["在职", "离职"];
 // 26 翁琴、27 陈莉、29 邓俊洪的考勤由其他系统负责。
 const externalAttendanceOrgIds = new Set([26, 27, 29]);
-export const INTERVIEW_RESULTS = ["待定", "通过", "未通过", "未到场"];
+export const INTERVIEW_RESULTS = ["待定", "通过", "未通过", "未到场", "待入职"];
+const INTERVIEW_ATTENDANCE = ["待确认", "已到访", "未到访"];
 export const TALENT_STAGES = ["储备", "面试中", "已入职", "已淘汰"];
+
+const interviewProfileColumns = {
+  gender: "VARCHAR(8)",
+  expected_join: "VARCHAR(10)",
+  phone: "VARCHAR(32)",
+  hometown: "VARCHAR(64)",
+  education: "VARCHAR(64)",
+  channel_name: "VARCHAR(64)",
+  inviter: "VARCHAR(64)",
+  attendance_name: "VARCHAR(16)",
+  notification_result: "VARCHAR(500)"
+};
 
 export const HR_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hr_ding_users (
@@ -76,6 +89,7 @@ export const HR_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hr_interviews (
     id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     candidate_name VARCHAR(64) NOT NULL,
+    ${Object.entries(interviewProfileColumns).map(([name, type]) => name + " " + type + " NOT NULL DEFAULT ''").join(",\n    ")},
     position_name VARCHAR(64) NOT NULL DEFAULT '',
     interviewer VARCHAR(64) NOT NULL DEFAULT '',
     interview_at VARCHAR(32) NOT NULL,
@@ -88,6 +102,7 @@ export const HR_SCHEMA = [
     id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     person_name VARCHAR(64) NOT NULL,
     gender VARCHAR(8) NOT NULL DEFAULT '',
+    education VARCHAR(64) NOT NULL DEFAULT '',
     position_name VARCHAR(64) NOT NULL DEFAULT '',
     expected_join VARCHAR(10) NOT NULL DEFAULT '',
     phone VARCHAR(32) NOT NULL DEFAULT '',
@@ -99,7 +114,26 @@ export const HR_SCHEMA = [
     record_date VARCHAR(10) NOT NULL DEFAULT '',
     joined_flag TINYINT NOT NULL DEFAULT 0,
     staff_id INT NOT NULL DEFAULT 0,
+    source_interview_id INT DEFAULT NULL,
+    demand_id INT DEFAULT NULL,
+    cancelled_at VARCHAR(40) NOT NULL DEFAULT '',
     created_by VARCHAR(64) NOT NULL DEFAULT '',
+    created_at VARCHAR(40) NOT NULL,
+    UNIQUE KEY uq_hr_recruit_interview (source_interview_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS hr_recruit_demands (
+    id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    position_name VARCHAR(64) NOT NULL,
+    department_name VARCHAR(64) NOT NULL,
+    headcount INT NOT NULL,
+    expected_on VARCHAR(10) NOT NULL DEFAULT '',
+    gender_requirement VARCHAR(8) NOT NULL DEFAULT '不限',
+    locality_requirement VARCHAR(16) NOT NULL DEFAULT '不限',
+    graduation_requirement VARCHAR(16) NOT NULL DEFAULT '不限',
+    education_requirement VARCHAR(64) NOT NULL DEFAULT '不限',
+    requirements_text VARCHAR(1000) NOT NULL DEFAULT '',
+    status_name VARCHAR(16) NOT NULL,
+    created_by VARCHAR(64) NOT NULL,
     created_at VARCHAR(40) NOT NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS hr_onboards (
@@ -199,6 +233,7 @@ function emptyMemory() {
     leaves: [],
     interviews: [],
     recruits: [],
+    recruitDemands: [],
     onboards: [],
     staff: [],
     talents: [],
@@ -225,6 +260,7 @@ export function resetHrStore() {
   seq = 1;
   ready = null;
   apiCallChain = Promise.resolve();
+  recruitJoinQueue = Promise.resolve();
 }
 
 export function ensureHrSchema() {
@@ -239,7 +275,7 @@ export function ensureHrSchema() {
           errors.push(String(err.sqlMessage || err.message || "建表失败"));
         }
       }
-      for (const step of [migratePunchTable, migrateDingUsers, migrateRecruitTable, migrateLeaveTable, migrateStaffTable]) {
+      for (const step of [migratePunchTable, migrateDingUsers, migrateRecruitTable, migrateInterviewTable, migrateLeaveTable, migrateStaffTable]) {
         try {
           await step();
         } catch (err) {
@@ -318,8 +354,8 @@ function inMonth(value, month) {
   return !month || String(value || "").slice(0, 7) === month;
 }
 
-function stamp(actor) {
-  return { createdBy: clip(actor, 64), createdAt: new Date().toISOString() };
+function stamp(actor, now = new Date()) {
+  return { createdBy: clip(actor, 64), createdAt: now.toISOString() };
 }
 
 async function migrateRecruitTable() {
@@ -344,6 +380,46 @@ async function migrateRecruitTable() {
   }
   if (!names.has("staff_id")) {
     await query("ALTER TABLE hr_recruits ADD COLUMN staff_id INT NOT NULL DEFAULT 0");
+  }
+  if (!names.has("education")) {
+    await addCandidateColumn("hr_recruits", "education", "VARCHAR(64)");
+  }
+  if (!names.has("cancelled_at")) {
+    await addCandidateColumn("hr_recruits", "cancelled_at", "VARCHAR(40)");
+  }
+  const indexes = await rowsOf(
+    `SELECT INDEX_NAME FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hr_recruits' AND INDEX_NAME = 'uq_hr_recruit_interview'`
+  );
+  if (!names.has("source_interview_id") || !names.has("demand_id") || !indexes.length) {
+    const additions = [];
+    if (!names.has("source_interview_id")) additions.push("ADD COLUMN source_interview_id INT DEFAULT NULL");
+    if (!names.has("demand_id")) additions.push("ADD COLUMN demand_id INT DEFAULT NULL");
+    if (!indexes.length) additions.push("ADD UNIQUE KEY uq_hr_recruit_interview (source_interview_id)");
+    try {
+      await query("ALTER TABLE hr_recruits " + additions.join(", "));
+    } catch (error) {
+      if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes(error.code)) throw error;
+    }
+  }
+}
+
+async function addCandidateColumn(table, column, type) {
+  try {
+    await query(`ALTER TABLE ${table} ADD COLUMN ${column} ${type} NOT NULL DEFAULT ''`);
+  } catch (error) {
+    if (error.code !== "ER_DUP_FIELDNAME") throw error;
+  }
+}
+
+async function migrateInterviewTable() {
+  const columns = await rowsOf(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hr_interviews'`
+  );
+  const names = new Set(columns.map((row) => row.COLUMN_NAME));
+  for (const [column, type] of Object.entries(interviewProfileColumns)) {
+    if (!names.has(column)) await addCandidateColumn("hr_interviews", column, type);
   }
 }
 
@@ -1341,48 +1417,218 @@ function mapLeave(row) {
   };
 }
 
+const candidateColumns = {
+  gender: "gender", position: "position_name", expectedJoin: "expected_join", phone: "phone",
+  hometown: "hometown", education: "education", channel: "channel_name", inviter: "inviter"
+};
+const interviewColumns = {
+  candidateName: "candidate_name", ...candidateColumns, interviewer: "interviewer", interviewAt: "interview_at",
+  attendance: "attendance_name", result: "result_name", note: "note_text", notificationResult: "notification_result"
+};
+const recruitColumns = {
+  name: "person_name", ...candidateColumns, note: "note_text", detail: "detail_text", recordDate: "record_date", demandId: "demand_id"
+};
+
+function candidateFields(input) {
+  return {
+    gender: optionalGender(input.gender),
+    position: clip(input.position, 64),
+    expectedJoin: optionalDate(input.expectedJoin, "预计入职时间"),
+    phone: optionalPhone(input.phone),
+    hometown: clip(input.hometown, 64),
+    education: clip(input.education, 64),
+    channel: clip(input.channel, 64),
+    inviter: clip(input.inviter, 64)
+  };
+}
+
+function interviewFields(input) {
+  return {
+    candidateName: mustName(input.candidateName, "候选人"),
+    ...candidateFields(input),
+    interviewer: clip(input.interviewer, 64),
+    interviewAt: mustWhen(input.interviewAt),
+    attendance: mustChoice(input.attendance || "待确认", INTERVIEW_ATTENDANCE, "到访情况"),
+    result: mustChoice(input.result || "待定", INTERVIEW_RESULTS, "面试结果"),
+    note: clip(input.note, 500),
+    notificationResult: clip(input.notificationResult, 500)
+  };
+}
+
+function recruitFields(input) {
+  return {
+    name: mustName(input.name, "姓名"),
+    ...candidateFields(input),
+    note: clip(input.note, 500),
+    detail: clip(input.detail, 1000),
+    recordDate: mustDate(input.recordDate, "日期"),
+    demandId: input.demandId || null
+  };
+}
+
+async function requestedRecruitDemand(input) {
+  if (!Object.hasOwn(input, "demandId")) return undefined;
+  if (input.demandId == null || input.demandId === "") return null;
+  const id = Number(input.demandId);
+  if (!["string", "number"].includes(typeof input.demandId) || !Number.isInteger(id) || id < 1) {
+    throw bad("招聘需求不正确");
+  }
+  await ensureHrSchema();
+  const exists = dbMode() === "mysql"
+    ? (await rowsOf("SELECT id FROM hr_recruit_demands WHERE id = ?", [id])).length
+    : memory.recruitDemands.some((demand) => demand.id === id);
+  if (!exists) throw bad("招聘需求不存在", 404);
+  return id;
+}
+
+function mapCandidateRow(row, columns) {
+  return {
+    id: Number(row.id),
+    ...Object.fromEntries(Object.entries(columns).map(([key, column]) => [key, row[column] ?? ""])),
+    createdBy: row.created_by || ""
+  };
+}
+
+function mapInterview(row) {
+  return mapCandidateRow(row, interviewColumns);
+}
+
+async function insertCandidate(table, columns, row, connection) {
+  const fields = { ...columns, createdBy: "created_by", createdAt: "created_at" };
+  const names = Object.values(fields);
+  const run = connection ? connection.query.bind(connection) : query;
+  const [result] = await run(
+    `INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
+    Object.keys(fields).map((key) => row[key])
+  );
+  return { ...row, id: Number(result.insertId) };
+}
+
+async function updateCandidate(id, input, { table, records, columns, map, validate, pendingOnly = false }, connection) {
+  await ensureHrSchema();
+  const key = Number(id);
+  if (!Number.isInteger(key) || key <= 0) throw bad("记录不存在", 404);
+  const mysql = dbMode() === "mysql";
+  const run = connection ? connection.query.bind(connection) : query;
+  const stored = mysql
+    ? (await run(`SELECT * FROM ${table} WHERE id = ?${connection ? " FOR UPDATE" : ""}`, [key]))[0][0]
+    : records.find((item) => item.id === key);
+  if (!stored) throw bad("记录不存在", 404);
+  const current = mysql ? map(stored) : stored;
+  if (pendingOnly && current.joined) throw bad("已入职记录无法修改", 409);
+  if (pendingOnly && current.cancelledAt) throw bad("已取消待入职", 409);
+  const fields = validate({ ...current, ...input });
+  if (mysql) {
+    const assignment = Object.values(columns).map((column) => column + " = ?").join(", ");
+    const filter = pendingOnly ? " AND joined_flag = 0 AND cancelled_at = ''" : "";
+    const [result] = await run(`UPDATE ${table} SET ${assignment} WHERE id = ?${filter}`,
+      [...Object.keys(columns).map((field) => fields[field]), key]);
+    if (!result.affectedRows) throw bad("记录已变更，请刷新后再试", 409);
+  } else {
+    Object.assign(stored, fields);
+  }
+  return { ...current, ...fields };
+}
+
 export async function listInterviews() {
   await ensureHrSchema();
   if (dbMode() === "mysql") {
     const rows = await rowsOf("SELECT * FROM hr_interviews ORDER BY interview_at DESC, id DESC");
-    return rows.map((row) => ({
-      id: Number(row.id),
-      candidateName: row.candidate_name,
-      position: row.position_name,
-      interviewer: row.interviewer,
-      interviewAt: row.interview_at,
-      result: row.result_name,
-      note: row.note_text,
-      createdBy: row.created_by
-    }));
+    return rows.map(mapInterview);
   }
   return memory.interviews.map((row) => ({ ...row })).sort((a, b) => String(b.interviewAt).localeCompare(String(a.interviewAt)) || b.id - a.id);
 }
 
 export async function createInterview(input = {}, actor = "") {
   await ensureHrSchema();
-  const row = {
-    candidateName: mustName(input.candidateName, "候选人"),
-    position: clip(input.position, 64),
-    interviewer: clip(input.interviewer, 64),
-    interviewAt: mustWhen(input.interviewAt),
-    result: mustChoice(input.result || "待定", INTERVIEW_RESULTS, "面试结果"),
-    note: clip(input.note, 500),
-    ...stamp(actor)
-  };
-  if (dbMode() === "mysql") {
-    const [result] = await query(
-      `INSERT INTO hr_interviews
-        (candidate_name, position_name, interviewer, interview_at, result_name, note_text, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [row.candidateName, row.position, row.interviewer, row.interviewAt, row.result, row.note, row.createdBy, row.createdAt]
+  const row = { ...interviewFields(input), ...stamp(actor) };
+  const demandId = await requestedRecruitDemand(input);
+  return withRecruitTransaction(async (connection) => {
+    if (connection) return forwardPassedInterview(await insertCandidate("hr_interviews", interviewColumns, row, connection), actor, connection, demandId);
+    row.id = seq++;
+    memory.interviews.push(row);
+    return forwardPassedInterview(row, actor, null, demandId);
+  });
+}
+
+export async function updateInterview(id, input = {}, actor = "") {
+  await ensureHrSchema();
+  const demandId = await requestedRecruitDemand(input);
+  return withRecruitTransaction(async (connection) => {
+    const row = await updateCandidate(id, input, {
+      table: "hr_interviews", records: memory.interviews, columns: interviewColumns, map: mapInterview, validate: interviewFields
+    }, connection);
+    return forwardPassedInterview(row, actor || row.createdBy, connection, demandId);
+  });
+}
+
+async function withRecruitTransaction(work) {
+  if (dbMode() !== "mysql") return work();
+  const connection = await (await getPool()).getConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await work(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+async function updatePendingDemand(recruit, demandId, connection) {
+  if (recruit.joined || recruit.cancelledAt) return null;
+  if (demandId === undefined || recruit.demandId === demandId) return recruit.id;
+  if (connection) {
+    const [result] = await connection.query(
+      "UPDATE hr_recruits SET demand_id = ? WHERE id = ? AND joined_flag = 0 AND cancelled_at = ''", [demandId, recruit.id]
     );
-    row.id = Number(result.insertId);
-    return row;
+    return result.affectedRows ? recruit.id : null;
+  }
+  recruit.demandId = demandId;
+  return recruit.id;
+}
+
+async function forwardPassedInterview(interview, actor, connection, demandId) {
+  if (!["通过", "待入职"].includes(interview.result)) return { ...interview };
+  const existing = connection
+    ? (await connection.query("SELECT * FROM hr_recruits WHERE source_interview_id = ?", [interview.id]))[0].map(mapRecruit)[0]
+    : memory.recruits.find((record) => record.sourceInterviewId === interview.id);
+  if (existing) return { ...interview, pendingRecruitId: await updatePendingDemand(existing, demandId, connection) };
+  if (interview.phone) {
+    // Link an unambiguous manual registration while retaining the details HR entered there.
+    const manual = connection ? (await connection.query(
+      "SELECT * FROM hr_recruits WHERE source_interview_id IS NULL AND cancelled_at = '' AND person_name = ? AND phone = ? AND position_name = ? LIMIT 2",
+      [interview.candidateName, interview.phone, interview.position]
+    ))[0].map(mapRecruit) : memory.recruits.filter((record) => !record.sourceInterviewId && !record.cancelledAt &&
+      record.name === interview.candidateName && record.phone === interview.phone && record.position === interview.position).slice(0, 2);
+    if (manual.length === 1) {
+      const [record] = manual;
+      if (!connection) {
+        record.sourceInterviewId = interview.id;
+        return { ...interview, pendingRecruitId: await updatePendingDemand(record, demandId) };
+      }
+      const [linked] = await connection.query(
+        "UPDATE hr_recruits SET source_interview_id = ? WHERE id = ? AND source_interview_id IS NULL AND cancelled_at = ''", [interview.id, record.id]
+      );
+      if (linked.affectedRows) return { ...interview, pendingRecruitId: await updatePendingDemand(record, demandId, connection) };
+    }
+  }
+  const row = {
+    ...recruitFields({
+      ...interview, name: interview.candidateName, detail: interview.notificationResult, recordDate: homeToday().today, demandId
+    }),
+    sourceInterviewId: interview.id, joined: false, staffId: 0, cancelledAt: "", ...stamp(actor)
+  };
+  if (connection) {
+    const record = await insertCandidate("hr_recruits", { ...recruitColumns, sourceInterviewId: "source_interview_id" }, row, connection);
+    return { ...interview, pendingRecruitId: record.id };
   }
   row.id = seq++;
-  memory.interviews.push(row);
-  return { ...row };
+  memory.recruits.push(row);
+  return { ...interview, pendingRecruitId: row.id };
 }
 
 export async function deleteInterview(id) {
@@ -1393,21 +1639,12 @@ export async function deleteInterview(id) {
 
 function mapRecruit(row) {
   return {
-    id: Number(row.id),
-    name: row.person_name,
-    gender: row.gender || "",
-    position: row.position_name || "",
-    expectedJoin: row.expected_join || "",
-    phone: row.phone || "",
-    hometown: row.hometown || "",
-    channel: row.channel_name || "",
-    inviter: row.inviter || "",
-    note: row.note_text || "",
-    detail: row.detail_text || "",
-    recordDate: row.record_date || "",
+    ...mapCandidateRow(row, recruitColumns),
+    sourceInterviewId: Number(row.source_interview_id) || null,
+    demandId: Number(row.demand_id) || null,
+    cancelledAt: row.cancelled_at || "",
     joined: Boolean(Number(row.joined_flag) || row.joined),
-    staffId: Number(row.staff_id || row.staffId) || 0,
-    createdBy: row.created_by || ""
+    staffId: Number(row.staff_id || row.staffId) || 0
   };
 }
 
@@ -1439,72 +1676,224 @@ export async function listRecruits({ date = "", month = "" } = {}) {
 
 export async function createRecruit(input = {}, actor = "") {
   await ensureHrSchema();
-  const row = {
-    name: mustName(input.name, "姓名"),
-    gender: optionalGender(input.gender),
-    position: clip(input.position, 64),
-    expectedJoin: optionalDate(input.expectedJoin, "预计入职时间"),
-    phone: optionalPhone(input.phone),
-    hometown: clip(input.hometown, 64),
-    channel: clip(input.channel, 64),
-    inviter: clip(input.inviter, 64),
-    note: clip(input.note, 500),
-    detail: clip(input.detail, 1000),
-    recordDate: mustDate(input.recordDate, "日期"),
-    joined: false,
-    staffId: 0,
-    ...stamp(actor)
-  };
-  if (dbMode() === "mysql") {
-    const [result] = await query(
-      `INSERT INTO hr_recruits
-        (person_name, gender, position_name, expected_join, phone, hometown, channel_name, inviter, note_text, detail_text, record_date, joined_flag, staff_id, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
-      [row.name, row.gender, row.position, row.expectedJoin, row.phone, row.hometown, row.channel, row.inviter, row.note, row.detail, row.recordDate, row.createdBy, row.createdAt]
-    );
-    row.id = Number(result.insertId);
-    return row;
-  }
+  const demandId = await requestedRecruitDemand(input);
+  const row = { ...recruitFields({ ...input, demandId }), sourceInterviewId: null, joined: false, staffId: 0, cancelledAt: "", ...stamp(actor) };
+  if (dbMode() === "mysql") return insertCandidate("hr_recruits", recruitColumns, row);
   row.id = seq++;
   memory.recruits.push(row);
   return { ...row };
 }
 
-export async function deleteRecruit(id) {
-  return removeRow("hr_recruits", memory.recruits, id, (next) => {
-    memory.recruits = next;
-  });
+export async function updateRecruit(id, input = {}) {
+  const demandId = await requestedRecruitDemand(input);
+  const fields = demandId === undefined ? input : { ...input, demandId };
+  return queueRecruitChange(() => updateCandidate(id, fields, {
+    table: "hr_recruits", records: memory.recruits, columns: recruitColumns, map: mapRecruit,
+    validate: (record) => recruitFields({ ...record, recordDate: record.recordDate || homeToday().today }), pendingOnly: true
+  }));
 }
 
-export async function registerRecruitJoin(id, actor = "", options = {}) {
+export async function deleteRecruit(id) {
+  return queueRecruitChange(() => removeRow("hr_recruits", memory.recruits, id, (next) => {
+    memory.recruits = next;
+  }));
+}
+
+let recruitJoinQueue = Promise.resolve();
+
+function queueRecruitChange(run) {
+  const work = recruitJoinQueue.then(run);
+  recruitJoinQueue = work.catch(() => {});
+  return work;
+}
+
+function pendingRecordById(key, connection) {
+  return connection
+    ? connection.query("SELECT * FROM hr_recruits WHERE id = ? FOR UPDATE", [key]).then(([rows]) => rows.map(mapRecruit)[0])
+    : memory.recruits.find((row) => row.id === key);
+}
+
+export async function cancelRecruit(id) {
   await ensureHrSchema();
   const key = Number(id);
-  const current = (await listRecruits()).find((row) => row.id === key);
+  if (!Number.isInteger(key) || key <= 0) throw bad("记录不存在", 404);
+  return queueRecruitChange(() => withRecruitTransaction(async (connection) => {
+    const recruit = await pendingRecordById(key, connection);
+    if (!recruit) throw bad("记录不存在", 404);
+    if (recruit.joined) throw bad("已入职记录无法取消待入职", 409);
+    if (recruit.cancelledAt) return { ...recruit };
+    const cancelledAt = new Date().toISOString();
+    if (connection) await connection.query("UPDATE hr_recruits SET cancelled_at = ? WHERE id = ?", [cancelledAt, key]);
+    else recruit.cancelledAt = cancelledAt;
+    return { ...recruit, cancelledAt };
+  }));
+}
+
+export async function registerRecruitJoin(id, actor = "", options = {}, input = {}) {
+  await ensureHrSchema();
+  const key = Number(id);
+  if (!Number.isInteger(key) || key <= 0) throw bad("记录不存在", 404);
+  return queueRecruitChange(() => withRecruitTransaction((connection) =>
+    completeRecruitJoin(key, actor, options, input, connection)));
+}
+
+async function completeRecruitJoin(key, actor, options, input, connection) {
+  const current = await pendingRecordById(key, connection);
   if (!current) throw bad("记录不存在", 404);
-  if (current.joined && current.staffId) return { recruit: current, already: true };
+  if (current.cancelledAt) throw bad("已取消待入职", 409);
+  if (current.joined && current.staffId) return { recruit: { ...current }, already: true };
   const note = [current.note, current.detail, current.channel && `渠道 ${current.channel}`, current.inviter && `邀约人 ${current.inviter}`]
     .filter(Boolean)
     .join("；");
   const staff = await createStaff({
     name: current.name,
     gender: current.gender,
-    position: current.position,
+    position: clip(input.position, 64) || current.position,
+    department: clip(input.department, 64),
+    jobNumber: clip(input.jobNumber, 64),
     phone: current.phone,
     hometown: current.hometown,
-    joinedOn: current.expectedJoin || current.recordDate,
+    education: current.education,
+    joinedOn: optionalDate(input.joinedOn, "实际入职日期") || current.expectedJoin || current.recordDate,
     status: "在职",
     note
   }, actor, options);
-  if (dbMode() === "mysql") {
-    await query("UPDATE hr_recruits SET joined_flag = 1, staff_id = ? WHERE id = ?", [staff.id, key]);
+  if (connection) {
+    await connection.query("UPDATE hr_recruits SET joined_flag = 1, staff_id = ? WHERE id = ?", [staff.id, key]);
   } else {
-    const stored = memory.recruits.find((row) => row.id === key);
-    if (stored) {
-      stored.joined = true;
-      stored.staffId = staff.id;
-    }
+    current.joined = true;
+    current.staffId = staff.id;
   }
   return { recruit: { ...current, joined: true, staffId: staff.id }, staff, already: false };
+}
+
+function demandFields(input) {
+  const headcount = Number(input.headcount);
+  if (!["string", "number"].includes(typeof input.headcount) || !Number.isInteger(headcount) || headcount < 1 || headcount > 2147483647) {
+    throw bad("需求人数必须为正整数");
+  }
+  return {
+    position: mustName(input.position, "招聘岗位"),
+    department: mustName(input.department, "用人部门"),
+    headcount,
+    expectedOn: optionalDate(input.expectedOn, "期望到岗日期"),
+    genderRequirement: mustChoice(input.genderRequirement || "不限", ["不限", ...GENDERS], "性别要求"),
+    localityRequirement: mustChoice(input.localityRequirement || "不限", ["不限", "本地", "外地"], "是否本地"),
+    graduationRequirement: mustChoice(input.graduationRequirement || "不限", ["不限", "刚毕业", "非刚毕业"], "是否刚毕业"),
+    educationRequirement: clip(input.educationRequirement, 64) || "不限",
+    requirements: clip(input.requirements, 1000),
+    status: mustChoice(input.status || "招聘中", ["招聘中", "已结束"], "需求状态")
+  };
+}
+
+function mapDemand(row) {
+  return {
+    id: Number(row.id), position: row.position_name, department: row.department_name, headcount: Number(row.headcount),
+    expectedOn: row.expected_on, genderRequirement: row.gender_requirement, localityRequirement: row.locality_requirement,
+    graduationRequirement: row.graduation_requirement, educationRequirement: row.education_requirement,
+    requirements: row.requirements_text, status: row.status_name,
+    createdBy: row.created_by, createdAt: row.created_at
+  };
+}
+
+export async function listRecruitDemands() {
+  await ensureHrSchema();
+  const demands = dbMode() === "mysql"
+    ? (await rowsOf("SELECT * FROM hr_recruit_demands ORDER BY id DESC")).map(mapDemand)
+    : memory.recruitDemands.slice().reverse();
+  return withRecruitDemandProgress(demands);
+}
+
+async function withRecruitDemandProgress(demands) {
+  if (!demands.length) return demands;
+  const rows = dbMode() === "mysql"
+    ? (await rowsOf("SELECT demand_id, joined_flag, staff_id FROM hr_recruits WHERE demand_id IS NOT NULL AND cancelled_at = ''"))
+      .map((row) => ({ demandId: Number(row.demand_id), joined: Boolean(row.joined_flag), staffId: Number(row.staff_id) }))
+    : memory.recruits.filter((row) => row.demandId && !row.cancelledAt);
+  const groups = new Map(demands.map((demand) => [demand.id, { pending: 0, joined: new Set() }]));
+  for (const row of rows) {
+    const group = groups.get(row.demandId);
+    if (!group) continue;
+    if (row.joined && row.staffId) group.joined.add(row.staffId);
+    else if (!row.joined) group.pending++;
+  }
+  return demands.map((demand) => {
+    const { pending, joined } = groups.get(demand.id);
+    return { ...demand, pendingCount: pending, joinedCount: joined.size, remainingCount: Math.max(0, demand.headcount - pending - joined.size) };
+  });
+}
+
+export async function readRecruitMonthlyReport(month) {
+  await ensureHrSchema();
+  const picked = month || homeToday().today.slice(0, 7);
+  if (typeof picked !== "string" || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(picked)) {
+    throw bad("月份要写成 YYYY-MM");
+  }
+  const [year, monthNumber] = picked.split("-").map(Number);
+  const shanghaiOffset = 8 * 60 * 60 * 1000;
+  const start = new Date(Date.UTC(year, monthNumber - 1, 1) - shanghaiOffset).toISOString();
+  const end = new Date(Date.UTC(year, monthNumber, 1) - shanghaiOffset).toISOString();
+  const mysql = dbMode() === "mysql";
+  const [demands, interviews, staff] = await Promise.all([
+    mysql
+      ? rowsOf("SELECT * FROM hr_recruit_demands WHERE created_at >= ? AND created_at < ? ORDER BY id DESC", [start, end])
+        .then((rows) => rows.map(mapDemand))
+      : memory.recruitDemands.filter((row) => row.createdAt >= start && row.createdAt < end).reverse().map((row) => ({ ...row })),
+    mysql
+      ? rowsOf("SELECT * FROM hr_interviews WHERE interview_at LIKE ? ORDER BY interview_at, id", [picked + "%"])
+        .then((rows) => rows.map(mapInterview))
+      : memory.interviews.filter((row) => inMonth(row.interviewAt, picked))
+        .sort((left, right) => left.interviewAt.localeCompare(right.interviewAt) || left.id - right.id)
+        .map((row) => ({ ...row })),
+    readStaffRows(picked)
+  ]);
+  const joined = staff
+    .sort((left, right) => right.joinedOn.localeCompare(left.joinedOn) || right.id - left.id)
+    .map(({ id, name, department, position, jobNumber, joinedOn }) => ({ id, name, department, position, jobNumber, joinedOn }));
+  return { month: picked, demands: await withRecruitDemandProgress(demands), interviews, joined };
+}
+
+export async function createRecruitDemand(input, actor, submittedAt) {
+  await ensureHrSchema();
+  const row = { ...demandFields(input), ...stamp(actor, submittedAt) };
+  if (dbMode() === "mysql") {
+    const [result] = await query(
+      `INSERT INTO hr_recruit_demands
+        (position_name, department_name, headcount, expected_on, gender_requirement, locality_requirement,
+         graduation_requirement, education_requirement, requirements_text, status_name, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [row.position, row.department, row.headcount, row.expectedOn, row.genderRequirement, row.localityRequirement,
+        row.graduationRequirement, row.educationRequirement, row.requirements, row.status, row.createdBy, row.createdAt]
+    );
+    return { ...row, id: Number(result.insertId) };
+  }
+  row.id = seq++;
+  memory.recruitDemands.push(row);
+  return { ...row };
+}
+
+export async function updateRecruitDemand(id, input, actor) {
+  await ensureHrSchema();
+  const key = Number(id);
+  if (!Number.isInteger(key) || key <= 0) throw bad("招聘需求不存在", 404);
+  const mysql = dbMode() === "mysql";
+  const stored = mysql ? (await rowsOf("SELECT * FROM hr_recruit_demands WHERE id = ?", [key])).map(mapDemand)[0] :
+    memory.recruitDemands.find((row) => row.id === key);
+  if (!stored) throw bad("招聘需求不存在", 404);
+  if (stored.createdBy !== actor) throw bad("只能编辑自己填报的招聘需求", 403);
+  const fields = demandFields({ ...stored, ...input });
+  if (mysql) {
+    await query(
+      `UPDATE hr_recruit_demands SET position_name = ?, department_name = ?, headcount = ?,
+        expected_on = ?, gender_requirement = ?, locality_requirement = ?, graduation_requirement = ?,
+        education_requirement = ?, requirements_text = ?, status_name = ? WHERE id = ? AND created_by = ?`,
+      [fields.position, fields.department, fields.headcount, fields.expectedOn, fields.genderRequirement, fields.localityRequirement,
+        fields.graduationRequirement, fields.educationRequirement, fields.requirements, fields.status, key, actor]
+    );
+  } else {
+    Object.assign(stored, fields);
+  }
+  return { ...stored, ...fields };
 }
 
 function mapOnboard(row) {
@@ -1705,13 +2094,15 @@ function staffPatch(input) {
   return patch;
 }
 
-async function readStaffRows() {
+async function readStaffRows(joinedMonth = "") {
   await ensureHrSchema();
   if (dbMode() === "mysql") {
-    const rows = await rowsOf("SELECT * FROM hr_staff ORDER BY id DESC");
+    const rows = joinedMonth
+      ? await rowsOf("SELECT * FROM hr_staff WHERE joined_on LIKE ? ORDER BY id DESC", [joinedMonth + "%"])
+      : await rowsOf("SELECT * FROM hr_staff ORDER BY id DESC");
     return rows.map(mapStaff);
   }
-  return memory.staff.map((row) => ({ ...row }));
+  return memory.staff.filter((row) => inMonth(row.joinedOn, joinedMonth)).map((row) => ({ ...row }));
 }
 
 function usesExternalAttendance(orgPersonId) {
@@ -2303,7 +2694,7 @@ export function buildHrHome({
     };
   });
   const probation = activePeople.filter((row) => row.joinedOn && shiftDate(row.joinedOn, 90) >= today && shiftDate(row.joinedOn, 90) <= shiftDate(today, 7));
-  const pendingJoin = recruits.filter((row) => !row.joined && row.expectedJoin && row.expectedJoin >= today && row.expectedJoin <= shiftDate(today, 7));
+  const pendingJoin = recruits.filter((row) => !row.joined && !row.cancelledAt && row.expectedJoin && row.expectedJoin >= today && row.expectedJoin <= shiftDate(today, 7));
   const todos = attendanceTodos(today, people, punches, leaves, users);
   if (probation.length) todos.push({ kind: "probation", title: `${probation.length} 名员工试用期即将结束`, when: "7天内", names: probation.map((row) => row.name) });
   if (pendingJoin.length) todos.push({ kind: "recruit", title: `${pendingJoin.length} 个入职流程待审批`, when: "7天内", names: pendingJoin.map((row) => row.name) });

@@ -19,9 +19,11 @@ import {
 } from "./sync.js";
 import {
   HR_TABS,
+  cancelRecruit,
   createInterview,
   createOnboard,
   createRecruit,
+  createRecruitDemand,
   createStaff,
   createTalent,
   deleteInterview,
@@ -38,9 +40,11 @@ import {
   importStaff,
   listOnboards,
   listRecruits,
+  listRecruitDemands,
   listStaff,
   readAttendanceScope,
   readHrHome,
+  readRecruitMonthlyReport,
   listLeaves,
   listOvertime,
   listPunches,
@@ -48,6 +52,9 @@ import {
   listTalents,
   registerRecruitJoin,
   syncStaffFromPunches,
+  updateInterview,
+  updateRecruit,
+  updateRecruitDemand,
   updateStaff,
   upsertLink
 } from "./store.js";
@@ -351,6 +358,55 @@ hrRouter.post("/sync", async (req, res) => {
   }
 });
 
+const recruitDemandAuthors = new Map([
+  ["罗成", "罗成"], ["luocheng", "罗成"], ["韩梦凯", "韩梦凯"], ["沈子晗", "沈子晗"]
+]);
+
+function recruitDemandAuthor(req) {
+  return recruitDemandAuthors.get(String(req.user?.username || "").trim().toLowerCase()) || "";
+}
+
+function requireRecruitDemandAuthor(req, res, next) {
+  const author = recruitDemandAuthor(req);
+  if (!author) return res.status(403).json({ ok: false, error: "招聘需求由罗成、韩梦凯、沈子晗填报" });
+  req.recruitDemandAuthor = author;
+  next();
+}
+
+hrRouter.get("/recruit-monthly", async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await readRecruitMonthlyReport(req.query.month)) });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.get("/recruit-demands", async (req, res) => {
+  try {
+    res.json({ ok: true, author: recruitDemandAuthor(req), demands: await listRecruitDemands() });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.post("/recruit-demands", requireRecruitDemandAuthor, async (req, res) => {
+  try {
+    const demand = await createRecruitDemand(req.body || {}, req.recruitDemandAuthor);
+    res.status(201).json({ ok: true, demand });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.put("/recruit-demands/:id", requireRecruitDemandAuthor, async (req, res) => {
+  try {
+    const demand = await updateRecruitDemand(req.params.id, req.body || {}, req.recruitDemandAuthor);
+    res.json({ ok: true, demand });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
 hrRouter.get("/recruits", async (req, res) => {
   try {
     res.json({ ok: true, recruits: await listRecruits({ date: req.query.date, month: req.query.month }) });
@@ -363,6 +419,14 @@ hrRouter.post("/recruits", async (req, res) => {
   try {
     const recruit = await createRecruit(req.body || {}, actorName(req));
     res.status(201).json({ ok: true, recruit });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.put("/recruits/:id", async (req, res) => {
+  try {
+    res.json({ ok: true, recruit: await updateRecruit(req.params.id, req.body || {}) });
   } catch (err) {
     sendErr(res, err);
   }
@@ -457,7 +521,15 @@ hrRouter.delete("/staff/:id", async (req, res) => {
 
 hrRouter.post("/recruits/:id/join", async (req, res) => {
   try {
-    res.json({ ok: true, ...(await registerRecruitJoin(req.params.id, actorName(req), await staffWriteOptions(req))) });
+    res.json({ ok: true, ...(await registerRecruitJoin(req.params.id, actorName(req), await staffWriteOptions(req), req.body || {})) });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.post("/recruits/:id/cancel", async (req, res) => {
+  try {
+    res.json({ ok: true, recruit: await cancelRecruit(req.params.id) });
   } catch (err) {
     sendErr(res, err);
   }
@@ -484,6 +556,14 @@ hrRouter.post("/interviews", async (req, res) => {
   try {
     const interview = await createInterview(req.body || {}, actorName(req));
     res.status(201).json({ ok: true, interview });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.put("/interviews/:id", async (req, res) => {
+  try {
+    res.json({ ok: true, interview: await updateInterview(req.params.id, req.body || {}, actorName(req)) });
   } catch (err) {
     sendErr(res, err);
   }
