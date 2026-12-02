@@ -3,7 +3,7 @@ import { once } from "node:events";
 import test from "node:test";
 import express from "express";
 import { hrRouter } from "../src/modules/hr/router.js";
-import { createStaff, resetHrStore } from "../src/modules/hr/store.js";
+import { createStaff, resetHrStore, saveDingUsers, saveEffortMonth } from "../src/modules/hr/store.js";
 import { peopleRouter } from "../src/modules/people/router.js";
 import { resetSiteAcl, savePersonSiteAcl } from "../src/modules/people/site-acl.js";
 import { resetPeopleStore } from "../src/modules/people/store.js";
@@ -40,6 +40,39 @@ async function openApi(t) {
     return result;
   };
 }
+
+test("查看历史奋斗时长时实时核对当前名册和钉钉目录", async (t) => {
+  const api = await openApi(t);
+  const department = "韩梦凯运营中心";
+  const { staff } = await api("/hr/staff", {
+    method: "POST", status: 201,
+    body: { name: "对齐测试员工", position: "运营", department }
+  });
+  const current = await api("/hr/effort?month=2026-11");
+  const rosterSize = current.choices.people.length;
+  assert.ok(current.watch.orgMiss.some((person) => person.personId === staff.orgPersonId));
+  const historicalPerson = { name: staff.name, department, hours: 12.5, days: [{ date: "2026-11-24", hours: 12.5 }] };
+  await saveEffortMonth("2026-11", {
+    hours: 12.5, people: [historicalPerson], unmatched: 1,
+    watch: { conflict: true, compared: "0/1", orgMiss: [{ name: staff.name }] }
+  });
+  await saveDingUsers([{ userId: "current-user", userName: staff.name, department }]);
+  const fixed = await api("/hr/effort?month=2026-11");
+  assert.equal(fixed.saved, true);
+  assert.equal(fixed.hours, 12.5);
+  assert.deepEqual(fixed.people, [historicalPerson]);
+  assert.equal(fixed.watch.compared, `1/${rosterSize}`);
+  assert.equal(fixed.unmatched, current.unmatched - 1);
+  assert.equal(fixed.watch.orgMiss.some((person) => person.personId === staff.orgPersonId), false);
+  assert.equal(fixed.watch.pairs[0].personId, staff.orgPersonId);
+  assert.deepEqual(fixed.choices.users.map((user) => user.userId), ["current-user"]);
+
+  await saveDingUsers([]);
+  const later = await api("/hr/effort?month=2026-11");
+  assert.equal(later.hours, fixed.hours);
+  assert.equal(later.unmatched, current.unmatched);
+  assert.equal(later.watch.compared, current.watch.compared);
+});
 
 test("组织中心维护岗位和分组，在离职状态由智能人事更新", async (t) => {
   const api = await openApi(t);
