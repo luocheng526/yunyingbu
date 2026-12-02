@@ -1371,41 +1371,39 @@ export async function archiveEffortMonth(yearMonth) {
   return { saved: true, month, updatedAt: shanghaiClock(saved.savedAt), hours: report.hours };
 }
 
-function completeArchivedEffortRoles(report, pairs, people) {
+function applyCurrentEffortRoles(report, pairs, people) {
   const byUser = new Map(pairs.map((pair) => [pair.userId, pair]));
   const sets = orgPostSets(people);
   const updatedByUser = new Map();
   const rows = (report.people || []).map((row) => {
-    if (row.personId && row.orgName && row.role) return row;
     const userId = String(row.userId || "");
     const pair = byUser.get(userId);
     if (!pair || (row.personId && Number(row.personId) !== pair.personId)) return row;
 
-    const orgName = row.orgName || pair.person.name;
-    const posts = row.role ? row.posts : effortPosts(row.name, pair.person.name, sets);
+    const orgName = pair.person.name;
+    const posts = postsOf(orgName, sets);
     const patched = {
       ...row, orgName, posts,
       personId: pair.personId,
-      matchBy: row.matchBy || pair.matchBy,
-      role: row.role || posts.join("、") || pair.person.role
+      matchBy: pair.matchBy,
+      role: posts.join("、") || pair.person.role
     };
     updatedByUser.set(userId, patched);
     return patched;
   });
   if (!updatedByUser.size) return report;
 
-  const ranks = (report.ranks || []).map((rank) => {
+  const updatedRows = [...updatedByUser.values()];
+  const replacedPlaceholders = new Set(updatedRows.map((row) => `org-${row.personId}`));
+  const ranks = (report.ranks || EFFORT_RANKS.map(({ id, title }) => ({ id, title }))).map((rank) => {
     const roles = EFFORT_RANKS.find((entry) => entry.id === rank.id)?.roles;
     if (!roles) return rank;
-    const candidates = [...updatedByUser.values()].filter((row) =>
-      (row.posts?.length ? row.posts : [row.role]).some((role) => roles.includes(role)));
-    const replacedPlaceholders = new Set(candidates.map((row) => `org-${row.personId}`));
-    const rankRows = (rank.rows || []).filter((row) => !replacedPlaceholders.has(row.userId) || row.hours > 0)
-      .map((row) => updatedByUser.get(String(row.userId)) || row);
-    const present = new Set(rankRows.map((row) => String(row.userId)));
+    const candidates = updatedRows.filter((row) => row.posts.some((post) => roles.includes(post)));
+    const rankRows = (rank.rows || []).filter((row) =>
+      !updatedByUser.has(String(row.userId)) && (!replacedPlaceholders.has(row.userId) || row.hours > 0));
     return {
       ...rank,
-      rows: rankRows.concat(candidates.filter((row) => !present.has(String(row.userId))))
+      rows: rankRows.concat(candidates)
         .sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), "zh"))
     };
   });
@@ -1417,7 +1415,7 @@ export async function readStoredEffort(yearMonth) {
   const [row, { currentRoster, users, people, links }] = await Promise.all([readEffortMonth(month), readEffortRoster()]);
   const { alignment, pairs } = effortRosterAlignment(users, people, links);
   if (!row?.report) return { ...emptyEffortReport(month), ...alignment, currentRoster, saved: false, updatedAt: "" };
-  const report = completeArchivedEffortRoles(row.report, pairs, people);
+  const report = applyCurrentEffortRoles(row.report, pairs, people);
   return { ...report, ...alignment, month, currentRoster, saved: true, updatedAt: shanghaiClock(row.savedAt) };
 }
 
