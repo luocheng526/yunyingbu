@@ -4,6 +4,7 @@ import test from "node:test";
 import express from "express";
 import { hrRouter } from "../src/modules/hr/router.js";
 import { createStaff, resetHrStore, saveDingUsers, saveEffortMonth } from "../src/modules/hr/store.js";
+import { effortReport } from "../src/modules/hr/sync.js";
 import { peopleRouter } from "../src/modules/people/router.js";
 import { resetSiteAcl, savePersonSiteAcl } from "../src/modules/people/site-acl.js";
 import { resetPeopleStore } from "../src/modules/people/store.js";
@@ -77,6 +78,107 @@ test("查看历史奋斗时长时实时核对当前名册和钉钉目录", async
   assert.equal(later.hours, fixed.hours);
   assert.equal(later.unmatched, current.unmatched);
   assert.equal(later.watch.compared, current.watch.compared);
+});
+
+test("历史奋斗时长补齐已确认的角色和组织姓名，沿用原始工时", async (t) => {
+  const api = await openApi(t);
+  const department = "韩梦凯运营中心";
+  const { staff } = await api("/hr/staff", {
+    method: "POST", status: 201,
+    body: { name: "角色补齐测试", position: "助理", department }
+  });
+  const archivedPerson = {
+    userId: "matched-later", name: staff.name, department, hours: 1.6,
+    days: [{ date: "2026-11-24", offAt: "2026-11-24 19:36", hours: 1.6 }],
+    personId: 0, orgName: "", role: "", posts: []
+  };
+  await saveEffortMonth("2026-11", {
+    hours: 1.6, people: [archivedPerson],
+    ranks: [{ id: "assistant", title: "助理排行", rows: [
+      { userId: `org-${staff.orgPersonId}`, name: staff.name, personId: staff.orgPersonId, hours: 0 }
+    ] }]
+  });
+  await saveDingUsers([{ userId: archivedPerson.userId, userName: staff.name, department }]);
+  const report = await api("/hr/effort?month=2026-11");
+  const [person] = report.people;
+  assert.equal(person.role, "助理");
+  assert.equal(person.orgName, staff.name);
+  assert.equal(person.personId, staff.orgPersonId);
+  assert.equal(person.hours, archivedPerson.hours);
+  assert.deepEqual(person.days, archivedPerson.days);
+  assert.deepEqual(report.ranks[0].rows, [person]);
+  assert.equal(report.hours, 1.6);
+
+  await saveDingUsers([{ userId: "other-account", userName: staff.name, department }]);
+  const unmatched = await api("/hr/effort?month=2026-11");
+  assert.deepEqual(unmatched.people, [archivedPerson]);
+});
+
+test("组织中心移除运营岗位后，历史奋斗时长只保留主管排行", async (t) => {
+  const api = await openApi(t);
+  const department = "韩梦凯运营中心";
+  const name = "岗位变更测试";
+  const { person } = await api("/people", {
+    method: "POST", status: 201,
+    body: { name, role: "运营", department, supervisor: name, operator: name }
+  });
+  const archived = {
+    userId: "current-lead", personId: person.id, name, orgName: name, department,
+    role: "主管、运营", posts: ["主管", "运营"], hours: 52.5,
+    days: [{ date: "2026-11-24", offAt: "2026-11-24 19:30", hours: 1.5 }]
+  };
+  const unmatched = { userId: "old-operator", name: "历史员工", role: "运营", posts: ["运营"], hours: 49 };
+  await saveEffortMonth("2026-11", {
+    participants: 2, hours: 101.5, people: [archived, unmatched],
+    ranks: [
+      { id: "operator", title: "运营排行", rows: [archived, unmatched] },
+      { id: "lead", title: "主管/储备/经理排行", rows: [archived] }
+    ]
+  });
+  await saveDingUsers([{ userId: archived.userId, userName: name, department }]);
+  const oldReport = await api("/hr/effort?month=2026-11");
+  assert.equal(oldReport.ranks[0].rows[0].userId, archived.userId);
+
+  await api(`/people/${person.id}`, { method: "PATCH", body: { operator: "" } });
+  const current = await api("/hr/effort?month=2026-11");
+  assert.deepEqual(current.ranks[0].rows, [unmatched]);
+  assert.deepEqual(current.ranks[1].rows, [current.people[0]]);
+  assert.equal(current.people[0].role, "主管");
+  assert.deepEqual(current.people[0].posts, ["主管"]);
+  assert.deepEqual(current.people[0].days, archived.days);
+  assert.equal(current.people[0].hours, 52.5);
+  assert.equal(current.participants, 2);
+  assert.equal(current.hours, 101.5);
+});
+
+test("按月归档和读取的奋斗参与人数均包含名单内零工时员工", async (t) => {
+  const api = await openApi(t);
+  const month = "2026-12";
+  const workDate = "2026-12-01";
+  const department = "韩梦凯运营中心";
+  const users = ["加班员工", "准点下班", "请假员工", "新入职员工"].map((userName, index) => ({
+    userId: `user-${index}`, userName, department
+  }));
+  const punches = ["22:00", "18:00", ""].map((time, index) => ({
+    dingtalkUserId: users[index].userId, department, workDate, checkType: "OffDuty",
+    checkAt: time ? `${workDate} ${time}` : ""
+  }));
+  const archived = effortReport({ month, users, punches });
+  assert.equal(archived.participants, 4);
+  assert.equal(archived.hours, 4);
+  assert.equal(archived.average, 1);
+  assert.equal(archived.teams[0].participants, 4);
+  assert.equal(archived.people.filter((person) => person.hours === 0).length, 3);
+
+  await saveEffortMonth(month, {
+    ...archived, participants: 1, average: 4,
+    teams: [{ ...archived.teams[0], participants: 1 }]
+  });
+  const current = await api(`/hr/effort?month=${month}`);
+  assert.equal(current.participants, 4);
+  assert.equal(current.average, 1);
+  assert.deepEqual(current.people, archived.people);
+  assert.deepEqual(current.teams, archived.teams);
 });
 
 test("组织中心维护岗位和分组，在离职状态由智能人事更新", async (t) => {
