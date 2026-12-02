@@ -351,3 +351,48 @@ test("招聘转入职时两边创建同一人员，重试保留原记录", async
   assert.equal(people.find((person) => person.id === staff.orgPersonId).status, "在职");
   assert.equal((await api("/hr/staff")).staff[0].id, staff.id);
 });
+
+test("奋斗时长按原始分钟累计，再将个人和团队时长保留两位小数", () => {
+  const month = "2026-12";
+  const department = "韩梦凯运营中心";
+  const users = ["分钟测试", "零工时"].map((userName, index) => ({userId: String(index), userName, department}));
+  const punches = [
+    ["2026-12-01", "18:05"], ["2026-12-01", "18:07"],
+    ["2026-12-02", "18:07"], ["2026-12-03", "18:01"]
+  ].map(([workDate, time]) => ({
+    dingtalkUserId: "0", department, workDate, checkType: "OffDuty", checkAt: workDate + " " + time
+  }));
+  const report = effortReport({month, users, punches});
+  assert.deepEqual(report.people[0].days.map(day => day.hours), [0.12, 0.12, 0.02]);
+  assert.equal(report.totalMinutes, 15);
+  assert.equal(report.hours, 0.25);
+  assert.equal(report.people[0].hours, 0.25);
+  assert.equal(report.average, 0.13);
+  assert.equal(report.teams[0].hours, 0.25);
+  assert.equal(report.teams[0].average, 0.13);
+});
+
+test("旧存档按可核对的打卡时间恢复精度，缺少时间的记录沿用已存数值", async (t) => {
+  const api = await openApi(t);
+  const department = "韩梦凯运营中心";
+  const recovered = {userId: "time", name: "有记录", department, hours: 0.2, days: [
+    {date: "2026-11-01", offAt: "2026-11-01 18:07", hours: 0.1},
+    {date: "2026-11-02", offAt: "2026-11-02 18:07", hours: 0.1}
+  ]};
+  const fallback = {userId: "no-time", name: "无打卡时间", department, hours: 1.6, days: [
+    {date: "2026-11-03", hours: 1.6}
+  ]};
+  await saveEffortMonth("2026-11", {
+    roster: 2, hours: 1.8, people: [fallback, recovered],
+    ranks: [{id: "assistant", title: "助理排行", rows: [fallback, recovered]}],
+    teams: [{name: department, roster: 2, hours: 1.8, average: 0.9}]
+  });
+  const report = await api("/hr/effort?month=2026-11");
+  assert.equal(report.hours, 1.83);
+  assert.equal(report.average, 0.92);
+  assert.deepEqual(report.teams[0], {name: department, roster: 2, participants: 2, hours: 1.83, average: 0.92});
+  assert.deepEqual(report.people[0], fallback);
+  assert.equal(report.people[1].hours, 0.23);
+  assert.deepEqual(report.people[1].days.map(day => day.hours), [0.12, 0.12]);
+  assert.deepEqual(report.ranks[0].rows, report.people);
+});

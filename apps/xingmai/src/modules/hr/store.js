@@ -854,9 +854,9 @@ function effortDepartmentNames(report) {
   if (Array.isArray(report.teams)) {
     result.teams = mergeDepartmentGroups(report.teams, (left, right) => {
       const roster = Number(left.roster || 0) + Number(right.roster || 0);
-      const hours = round1(Number(left.hours || 0) + Number(right.hours || 0));
+      const hours = Number(left.hours || 0) + Number(right.hours || 0);
       const participants = Number(left.participants || 0) + Number(right.participants || 0);
-      return { roster, hours, participants, average: roster ? round1(hours / roster) : 0 };
+      return { roster, hours: Number(hours.toFixed(2)), participants, average: roster ? Number((hours / roster).toFixed(2)) : 0 };
     }).sort((left, right) => right.average - left.average || left.name.localeCompare(right.name, "zh"));
   }
   if (Array.isArray(report.ranks)) result.ranks = report.ranks.map((rank) => departmentNamesInLists(rank, ["rows"]));

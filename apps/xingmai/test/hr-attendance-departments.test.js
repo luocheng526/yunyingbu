@@ -58,7 +58,7 @@ test("奋斗时长报表、排名、人员和对齐名单统一使用运营中�
   });
   const { report } = await readEffortMonth("2026-11");
   assert.equal(report.hours, 22.1);
-  assert.deepEqual(report.teams, [{ name: han, roster: 3, participants: 2, hours: 22.1, average: 7.4 }]);
+  assert.deepEqual(report.teams, [{ name: han, roster: 3, participants: 2, hours: 22.1, average: 7.37 }]);
   const lists = [report.people, report.ranks[0].rows, report.choices.people, report.choices.users,
     report.watch.pairs, report.watch.dingMiss, report.watch.orgMiss];
   for (const [item] of lists) assert.deepEqual([item.department, item.orgDepartment, item.hours], [han, shen, 12.1]);

@@ -225,13 +225,28 @@ export function punchesFromDing(records, usersById, workDate) {
   return out;
 }
 
-export function effortHours(workDate, checkAt) {
+function effortMinutes(workDate, checkAt) {
   const clock = String(checkAt || "").match(/^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})/);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(workDate || "")) || !clock) return 0;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(workDate || "")) || !clock) return null;
   const start = Date.parse(`${workDate}T18:00:00+08:00`);
   const end = Date.parse(`${clock[1]}T${clock[2]}:${clock[3]}:00+08:00`);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
-  return Math.round(((end - start) / 3600000) * 10) / 10;
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  return Math.max(0, (end - start) / 60000);
+}
+
+export function effortHours(workDate, checkAt) {
+  return roundEffortHours(effortMinutes(workDate, checkAt) / 60);
+}
+
+function sumEffortMinutes(days) {
+  if (!days?.length) return null;
+  let minutes = 0;
+  for (const day of days) {
+    const duration = effortMinutes(day.date, day.offAt);
+    if (duration === null) return null;
+    minutes += duration;
+  }
+  return minutes;
 }
 
 export function effortFromPunches(punches, month = "") {
@@ -241,8 +256,8 @@ export function effortFromPunches(punches, month = "") {
     if (row.checkType !== "OffDuty" || !row.checkAt) continue;
     const day = String(row.workDate || "");
     if (month && !day.startsWith(month)) continue;
-    const hours = effortHours(day, row.checkAt);
-    if (!(hours > 0)) continue;
+    const minutes = effortMinutes(day, row.checkAt);
+    if (!(minutes > 0)) continue;
     const key = String(row.dingtalkUserId || row.userName || "");
     if (!key) continue;
     if (!people.has(key)) {
@@ -250,7 +265,7 @@ export function effortFromPunches(punches, month = "") {
         userId: String(row.dingtalkUserId || ""),
         name: row.userName || "",
         department: row.department || "",
-        hours: 0,
+        minutes: 0,
         days: []
       });
     }
@@ -260,20 +275,23 @@ export function effortFromPunches(punches, month = "") {
     const same = person.days.find((item) => item.date === day);
     if (same) {
       if (String(row.checkAt) > String(same.offAt)) {
-        person.hours = Math.round((person.hours - same.hours + hours) * 10) / 10;
+        person.minutes += minutes - same.minutes;
         same.offAt = row.checkAt;
-        same.hours = hours;
+        same.minutes = minutes;
       }
     } else {
-      person.days.push({ date: day, offAt: row.checkAt, hours });
-      person.hours = Math.round((person.hours + hours) * 10) / 10;
+      person.days.push({ date: day, offAt: row.checkAt, minutes });
+      person.minutes += minutes;
     }
   }
   return [...people.values()]
-    .map((person) => {
-      person.days.sort((a, b) => a.date.localeCompare(b.date));
-      return person;
-    })
+    .map(({ minutes, days, ...person }) => ({
+      ...person,
+      hours: roundEffortHours(minutes / 60),
+      days: days.sort((a, b) => a.date.localeCompare(b.date)).map(({ minutes: dayMinutes, ...day }) => ({
+        ...day, hours: roundEffortHours(dayMinutes / 60)
+      }))
+    }))
     .sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), "zh"));
 }
 
@@ -283,8 +301,8 @@ export const EFFORT_RANKS = [
   { id: "lead", title: "主管/储备/经理排行", roles: ["主管", "储备", "经理"] }
 ];
 
-function round1(value) {
-  return Math.round(Number(value) * 10) / 10;
+function roundEffortHours(value) {
+  return Math.round((value + Number.EPSILON * Math.abs(value)) * 100) / 100;
 }
 
 function personName(value) {
@@ -490,10 +508,12 @@ function effortRosterAlignment(users, people, links) {
 
 function withMonthlyEffortParticipation(report) {
   const participants = report.roster ?? report.people?.length ?? report.participants ?? 0;
+  const hours = Number.isFinite(report.totalMinutes) ? report.totalMinutes / 60 : (report.hours || 0);
   const result = {
     ...report,
     participants,
-    average: participants ? round1((report.hours || 0) / participants) : 0
+    hours: roundEffortHours(hours),
+    average: participants ? roundEffortHours(hours / participants) : 0
   };
   if (Array.isArray(report.teams)) {
     result.teams = report.teams.map((team) => ({
@@ -525,17 +545,20 @@ export function effortReport({ month = "", users = [], punches = [], people = []
       matchBy: pair?.matchBy || ""
     };
   }).sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), "zh"));
-  const hours = round1(rows.reduce((sum, row) => sum + row.hours, 0));
+  let totalMinutes = 0;
   const teams = [...rows.reduce((map, row) => {
     const name = row.department || "未分部门";
-    if (!map.has(name)) map.set(name, { name, roster: 0, hours: 0 });
+    if (!map.has(name)) map.set(name, { name, roster: 0, minutes: 0 });
     const team = map.get(name);
+    const minutes = sumEffortMinutes(row.days) ?? 0;
     team.roster += 1;
-    team.hours = round1(team.hours + row.hours);
+    team.minutes += minutes;
+    totalMinutes += minutes;
     return map;
-  }, new Map()).values()].map((team) => ({
+  }, new Map()).values()].map(({ minutes, ...team }) => ({
     ...team,
-    average: team.roster ? round1(team.hours / team.roster) : 0
+    hours: roundEffortHours(minutes / 60),
+    average: team.roster ? roundEffortHours(minutes / (60 * team.roster)) : 0
   })).sort((a, b) => b.average - a.average || a.name.localeCompare(b.name, "zh"));
   const sets = orgPostSets(people);
   for (const row of rows) {
@@ -574,7 +597,7 @@ export function effortReport({ month = "", users = [], punches = [], people = []
   return withMonthlyEffortParticipation({
     month: safeMonth,
     roster: rows.length,
-    hours,
+    totalMinutes,
     teams,
     ranks,
     people: rows,
@@ -1422,12 +1445,64 @@ function applyCurrentEffortRoles(report, pairs, people) {
   return { ...report, people: rows, ranks };
 }
 
+function withPreciseArchivedEffort(report) {
+  const updatedPeople = new Map();
+  const teamAdjustments = new Map();
+  let hours = Number(report.hours) || 0;
+  function recoverTimes(person) {
+    const minutes = sumEffortMinutes(person.days);
+    if (minutes === null) return null;
+    const archivedHours = Number(person.hours);
+    const dayHours = person.days.reduce((sum, day) => sum + Number(day.hours), 0);
+    // Rebuild the total only when the archived daily records account for it.
+    if (!Number.isFinite(archivedHours) || !Number.isFinite(dayHours) || Math.abs(dayHours - archivedHours) > 0.001) return null;
+    return {
+      adjustment: minutes / 60 - archivedHours,
+      row: {
+        ...person,
+        hours: roundEffortHours(minutes / 60),
+        days: person.days.map((day) => ({ ...day, hours: effortHours(day.date, day.offAt) }))
+      }
+    };
+  }
+  const people = (report.people || []).map((person) => {
+    const recovered = recoverTimes(person);
+    if (!recovered) return person;
+    const { row: updated, adjustment } = recovered;
+    if (person.userId) updatedPeople.set(String(person.userId), updated);
+    const teamName = person.department || "未分部门";
+    teamAdjustments.set(teamName, (teamAdjustments.get(teamName) || 0) + adjustment);
+    hours += adjustment;
+    return updated;
+  }).sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), "zh"));
+
+  const teams = (report.teams || []).map((team) => {
+    const preciseHours = (Number(team.hours) || 0) + (teamAdjustments.get(team.name) || 0);
+    return {
+      ...team,
+      hours: roundEffortHours(preciseHours),
+      average: team.roster ? roundEffortHours(preciseHours / team.roster) : team.average
+    };
+  }).sort((a, b) => b.average - a.average || a.name.localeCompare(b.name, "zh"));
+
+  const ranks = report.ranks?.map((rank) => ({
+    ...rank,
+    rows: (rank.rows || []).map((person) => {
+      const updated = person.userId && updatedPeople.get(String(person.userId));
+      if (updated) return { ...person, hours: updated.hours, days: updated.days };
+      return recoverTimes(person)?.row ?? person;
+    }).sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), "zh"))
+  }));
+  return { ...report, hours, people, teams, ranks };
+}
+
 export async function readStoredEffort(yearMonth) {
   const month = /^\d{4}-\d{2}$/.test(String(yearMonth || "")) ? String(yearMonth) : shanghaiToday().slice(0, 7);
   const [row, { currentRoster, users, people, links }] = await Promise.all([readEffortMonth(month), readEffortRoster()]);
   const { alignment, pairs } = effortRosterAlignment(users, people, links);
   if (!row?.report) return { ...emptyEffortReport(month), ...alignment, currentRoster, saved: false, updatedAt: "" };
-  const report = withMonthlyEffortParticipation(applyCurrentEffortRoles(row.report, pairs, people));
+  const archive = Number.isFinite(row.report.totalMinutes) ? row.report : withPreciseArchivedEffort(row.report);
+  const report = withMonthlyEffortParticipation(applyCurrentEffortRoles(archive, pairs, people));
   return { ...report, ...alignment, month, currentRoster, saved: true, updatedAt: shanghaiClock(row.savedAt) };
 }
 
