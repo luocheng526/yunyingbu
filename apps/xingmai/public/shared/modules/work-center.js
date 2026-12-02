@@ -725,7 +725,7 @@
         ${select('允许补交','allowLate',[{id:'true',name:'允许并标记迟交'},{id:'false',name:'不允许'}],String(s.allowLate),null)}
         <fieldset class="wc-field full wc-report-roles">
           <legend>需要日报的岗位</legend>
-          <div class="wc-checks">${data.options.roles.map(r=>`<label><input type="checkbox" name="reportRoles" value="${esc(r)}" ${s.reportRoles.includes(r)?'checked':''}>${esc(r)}</label>`).join('')}</div>
+          <div class="wc-checks">${data.options.reportPolicyRoles.map(r=>`<label><input type="checkbox" name="reportRoles" value="${esc(r)}" ${s.reportRoles.includes(r)?'checked':''}>${esc(r)}</label>`).join('')}</div>
         </fieldset>
         <div class="wc-field full"><span>填报工作日</span><div class="wc-checks">${['周日','周一','周二','周三','周四','周五','周六'].map((r,i)=>`<label><input type="checkbox" name="weekdays" value="${i}" ${s.weekdays.includes(i)?'checked':''}>${r}</label>`).join('')}</div></div>
         ${field('例外休息日（逗号分隔，YYYY-MM-DD）','restDays','text',s.restDays.join(', '),true)}

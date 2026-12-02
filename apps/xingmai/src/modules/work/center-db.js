@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { RIGHTS_ROLES } from '../people/org-board.js';
 import { dbMode, getPool, query } from '../profile/auth.js';
 
 const memory = new Map();
@@ -78,6 +79,14 @@ export async function writeRecord(kind, id, data, expected = 0, related = null) 
 export async function audit(actor, action, before, after, reason = '') {
   return writeRecord('audit', randomUUID(), { actor, action, before, after, reason, at: stamp() });
 }
+export const REPORT_POLICY_ROLES = RIGHTS_ROLES.map(role => role === '助理' ? '运营助理' : role);
+export function normalizeReportPolicyRoles(roles) {
+  return [...new Set(roles.map(role => {
+    if (role === '助理') return '运营助理';
+    if (role === '员工') return '储备';
+    return role;
+  }))];
+}
 export const DEFAULT_SETTINGS = {
   categories: ['日常工作','商品上架','商品优化','选品测品','付费推广','店铺经营','退货治理','数据分析','人员管理','临时工作','其他'],
   roleOverrides: {}, teamOverrides: {}, reportingOverrides: {}, taskTemplates: [],
@@ -89,7 +98,7 @@ export const DEFAULT_SETTINGS = {
 };
 export async function settings() {
   const result={...copy(DEFAULT_SETTINGS),...(await record('settings')||{})};
-  result.reportRoles=result.reportRoles.map(r=>r==='助理'?'运营助理':r);
+  result.reportRoles=normalizeReportPolicyRoles(result.reportRoles);
   result.reportFields['运营助理'] ||= result.reportFields['助理']||[];
   return result;
 }

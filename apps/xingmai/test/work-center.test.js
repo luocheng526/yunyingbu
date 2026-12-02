@@ -25,6 +25,28 @@ const draft=(overrides={})=>({title:'测试任务',assignee:'5',start_at:today()
 async function create(user=users.manager,overrides={}){const result=await publishTask(user,draft(overrides));assert.equal(result.ok,true,result.error);return result.task;}
 async function act(user,task,action,extra={}){const result=await actTask(user,{id:task.id,revision:task.revision,action,note:'验证成果与说明',...extra});assert.equal(result.ok,true,result.error);return result.task;}
 
+test('daily report policy counts reserves under their organization role', async () => {
+  await patchPerson(4, { role: '储备' });
+  resetOrgMemo();
+  const getCenter = () => centerData(users.director, { date: today() });
+  const before = await getCenter();
+  const reserveOf = data => data.people.find(person => person.id === '4');
+  assert.deepEqual(before.options.reportPolicyRoles, ['总监', '经理', '主管', '储备', '运营', '运营助理']);
+  assert.equal(reserveOf(before).orgRole, '储备');
+  assert.equal(reserveOf(before).required, false);
+
+  const config = await settings();
+  await saveSettings(users.director, { revision: config.revision, reportRoles: [...config.reportRoles, '储备'] });
+  const after = await getCenter();
+  assert.equal(reserveOf(after).required, true);
+  assert.equal(after.counts.should, before.counts.should + 1);
+
+  const stored = await record('settings');
+  await writeRecord('settings', 'settings', { ...stored, reportRoles: ['员工', '助理'] }, stored.revision);
+  assert.deepEqual((await settings()).reportRoles, ['储备', '运营助理']);
+  assert.equal(reserveOf(await getCenter()).required, true);
+});
+
 test('shop diary summary and screenshots follow the full reporting line', async () => {
   const manager = '汇总经理', lead = '汇总主管', reserve = '汇总储备';
   const operator = '汇总运营', assistant = '汇总助理', other = '汇总外组经理';

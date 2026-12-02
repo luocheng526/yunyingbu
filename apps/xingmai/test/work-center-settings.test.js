@@ -19,7 +19,7 @@ test('经理工作设置保留工作规则入口，组织关系由组织中心�
     to: '2026-11-24',
     notices: [],
     alerts: [],
-    options: { people: [], roles: ['运营助理'], boards: [], shops: [], departments: [] },
+    options: { people: [], roles: ['员工', '运营助理'], reportPolicyRoles: ['储备', '运营助理'], boards: [], shops: [], departments: [] },
     settings: { reportRoles: ['运营助理'], reportFields: {}, weekdays: [], restDays: [] }
   };
   const window = {};
@@ -55,6 +55,9 @@ test('经理工作设置保留工作规则入口，组织关系由组织中心�
   assert.doesNotMatch(root.innerHTML, /name="diarySettingsTeam"/);
   assert.match(root.innerHTML, /aria-controls="wc-settings-shop-diary"[^>]*>店铺日报设置/);
   assert.match(root.innerHTML, /<button type="submit" class="wc-btn primary">保存规则<\/button>/);
+  assert.match(root.innerHTML, /name="reportRoles" value="储备"\s*>储备/);
+  assert.match(root.innerHTML, /name="reportRoles" value="运营助理" checked>运营助理/);
+  assert.doesNotMatch(root.innerHTML, /name="reportRoles" value="员工"/);
   assert.doesNotMatch(root.innerHTML, /组织关系|直属上级|wc-settings-organization/);
   assert.doesNotMatch(root.innerHTML, /name="from"|name="to"|data-quick-range/);
   unmount();
