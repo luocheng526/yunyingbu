@@ -79,6 +79,40 @@ test("查看历史奋斗时长时实时核对当前名册和钉钉目录", async
   assert.equal(later.watch.compared, current.watch.compared);
 });
 
+test("历史奋斗时长补齐已确认的角色和组织姓名，沿用原始工时", async (t) => {
+  const api = await openApi(t);
+  const department = "韩梦凯运营中心";
+  const { staff } = await api("/hr/staff", {
+    method: "POST", status: 201,
+    body: { name: "角色补齐测试", position: "助理", department }
+  });
+  const archivedPerson = {
+    userId: "matched-later", name: staff.name, department, hours: 1.6,
+    days: [{ date: "2026-11-24", offAt: "2026-11-24 19:36", hours: 1.6 }],
+    personId: 0, orgName: "", role: "", posts: []
+  };
+  await saveEffortMonth("2026-11", {
+    hours: 1.6, people: [archivedPerson],
+    ranks: [{ id: "assistant", title: "助理排行", rows: [
+      { userId: `org-${staff.orgPersonId}`, name: staff.name, personId: staff.orgPersonId, hours: 0 }
+    ] }]
+  });
+  await saveDingUsers([{ userId: archivedPerson.userId, userName: staff.name, department }]);
+  const report = await api("/hr/effort?month=2026-11");
+  const [person] = report.people;
+  assert.equal(person.role, "助理");
+  assert.equal(person.orgName, staff.name);
+  assert.equal(person.personId, staff.orgPersonId);
+  assert.equal(person.hours, archivedPerson.hours);
+  assert.deepEqual(person.days, archivedPerson.days);
+  assert.deepEqual(report.ranks[0].rows, [person]);
+  assert.equal(report.hours, 1.6);
+
+  await saveDingUsers([{ userId: "other-account", userName: staff.name, department }]);
+  const unmatched = await api("/hr/effort?month=2026-11");
+  assert.deepEqual(unmatched.people, [archivedPerson]);
+});
+
 test("组织中心维护岗位和分组，在离职状态由智能人事更新", async (t) => {
   const api = await openApi(t);
   const legacy = await createStaff({ name: "同步测试", phone: "13800000000", salary: "保留档案" });

@@ -355,6 +355,10 @@ function postsOf(name, sets) {
   return POST_FIELDS.map(([label]) => label).filter((label) => sets[label].has(key));
 }
 
+function effortPosts(name, orgName, sets) {
+  return [...new Set([...postsOf(name, sets), ...postsOf(orgName, sets)])];
+}
+
 export function pairEffort(dingUsers, people, links = []) {
   const ding = (dingUsers || []).filter((user) => user && user.userId && isOpsDepartment(user.department));
   const org = (people || []).filter((person) => person && person.id && person.status !== "离职" && isOpsDepartment(person.department || person.center));
@@ -521,7 +525,7 @@ export function effortReport({ month = "", users = [], punches = [], people = []
   })).sort((a, b) => b.average - a.average || a.name.localeCompare(b.name, "zh"));
   const sets = orgPostSets(people);
   for (const row of rows) {
-    const posts = [...new Set([...postsOf(row.name, sets), ...postsOf(row.orgName, sets)])];
+    const posts = effortPosts(row.name, row.orgName, sets);
     row.posts = posts;
     if (posts.length) row.role = posts.join("、");
   }
@@ -1367,12 +1371,54 @@ export async function archiveEffortMonth(yearMonth) {
   return { saved: true, month, updatedAt: shanghaiClock(saved.savedAt), hours: report.hours };
 }
 
+function completeArchivedEffortRoles(report, pairs, people) {
+  const byUser = new Map(pairs.map((pair) => [pair.userId, pair]));
+  const sets = orgPostSets(people);
+  const updatedByUser = new Map();
+  const rows = (report.people || []).map((row) => {
+    if (row.personId && row.orgName && row.role) return row;
+    const userId = String(row.userId || "");
+    const pair = byUser.get(userId);
+    if (!pair || (row.personId && Number(row.personId) !== pair.personId)) return row;
+
+    const orgName = row.orgName || pair.person.name;
+    const posts = row.role ? row.posts : effortPosts(row.name, pair.person.name, sets);
+    const patched = {
+      ...row, orgName, posts,
+      personId: pair.personId,
+      matchBy: row.matchBy || pair.matchBy,
+      role: row.role || posts.join("、") || pair.person.role
+    };
+    updatedByUser.set(userId, patched);
+    return patched;
+  });
+  if (!updatedByUser.size) return report;
+
+  const ranks = (report.ranks || []).map((rank) => {
+    const roles = EFFORT_RANKS.find((entry) => entry.id === rank.id)?.roles;
+    if (!roles) return rank;
+    const candidates = [...updatedByUser.values()].filter((row) =>
+      (row.posts?.length ? row.posts : [row.role]).some((role) => roles.includes(role)));
+    const replacedPlaceholders = new Set(candidates.map((row) => `org-${row.personId}`));
+    const rankRows = (rank.rows || []).filter((row) => !replacedPlaceholders.has(row.userId) || row.hours > 0)
+      .map((row) => updatedByUser.get(String(row.userId)) || row);
+    const present = new Set(rankRows.map((row) => String(row.userId)));
+    return {
+      ...rank,
+      rows: rankRows.concat(candidates.filter((row) => !present.has(String(row.userId))))
+        .sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), "zh"))
+    };
+  });
+  return { ...report, people: rows, ranks };
+}
+
 export async function readStoredEffort(yearMonth) {
   const month = /^\d{4}-\d{2}$/.test(String(yearMonth || "")) ? String(yearMonth) : shanghaiToday().slice(0, 7);
   const [row, { currentRoster, users, people, links }] = await Promise.all([readEffortMonth(month), readEffortRoster()]);
-  const { alignment } = effortRosterAlignment(users, people, links);
+  const { alignment, pairs } = effortRosterAlignment(users, people, links);
   if (!row?.report) return { ...emptyEffortReport(month), ...alignment, currentRoster, saved: false, updatedAt: "" };
-  return { ...row.report, ...alignment, month, currentRoster, saved: true, updatedAt: shanghaiClock(row.savedAt) };
+  const report = completeArchivedEffortRoles(row.report, pairs, people);
+  return { ...report, ...alignment, month, currentRoster, saved: true, updatedAt: shanghaiClock(row.savedAt) };
 }
 
 export async function runToday(client = createDingClient()) {
