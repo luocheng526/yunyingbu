@@ -1208,28 +1208,23 @@ async function loadClockMonth(state, month) {
   return data;
 }
 
-function clockFilters(root, month, today) {
+function clockFilters(root, defaultDate) {
   return {
-    from: root.getAttribute("data-clock-from") || `${month}-01`,
-    to: root.getAttribute("data-clock-to") || clockMonthEnd(month, today),
+    date: root.getAttribute("data-clock-date") || defaultDate,
     dept: root.getAttribute("data-clock-dept") || "",
     status: root.getAttribute("data-clock-status") || "",
     q: root.getAttribute("data-clock-q") || ""
   };
 }
 
-function clockMonthCovers(month, { from, to }) {
-  return from.slice(0, 7) === month && to.slice(0, 7) === month;
-}
-
 async function loadClockView(root, state, month) {
-  const { from, to } = clockFilters(root, month, r());
+  const date = root.getAttribute("data-clock-date");
   const monthData = await loadClockMonth(state, month);
-  if (clockMonthCovers(month, { from, to })) return monthData;
+  if (!date || date.slice(0, 7) === month) return monthData;
   const cached = state.view;
-  if (cached?.detailRange?.from === from && cached.detailRange.to === to && cached.monthData === monthData && !cached.detailError) return cached;
-  const search = new URLSearchParams({ from, to });
-  const view = { ...monthData, monthData, detailRange: { from, to } };
+  if (cached?.detailDate === date && cached.monthData === monthData && !cached.detailError) return cached;
+  const search = new URLSearchParams({ date });
+  const view = { ...monthData, monthData, detailDate: date };
   try {
     view.detailPunches = (await o("/api/hr/attendance?" + search)).punches || [];
   } catch (error) {
@@ -1238,20 +1233,11 @@ async function loadClockView(root, state, month) {
   return view;
 }
 
-function readClockDates(root, month, changed) {
-  const fromInput = root.querySelector("[data-clock-from]");
-  const toInput = root.querySelector("[data-clock-to]");
-  if (!fromInput || !toInput || !fromInput.validity.valid || !toInput.validity.valid) return false;
-  let from = fromInput.value || `${month}-01`;
-  let to = toInput.value || clockMonthEnd(month, r());
-  if (from > to) {
-    if (changed === toInput) from = to;
-    else to = from;
-  }
-  fromInput.value = from;
-  toInput.value = to;
-  root.setAttribute("data-clock-from", from);
-  root.setAttribute("data-clock-to", to);
+function readClockDate(root) {
+  const input = root.querySelector("[data-clock-date]");
+  if (!input || !input.validity.valid) return false;
+  if (input.value) root.setAttribute("data-clock-date", input.value);
+  else root.removeAttribute("data-clock-date");
   root.setAttribute("data-clock-page", "1");
   return true;
 }
@@ -1354,16 +1340,17 @@ function clockView(root, data) {
   const dayRows = monthly.rows.filter((row) => row.date === ref);
   const count = (status) => dayRows.filter((row) => row.status === status).length;
   const came = count("正常") + count("迟到");
-  const { from, to, dept, status, q } = clockFilters(root, month, today);
-  const inMonth = clockMonthCovers(month, { from, to });
-  const detailLoaded = data.detailRange?.from === from && data.detailRange.to === to;
+  const { date, dept, status, q } = clockFilters(root, ref);
+  const inMonth = date.slice(0, 7) === month;
+  const detailLoaded = data.detailDate === date;
   const detailReady = inMonth || (detailLoaded && !data.detailError);
-  const detailRows = inMonth ? monthly.rows.filter((row) => row.date.slice(0, 7) === month) :
+  const availableRows = inMonth ? monthly.rows :
     detailReady ? clockAttendanceRows(data.detailPunches || [], roster, leaves).rows : [];
+  const detailRows = availableRows.filter((row) => row.date === date);
   const key = hrSearchKey(q);
-  const rows = detailRows.filter((row) => row.date >= from && row.date <= to && (!dept || row.dept === dept) &&
+  const rows = detailRows.filter((row) => (!dept || row.dept === dept) &&
     (!status || row.status === status) && [row.name, row.job].some((value) => hrSearchKey(value).includes(key)))
-    .sort((left, right) => right.date.localeCompare(left.date) || left.name.localeCompare(right.name, "zh"));
+    .sort((left, right) => left.name.localeCompare(right.name, "zh"));
   const depts = [...new Set([dept, ...detailRows.map((row) => row.dept)].filter(Boolean))].sort((left, right) => left.localeCompare(right, "zh"));
   const ot = (data.overtime || []).filter((row) => String(row.workDate || "").startsWith(month));
   const dayOvertime = ot.filter((row) => row.workDate === ref);
@@ -1375,7 +1362,7 @@ function clockView(root, data) {
     trendUnavailable: data.trendUnavailable,
     ot, otCount: new Set(dayOvertime.map((row) => row.personId)).size,
     otHours: Math.round(10 * dayOvertime.reduce((total, row) => total + (Number(row.hours) || 0), 0)) / 10,
-    from, to, dept, status, q, depts, rows, leaves, roster, days, detailReady, detailError: detailLoaded ? data.detailError : "",
+    date, dept, status, q, depts, rows, leaves, roster, days, detailReady, detailError: detailLoaded ? data.detailError : "",
     page: Number(root.getAttribute("data-clock-page")) || 1,
     view: root.getAttribute("data-clock-view") || "detail"
   };
@@ -1388,8 +1375,7 @@ function clockDetailsMarkup() {
     <select data-clock-status aria-label="考勤状态"><option value="">考勤状态：全部</option>
       ${["正常", "迟到", "缺勤", "请假"].map((status) => `<option>${status}</option>`).join("")}
     </select>
-    <input type="date" data-clock-from aria-label="考勤开始日期" />
-    <input type="date" data-clock-to aria-label="考勤结束日期" />
+    <input type="date" data-clock-date aria-label="考勤日期" />
     <button type="button" data-act="clock-query">查询</button>
     <button type="button" data-act="clock-reset">重置</button>
   </div><div data-clock-results></div>`;
@@ -1429,8 +1415,9 @@ function applyHrSearch(root, state, input) {
   }
 }
 
-function clearClockDates(root) {
-  for (const name of ["data-clock-from", "data-clock-to", "data-clock-page"]) root.removeAttribute(name);
+function clearClockDate(root) {
+  root.removeAttribute("data-clock-date");
+  root.removeAttribute("data-clock-page");
 }
 
 function renderClockDetails(container, view) {
@@ -1443,10 +1430,8 @@ function renderClockDetails(container, view) {
   }
   dept.value = view.dept;
   container.querySelector("[data-clock-status]").value = view.status;
-  for (const key of ["from", "to"]) {
-    const input = container.querySelector(`[data-clock-${key}]`);
-    if (input.value !== view[key]) input.value = view[key];
-  }
+  const dateInput = container.querySelector("[data-clock-date]");
+  if (dateInput.value !== view.date) dateInput.value = view.date;
   const results = container.querySelector("[data-clock-results]");
   results.removeAttribute("aria-busy");
   if (!view.detailReady) {
@@ -2134,15 +2119,14 @@ var g,v=state.status;if("staff"===n||"org"===n)g=o("/api/hr/staff");else{var x=t
   }
 var state={tab:"attendance",ticket:0,alive:!0};function n(t){if(state.alive&&t.target&&t.target.closest){var a=t.target.closest(".hr-tab");if(!a&&"xm-notice-mask"===t.target.id)for(var r=e.querySelectorAll(".hr-tab"),n=0;n<r.length;n++){var o=r[n].getBoundingClientRect();t.clientX>=o.left&&t.clientX<=o.right&&t.clientY>=o.top&&t.clientY<=o.bottom&&(a=r[n])}a&&e.contains(a)&&I(e,state,a.getAttribute("data-tab"))}}return e.innerHTML='<div class="xm-page hr-page xm-ui-scope"><div data-dashboard-header></div><div class="hr-top"><div class="hr-tabs" role="tablist" aria-label="智能人事">'+t.map((function(t,e){var r=0===e;return'<button type="button" class="hr-tab" role="tab" data-tab="'+t.id+'" aria-selected="'+(r?"true":"false")+'" tabindex="'+(r?"0":"-1")+'">'+a(t.label)+"</button>"})).join("")+'</div><div class="hr-refresh"><span class="hr-updated" data-usage>本月用量读取中</span><span class="hr-updated" data-updated>尚未更新</span><button type="button" class="hr-primary" data-act="refresh-board">刷新数据</button></div></div><div class="hr-body" role="tabpanel"></div></div>',p(e,state.tab,r().slice(0,7),r()),window.addEventListener("click",n,!0),e.addEventListener("click",(function(t){if(state.tab==="attendance"&&state.view&&handleDashboardAction(e,state.view,t.target))return;var a=t.target.closest("button[data-recruit-view],button[data-recruit-page],button[data-act='recruit-new'],button[data-act='onboard-new'],button[data-act='recruit-reset']");if(a&&e.contains(a)&&"recruit"===state.tab){if(t.preventDefault(),a.hasAttribute("data-recruit-view")&&(e.setAttribute("data-recruit-view",a.getAttribute("data-recruit-view")||"list"),e.setAttribute("data-recruit-page","1")),a.hasAttribute("data-recruit-page")){var n=Number(a.getAttribute("data-recruit-page"));n>=1&&e.setAttribute("data-recruit-page",String(n))}if("recruit-reset"===a.getAttribute("data-act")){["data-recruit-position","data-recruit-channel","data-recruit-stage","data-recruit-page"].forEach((function(t){e.removeAttribute(t)}));var i=e.querySelector("[data-recruit-q]");i&&(i.value="")}if("recruit-new"===a.getAttribute("data-act")||"onboard-new"===a.getAttribute("data-act")){var l=e.querySelector("form[data-form='"+("onboard-new"===a.getAttribute("data-act")?"onboard":"recruit")+"']");l&&(l.hidden=!1,l.scrollIntoView&&l.scrollIntoView())}state.view&&recruitFill(e,state.view)}else{var d=t.target.closest("button[data-staff-view],button[data-staff-page],button[data-staff-open],button[data-act='staff-new'],button[data-act='staff-reset'],button[data-act='staff-query']");if(d&&e.contains(d)&&"staff"===state.tab){if(t.preventDefault(),d.hasAttribute("data-staff-view")&&(e.setAttribute("data-staff-view",d.getAttribute("data-staff-view")||"list"),e.setAttribute("data-staff-page","1")),d.hasAttribute("data-staff-open")&&openStaffProfile(e,d.getAttribute("data-staff-open")),d.hasAttribute("data-staff-page")){var s=Number(d.getAttribute("data-staff-page"));s>=1&&e.setAttribute("data-staff-page",String(s))}if("staff-reset"===d.getAttribute("data-act")){["data-staff-dept","data-staff-state","data-staff-level","data-staff-from","data-staff-to","data-staff-page"].forEach((function(t){e.removeAttribute(t)}));var c=e.querySelector("[data-staff-search]");c&&(c.value="")}if("staff-new"===d.getAttribute("data-act")){var p=e.querySelector("form[data-form='staff']");p&&(p.hidden=!1,P(p,null,state.view?.staff),p.scrollIntoView&&p.scrollIntoView())}state.view&&S(e,state.view),d.hasAttribute("data-staff-open")&&focusStaffProfileDetails(e)}else{var f=t.target.closest("button[data-clock-view],button[data-clock-page],button[data-act='clock-reset'],button[data-act='clock-query'],button[data-act='clock-export']");if(f&&e.contains(f)&&state.view&&"clock"===state.tab){if(t.preventDefault(),f.hasAttribute("data-clock-view")&&(e.setAttribute("data-clock-view",f.getAttribute("data-clock-view")||"detail"),e.setAttribute("data-clock-page","1")),f.hasAttribute("data-clock-page")){var h=Number(f.getAttribute("data-clock-page"));h>=1&&e.setAttribute("data-clock-page",String(h))}const action=f.getAttribute("data-act");
 if(action==="clock-reset"){
-  clearClockDates(e);
+  clearClockDate(e);
   ["data-clock-q","data-clock-dept","data-clock-status"].forEach((name)=>e.removeAttribute(name));
   const search=e.querySelector("[data-clock-q]");
   if(search)search.value="";
   return void D(e,state);
 }
 if(action==="clock-query"){
-  const month=e.querySelector("[data-month]").value||r().slice(0,7);
-  if(readClockDates(e,month))D(e,state);
+  if(readClockDate(e))D(e,state);
   return;
 }
 if(action==="clock-export"){
@@ -2157,9 +2141,8 @@ e.addEventListener("compositionend",(event)=>{
 }),
 e.addEventListener("input",(event)=>{
   if(!event.isComposing&&!hrComposing.has(event.target))applyHrSearch(e,state,event.target);
-}),e.addEventListener("change",(function(t){var a=t.target;if(a&&e.contains(a))if(a.matches("[data-month], [data-range], [data-join-month], [data-clock-day]")){if(a.hasAttribute("data-month")&&state.tab==="clock")clearClockDates(e);D(e,state)}else{if(a.matches("[data-recruit-position],[data-recruit-channel],[data-recruit-stage]"))return e.setAttribute(a.hasAttribute("data-recruit-position")?"data-recruit-position":a.hasAttribute("data-recruit-channel")?"data-recruit-channel":"data-recruit-stage",a.value),e.setAttribute("data-recruit-page","1"),void(state.view&&"recruit"===state.tab&&T(e,state.view));if(a.matches("[data-staff-dept],[data-staff-state],[data-staff-level],[data-staff-from],[data-staff-to]"))return e.setAttribute(a.hasAttribute("data-staff-dept")?"data-staff-dept":a.hasAttribute("data-staff-state")?"data-staff-state":a.hasAttribute("data-staff-level")?"data-staff-level":a.hasAttribute("data-staff-from")?"data-staff-from":"data-staff-to",a.value),e.setAttribute("data-staff-page","1"),void(state.view&&"staff"===state.tab&&S(e,state.view));if(a.matches("[data-clock-from],[data-clock-to]")){
-  const month=e.querySelector("[data-month]").value||r().slice(0,7);
-  if(readClockDates(e,month,a))D(e,state);
+}),e.addEventListener("change",(function(t){var a=t.target;if(a&&e.contains(a))if(a.matches("[data-month], [data-range], [data-join-month]")){if(a.hasAttribute("data-month")&&state.tab==="clock")clearClockDate(e);D(e,state)}else{if(a.matches("[data-recruit-position],[data-recruit-channel],[data-recruit-stage]"))return e.setAttribute(a.hasAttribute("data-recruit-position")?"data-recruit-position":a.hasAttribute("data-recruit-channel")?"data-recruit-channel":"data-recruit-stage",a.value),e.setAttribute("data-recruit-page","1"),void(state.view&&"recruit"===state.tab&&T(e,state.view));if(a.matches("[data-staff-dept],[data-staff-state],[data-staff-level],[data-staff-from],[data-staff-to]"))return e.setAttribute(a.hasAttribute("data-staff-dept")?"data-staff-dept":a.hasAttribute("data-staff-state")?"data-staff-state":a.hasAttribute("data-staff-level")?"data-staff-level":a.hasAttribute("data-staff-from")?"data-staff-from":"data-staff-to",a.value),e.setAttribute("data-staff-page","1"),void(state.view&&"staff"===state.tab&&S(e,state.view));if(a.matches("[data-clock-date]")){
+  if(readClockDate(e))D(e,state);
   return;
 }
 if(a.matches("[data-clock-dept],[data-clock-status]")){
