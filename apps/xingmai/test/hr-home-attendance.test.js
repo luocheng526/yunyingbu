@@ -11,6 +11,29 @@ const previousDay = "2026-11-30";
 const followingDay = "2026-12-02";
 const attendance = (home) => home.todos.slice(0, 3);
 
+test("本月生日明细与卡片人数一致，按日期列出在职员工且仅返回月日", () => {
+  const staff = [
+    { name: "稍后生日", department: "技术部", birthday: "1990-12-22" },
+    { name: "已经过生日", department: "人事部", birthday: "1994-12-01" },
+    { name: "当天生日", birthday: "1995-12-12" },
+    { name: "其他月份", birthday: "1997-11-30" },
+    { name: "已离职员工", birthday: "1998-12-12", leftOn: "2026-12-11" },
+    { name: "尚未入职员工", birthday: "1999-12-12", joinedOn: "2026-12-13" },
+    { name: "未填写生日" }
+  ];
+  const { birthday } = buildHrHome({ staff, today: "2026-12-12", range: "7" }).kpis;
+  assert.equal(birthday.value, birthday.rows.length);
+  assert.deepEqual(birthday.next, { name: "当天生日", date: "12-12" });
+  assert.deepEqual(birthday.rows, [
+    { name: "已经过生日", department: "人事部", date: "12-01" },
+    { name: "当天生日", department: "未分部门", date: "12-12" },
+    { name: "稍后生日", department: "技术部", date: "12-22" }
+  ]);
+  const empty = buildHrHome({ staff, today: "2027-01-01" }).kpis.birthday;
+  assert.equal(empty.value, 0);
+  assert.deepEqual(empty.rows, []);
+});
+
 test("待办按人分别统计迟到、旷工和当日请假，未打卡单独保留", () => {
   const punch = (dingtalkUserId, userName, timeResult, extras = {}) => ({
     workDate: day, checkType: "OnDuty", dingtalkUserId, userName, timeResult, ...extras

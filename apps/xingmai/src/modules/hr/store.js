@@ -2353,6 +2353,11 @@ export function buildHrHome({
       birthday: {
         value: birthdays.length,
         next: upcoming ? { name: upcoming.row.name, date: `${upcoming.parts.month}-${upcoming.parts.day}` } : null,
+        rows: birthdays.map(({ row, parts }) => ({
+          name: row.name || "未命名",
+          department: row.department || "未分部门",
+          date: `${parts.month}-${parts.day}`
+        })),
         spark: sparkDays.map((date) => birthdays.filter((item) => item.parts.day === date.slice(8)).length)
       }
     },

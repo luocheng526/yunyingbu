@@ -145,7 +145,18 @@
     const dialog = root.querySelector(".hr-dashboard-dialog");
     const title = dialog.querySelector("h2");
     const body = dialog.querySelector("[data-dashboard-dialog-body]");
-    if (target === "moves") {
+    if (target === "birthday") {
+      const rows = view.kpis?.birthday?.rows || [];
+      title.textContent = "本月生日明细";
+      body.innerHTML = rows.length ? window.XmUI.DataTable({
+        columns: [
+          { key: "name", label: "姓名" },
+          { key: "department", label: "部门" },
+          { key: "date", label: "生日" }
+        ],
+        rows
+      }) : window.XmUI.EmptyState({ title: "本月暂无生日记录" });
+    } else if (target === "moves") {
       const leaving = root.getAttribute("data-move") === "left";
       const department = root.getAttribute("data-dept") || "";
       title.textContent = leaving ? "离职明细" : "入职明细";
@@ -253,8 +264,13 @@
       { icon: "hired", label: "本月入职", value: hired.value, hint: monthlyChange(hired), good: hired.delta > 0 },
       { icon: "left", label: "本月离职", value: left.value, hint: "离职率 " + (left.rate || 0) + "% · 较上月 " + h(left.rateDelta) + " 个百分点", good: left.rateDelta < 0 },
       { icon: "lunch", label: "今天午餐人数", value: lunch.value, hint: "较昨日 " + h(lunch.delta) + " 人" },
-      { icon: "cake", label: "本月生日", value: birthday.value, hint: birthday.next ? "最近 " + birthday.next.name + " " + birthday.next.date : "暂无即将到来的生日" }
-    ].map((item) => m({ ...item, unit: "人" })).join("");
+      { icon: "cake", label: "本月生日", value: birthday.value, hint: (birthday.next ? "最近 " + birthday.next.name + " " + birthday.next.date : "暂无即将到来的生日") + " · 查看明细 ›" }
+    ].map((item) => {
+      const markup = m({ ...item, unit: "人" });
+      return item.icon === "cake"
+        ? '<div class="hr-dashboard-kpi-detail">' + markup + '<button type="button" data-dashboard-detail="birthday" aria-haspopup="dialog" aria-label="查看本月生日明细"></button></div>'
+        : markup;
+    }).join("");
 
     const metric = root.getAttribute("data-trend") || "active";
     const series = view.series || [];
@@ -2277,6 +2293,18 @@ var g,v=state.status;if("staff"===n||"org"===n)g=o("/api/hr/staff");else{var x=t
   .hr-dashboard-reset { color: var(--hr-primary) !important; }
   .hr-dashboard-kpis, .hr-dashboard-grid { display: grid; gap: 10px; min-width: 0; }
   .hr-dashboard-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .hr-dashboard-kpi-detail { position: relative; display: grid; min-width: 0; }
+  .hr-dashboard-kpi-detail > button {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .hr-dashboard-kpi-detail > button:hover { box-shadow: inset 0 0 0 1px var(--hr-primary); }
+  .hr-dashboard-kpi-detail > button:focus-visible { outline: 2px solid var(--hr-primary); outline-offset: -2px; }
   .hr-dashboard-grid {
     flex: 1;
     min-height: 0;
