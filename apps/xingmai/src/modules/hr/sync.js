@@ -488,6 +488,22 @@ function effortRosterAlignment(users, people, links) {
   return { ding, pairs: paired.pairs, alignment };
 }
 
+function withMonthlyEffortParticipation(report) {
+  const participants = report.roster ?? report.people?.length ?? report.participants ?? 0;
+  const result = {
+    ...report,
+    participants,
+    average: participants ? round1((report.hours || 0) / participants) : 0
+  };
+  if (Array.isArray(report.teams)) {
+    result.teams = report.teams.map((team) => ({
+      ...team,
+      participants: team.roster ?? team.participants ?? 0
+    }));
+  }
+  return result;
+}
+
 export function effortReport({ month = "", users = [], punches = [], people = [], links = [] } = {}) {
   const safeMonth = /^\d{4}-\d{2}$/.test(String(month || "")) ? String(month) : "";
   const hoursByUser = new Map(effortFromPunches(punches, safeMonth).map((row) => [row.userId, row]));
@@ -509,15 +525,13 @@ export function effortReport({ month = "", users = [], punches = [], people = []
       matchBy: pair?.matchBy || ""
     };
   }).sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), "zh"));
-  const participants = rows.filter((row) => row.hours > 0);
   const hours = round1(rows.reduce((sum, row) => sum + row.hours, 0));
   const teams = [...rows.reduce((map, row) => {
     const name = row.department || "未分部门";
-    if (!map.has(name)) map.set(name, { name, roster: 0, participants: 0, hours: 0 });
+    if (!map.has(name)) map.set(name, { name, roster: 0, hours: 0 });
     const team = map.get(name);
     team.roster += 1;
     team.hours = round1(team.hours + row.hours);
-    if (row.hours > 0) team.participants += 1;
     return map;
   }, new Map()).values()].map((team) => ({
     ...team,
@@ -557,17 +571,15 @@ export function effortReport({ month = "", users = [], punches = [], people = []
     title: rank.title,
     rows: ranked.filter((row) => (row.posts || [row.role]).some((post) => rank.roles.includes(post))).sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), "zh"))
   }));
-  return {
+  return withMonthlyEffortParticipation({
     month: safeMonth,
-    participants: participants.length,
     roster: rows.length,
     hours,
-    average: participants.length ? round1(hours / participants.length) : 0,
     teams,
     ranks,
     people: rows,
     ...alignment
-  };
+  });
 }
 
 export function overtimeFromColumns(columnVals, personId) {
@@ -1415,7 +1427,7 @@ export async function readStoredEffort(yearMonth) {
   const [row, { currentRoster, users, people, links }] = await Promise.all([readEffortMonth(month), readEffortRoster()]);
   const { alignment, pairs } = effortRosterAlignment(users, people, links);
   if (!row?.report) return { ...emptyEffortReport(month), ...alignment, currentRoster, saved: false, updatedAt: "" };
-  const report = applyCurrentEffortRoles(row.report, pairs, people);
+  const report = withMonthlyEffortParticipation(applyCurrentEffortRoles(row.report, pairs, people));
   return { ...report, ...alignment, month, currentRoster, saved: true, updatedAt: shanghaiClock(row.savedAt) };
 }
 
