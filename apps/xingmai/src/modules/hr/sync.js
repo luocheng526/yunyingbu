@@ -1340,6 +1340,7 @@ async function readEffortRoster() {
   const [scope, users, people] = await Promise.all([readAttendanceScope(), listDingUsers(), loadRoster()]);
   return {
     scope,
+    currentRoster: people.filter((person) => isOpsDepartment(person.department || person.center)).length,
     users: users.filter(scope.includes),
     people: people.filter((person) => scope.includes({ personId: person.id })),
     links: scope.links.filter(scope.includes)
@@ -1366,10 +1367,10 @@ export async function archiveEffortMonth(yearMonth) {
 
 export async function readStoredEffort(yearMonth) {
   const month = /^\d{4}-\d{2}$/.test(String(yearMonth || "")) ? String(yearMonth) : shanghaiToday().slice(0, 7);
-  const [row, { users, people, links }] = await Promise.all([readEffortMonth(month), readEffortRoster()]);
+  const [row, { currentRoster, users, people, links }] = await Promise.all([readEffortMonth(month), readEffortRoster()]);
   const { alignment } = effortRosterAlignment(users, people, links);
-  if (!row?.report) return { ...emptyEffortReport(month), ...alignment, saved: false, updatedAt: "" };
-  return { ...row.report, ...alignment, month, saved: true, updatedAt: shanghaiClock(row.savedAt) };
+  if (!row?.report) return { ...emptyEffortReport(month), ...alignment, currentRoster, saved: false, updatedAt: "" };
+  return { ...row.report, ...alignment, month, currentRoster, saved: true, updatedAt: shanghaiClock(row.savedAt) };
 }
 
 export async function runToday(client = createDingClient()) {
