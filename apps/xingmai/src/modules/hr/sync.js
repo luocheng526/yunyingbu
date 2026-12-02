@@ -1,6 +1,7 @@
 import { dbMode } from "../profile/auth.js";
 import { createDingClient, dingCallsEnabled, readDingEnv } from "./dingtalk.js";
 import {
+  countSyncRuns,
   latestSync,
   listBoardMetrics,
   listDingUsers,
@@ -883,32 +884,50 @@ export async function alignRoster(client = createDingClient(), roster = null) {
   return { configured: true, ...matched };
 }
 
-export async function refreshDirectory(client = createDingClient()) {
+export async function refreshDirectory(client = createDingClient(), { requireUsers = false } = {}) {
   if (!client.configured()) {
     return [];
   }
   const today = shanghaiToday();
   const latest = await latestSync("directory");
-  if (latest && latest.ok && latest.workDate === today) return listDingUsers();
+  if (latest && latest.ok && latest.workDate === today) {
+    const cached = await listDingUsers();
+    if (cached.length || !requireUsers) return cached;
+  }
   const users = await client.listUsers();
+  if (requireUsers && !users.some((user) => String(user.userId || "").trim())) {
+    throw new Error("钉钉通讯录为空");
+  }
   const saved = await saveDingUsers(users);
   await recordSync("directory", today, true, `通讯录 ${saved.length} 人`);
   return saved;
 }
 
-export async function pullDay(workDate, { client = createDingClient(), userIds = null, historical = false } = {}) {
+async function directoryForScheduledAttendance(today, client) {
+  try {
+    return await refreshDirectory(client, { requireUsers: true });
+  } catch (error) {
+    await recordSync("directory", today, false, error.message || "钉钉通讯录同步失败");
+    if (error.capped || error.paused) throw error;
+    const cached = await listDingUsers();
+    if (!cached.length) throw error;
+    return cached;
+  }
+}
+
+export async function pullDay(workDate, { client = createDingClient(), userIds = null, historical = false, directory = null } = {}) {
   if (!client.configured()) {
     return { configured: false, punches: [] };
   }
   const scope = await readAttendanceScope();
-  let directory = await listDingUsers();
-  if (!directory.length) directory = await refreshDirectory(client);
+  let users = directory ?? await listDingUsers();
+  if (!users.length && !directory) users = await refreshDirectory(client);
   const personByUser = new Map(scope.links.map((link) => [link.dingtalkUserId, link.personId]));
-  const usersById = new Map(directory.map((user) => [user.userId, { ...user, personId: personByUser.get(user.userId) || 0 }]));
-  const chosen = directory.filter((user) => scope.includes(user) && (!userIds || userIds.includes(user.userId)));
+  const usersById = new Map(users.map((user) => [user.userId, { ...user, personId: personByUser.get(user.userId) || 0 }]));
+  const chosen = users.filter((user) => scope.includes(user) && (!userIds || userIds.includes(user.userId)));
   const ids = chosen.map((user) => user.userId);
   if (!ids.length) {
-    if (!directory.length) {
+    if (!users.length) {
       await recordSync("attendance", workDate, true, "钉钉通讯录是空的，打卡表留空");
     }
     return { configured: true, punches: [], users: 0 };
@@ -927,7 +946,7 @@ export async function pullDay(workDate, { client = createDingClient(), userIds =
     }
   }
   const punches = punchesFromDing(records, usersById, workDate).filter(scope.includes);
-  await replaceDayPunches(workDate, ids, punches);
+  if (!directory || punches.length) await replaceDayPunches(workDate, ids, punches);
   await recordSync("attendance", workDate, true, punches.length ? `钉钉 ${ids.length} 人，写入打卡 ${punches.length} 条` : `钉钉 ${ids.length} 人，这一天没有打卡结果`);
   return { configured: true, punches, users: ids.length };
 }
@@ -1256,14 +1275,14 @@ export async function refreshBoardDay(workDate, client = createDingClient()) {
   };
 }
 
-export async function archiveDay(workDate, kind = "daily", client = createDingClient(), { attendanceOnly = false } = {}) {
+export async function archiveDay(workDate, kind = "daily", client = createDingClient(), { attendanceOnly = false, directory = null } = {}) {
   const day = String(workDate || "");
   if (!client.configured()) {
     await recordSync(kind, day, false, "钉钉还没配置");
     return { configured: false, workDate: day };
   }
-  await refreshDirectory(client);
-  const pulled = await pullDay(day, { client });
+  if (!directory) await refreshDirectory(client);
+  const pulled = await pullDay(day, { client, directory });
   let leaveCount = 0;
   let lateCount = 0;
   let message = `已留档 ${day}，打卡 ${pulled.punches?.length || 0} 条`;
@@ -1272,12 +1291,15 @@ export async function archiveDay(workDate, kind = "daily", client = createDingCl
       const leaves = await pullLeaves(day, day, client);
       leaveCount = leaves.leaves?.length || 0;
     } catch (err) {
-      await recordSync(kind, day, false, String(err.message || "这一天的请假没有抓下来").slice(0, 180));
+      await recordSync(directory ? "leave" : kind, day, false, err.message || "这一天的请假没有抓下来");
     }
     lateCount = (await pullLate(day, client, { onlyOpen: true })).length;
     message += `，请假 ${leaveCount} 条，迟到 ${lateCount} 人`;
   }
   await saveBoardSnapshot(day);
+  if (directory && !pulled.punches.length) {
+    throw new Error(pulled.users ? "钉钉返回空结果，保留原打卡记录" : "没有可同步的考勤人员");
+  }
   await recordSync(kind, day, true, message);
   return { configured: true, workDate: day, users: pulled.users, punches: pulled.punches, leaveCount, lateCount };
 }
@@ -1365,6 +1387,8 @@ export async function runDaily(workDate, client = createDingClient()) {
   return { configured: true, punches, users: directory.length };
 }
 
+const attendanceRetryDelay = 10 * 60 * 1000;
+const attendanceMaxAttempts = 3;
 let timer = null;
 
 export function startScheduler(client = createDingClient({ scheduled: true }), { afterDaily, requireMysql = true } = {}) {
@@ -1377,10 +1401,15 @@ export function startScheduler(client = createDingClient({ scheduled: true }), {
     const today = shanghaiToday(now);
     const yesterday = addDays(today, -1);
     if (parts.hour >= 10) {
+      let directoryTask;
       for (const [kind, workDate] of [["today", today], ["daily", yesterday]]) {
-        if ((await latestSync(kind))?.workDate === workDate) continue;
+        const last = await latestSync(kind);
+        if (last?.workDate === workDate && (last.ok ||
+          now.getTime() - Date.parse(last.createdAt) < attendanceRetryDelay ||
+          await countSyncRuns(kind, workDate) >= attendanceMaxAttempts)) continue;
         try {
-          await archiveDay(workDate, kind, client, { attendanceOnly: !fullSync });
+          directoryTask ??= directoryForScheduledAttendance(today, client);
+          await archiveDay(workDate, kind, client, { attendanceOnly: !fullSync, directory: await directoryTask });
         } catch (err) {
           await recordSync(kind, workDate, false, String(err.message || "打卡结果没有留档").slice(0, 180));
         }

@@ -468,12 +468,22 @@ export async function saveDingUsers(users) {
     updatedAt: now
   })).filter((user) => user.userId);
   if (dbMode() === "mysql") {
-    await query("DELETE FROM hr_ding_users");
-    for (const user of clean) {
-      await query(
-        "INSERT INTO hr_ding_users (dingtalk_userid, user_name, job_number, department, updated_at) VALUES (?, ?, ?, ?, ?)",
-        [user.userId, user.userName, user.jobNumber, user.department, user.updatedAt]
-      );
+    const connection = await (await getPool()).getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.query("DELETE FROM hr_ding_users");
+      for (const user of clean) {
+        await connection.query(
+          "INSERT INTO hr_ding_users (dingtalk_userid, user_name, job_number, department, updated_at) VALUES (?, ?, ?, ?, ?)",
+          [user.userId, user.userName, user.jobNumber, user.department, user.updatedAt]
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
     return listDingUsers();
   }
@@ -1117,6 +1127,17 @@ export async function latestSync(kind = "") {
   return rows.length ? { ...rows[rows.length - 1] } : null;
 }
 
+export async function countSyncRuns(kind, workDate) {
+  if (dbMode() === "mysql") {
+    const [row] = await rowsOf(
+      "SELECT COUNT(*) AS total FROM hr_sync_runs WHERE run_kind = ? AND work_date = ?",
+      [kind, workDate]
+    );
+    return Number(row.total);
+  }
+  return memory.runs.filter((row) => row.kind === kind && row.workDate === workDate).length;
+}
+
 const attendanceSyncKinds = ["today", "daily", "attendance", "directory", "attendance-leave", "effort", "refresh"];
 const syncFailureReasons = new Map([
   ["钉钉还没配置", "未配置钉钉"],
@@ -1124,6 +1145,9 @@ const syncFailureReasons = new Map([
   ["本月钉钉调用已到上限，先停下来", "钉钉调用量达到上限"],
   ["钉钉凭证换不到访问令牌", "钉钉认证失败"],
   ["钉钉接口没有返回数据", "钉钉接口请求失败"],
+  ["钉钉通讯录为空", "钉钉通讯录为空"],
+  ["没有可同步的考勤人员", "没有可同步的考勤人员"],
+  ["钉钉返回空结果，保留原打卡记录", "钉钉返回空结果，已保留原打卡记录"],
   ["fetch failed", "网络请求失败"]
 ]);
 

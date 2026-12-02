@@ -4,7 +4,7 @@ import { setPoolForTests } from "../src/modules/profile/auth.js";
 import { createDingClient } from "../src/modules/hr/dingtalk.js";
 import { startDingStream } from "../src/modules/hr/stream.js";
 import { pullLeaves, readStoredBoard, startScheduler, stopScheduler, syncScheduledLeaves } from "../src/modules/hr/sync.js";
-import { createStaff, latestSync, listLeaves, listQuotas, replaceLeavesInRange, replaceQuotas, resetHrStore, saveDingUsers } from "../src/modules/hr/store.js";
+import { createStaff, latestSync, listLeaves, listPunches, listQuotas, recordSync, replaceDayPunches, replaceLeavesInRange, replaceQuotas, resetHrStore, saveDingUsers } from "../src/modules/hr/store.js";
 
 test("定向审批同步只拉相关员工，保留其他员工请假和已存调休余额", async () => {
   resetHrStore();
@@ -155,6 +155,84 @@ test("服务重启时先等 MySQL，按持久化记录跳过已完成的当天�
   assert.deepEqual(reads, ["today", "daily", "attendance-leave", "effort", "effort-month"]);
   assert.deepEqual(external, []);
   assert.equal(completedTicks, 1);
+});
+
+test("重新启动后补拉已失败的考勤，通讯录出错时用缓存，空结果不会清除打卡", async (t) => {
+  resetHrStore();
+  const prior = process.env.DINGTALK_CALLS;
+  process.env.DINGTALK_CALLS = "daily";
+  t.after(() => {
+    stopScheduler();
+    resetHrStore();
+    if (prior === undefined) delete process.env.DINGTALK_CALLS;
+    else process.env.DINGTALK_CALLS = prior;
+  });
+  const today = "2026-12-02";
+  const yesterday = "2026-12-01";
+  const workingHour = Date.parse(today + "T10:00:00+08:00");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: workingHour });
+  await saveDingUsers([{ userId: "employee", userName: "打卡测试员工" }]);
+  await replaceDayPunches(yesterday, ["employee"], [{
+    dingtalkUserId: "employee", workDate: yesterday, checkType: "OnDuty", recordId: "stored"
+  }]);
+  await recordSync("today", today, false, "早上拉取失败");
+  await recordSync("daily", yesterday, false, "早上拉取失败");
+  await recordSync("attendance-leave", today, true, "已同步请假");
+  await recordSync("effort", yesterday, true, "已留档奋斗时长");
+
+  const calls = [];
+  const client = {
+    configured: () => true,
+    async listUsers() {
+      calls.push("通讯录");
+      throw Error("通讯录刷新失败");
+    },
+    async listAttendance(ids, day) {
+      assert.deepEqual(ids, ["employee"]);
+      calls.push(day);
+      if (day === yesterday) return [];
+      return [{ userId: "employee", checkType: "OnDuty", timeResult: "Normal", userCheckTime: workingHour }];
+    }
+  };
+  t.mock.timers.setTime(Date.parse(today + "T14:15:00+08:00"));
+  const drain = () => new Promise(resolve => setImmediate(resolve));
+  startScheduler(client, { requireMysql: false });
+  await drain();
+  assert.deepEqual(calls, ["通讯录", today, yesterday]);
+  assert.equal(Boolean((await latestSync("today")).ok), true);
+  assert.equal(Boolean((await latestSync("daily")).ok), false);
+  assert.equal((await listPunches({ date: today })).length, 1);
+  assert.equal((await listPunches({ date: yesterday }))[0].recordId, "stored");
+
+  t.mock.timers.tick(15 * 60 * 1000);
+  await drain();
+  assert.deepEqual(calls, ["通讯录", today, yesterday, "通讯录", yesterday]);
+  t.mock.timers.tick(15 * 60 * 1000);
+  await drain();
+  assert.equal(calls.length, 5);
+  assert.equal((await listPunches({ date: yesterday }))[0].recordId, "stored");
+});
+
+test("通讯录更新过程中写入失败时回滚，保留上次同步的名单", async (t) => {
+  resetHrStore();
+  const actions = [];
+  const connection = {
+    async beginTransaction() { actions.push("begin"); },
+    async query(sql) {
+      if (sql.startsWith("DELETE")) actions.push("delete");
+      else {
+        actions.push("insert");
+        throw Error("目录写入失败");
+      }
+    },
+    async commit() { actions.push("commit"); },
+    async rollback() { actions.push("rollback"); },
+    release() { actions.push("release"); }
+  };
+  setPoolForTests({ async query() { return [[]]; }, async getConnection() { return connection; } });
+  t.after(() => { setPoolForTests(null); resetHrStore(); });
+  await assert.rejects(saveDingUsers([{ userId: "employee" }]), /目录写入失败/);
+  assert.deepEqual(actions, ["begin", "delete", "insert", "rollback", "release"]);
 });
 
 test("暂停时考勤请求和 Stream 连接均不会访问钉钉", async (t) => {
