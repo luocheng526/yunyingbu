@@ -35,9 +35,9 @@ async function claimNotice(item, now, resolveUser) {
   }
 }
 
-async function finish(claim, status, { channel, receipt } = {}) {
+async function finish(claim, status, { channel, receipt, errorCode = '' } = {}) {
   const { item, lease, iso, at, attempts } = claim;
-  const patch = { nextAttemptAt: null, lastError: '' };
+  const patch = { nextAttemptAt: null, lastError: '', providerErrorCode: '' };
   if (status === 'sent') {
     patch.channel = channel;
     patch.sentAt = iso;
@@ -46,6 +46,7 @@ async function finish(claim, status, { channel, receipt } = {}) {
     patch.lastError = '接收人尚未绑定有效钉钉账号';
   } else if (status === 'failed') {
     patch.lastError = '钉钉暂未受理，稍后自动重试';
+    patch.providerErrorCode = errorCode;
     patch.nextAttemptAt = new Date(at + Math.min(30, 2 ** Math.min(attempts - 1, 5)) * MINUTE).toISOString();
   }
   // A user may open the site notice while DingTalk is processing it.
@@ -101,14 +102,15 @@ export async function deliverDailyNotices(items, {
       }
     }
     if (!recipients.length) return;
-    let receipt;
+    let receipt, errorCode = '';
     try {
       receipt = await sendBatch([...new Set(recipients.map(claim => claim.userid))], recipients[0].item);
-    } catch {
-      // Retry only this unresolved set, using the same daily card content.
+    } catch (error) {
+      const code = String(error?.code || (error?.name === 'TimeoutError' ? 'TimeoutError' : ''));
+      if (/^[a-zA-Z0-9_.-]{1,64}$/.test(code)) errorCode = code;
     }
     for (const claim of recipients) {
-      await count(claim.item, () => receipt ? finish(claim, 'sent', { channel: 'work', receipt }) : finish(claim, 'failed'));
+      await count(claim.item, () => receipt ? finish(claim, 'sent', { channel: 'work', receipt }) : finish(claim, 'failed', { errorCode }));
     }
   }
 

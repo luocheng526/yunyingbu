@@ -111,11 +111,14 @@ export function proposeBinds(people, users) {
   const byJob = new Map();
   const byName = new Map();
   const siteNames = new Map();
+  const siteJobs = new Map();
   for (const person of people || []) {
     const name = String(person.name || "").trim();
+    const job = String(person.employeeNo || "").trim();
     if (name) {
       siteNames.set(name, (siteNames.get(name) || 0) + 1);
     }
+    if (job) siteJobs.set(job, (siteJobs.get(job) || 0) + 1);
   }
   for (const user of users || []) {
     const job = String(user.jobNumber || user.job_number || "").trim();
@@ -132,19 +135,24 @@ export function proposeBinds(people, users) {
     }
   }
   return (people || []).map((person) => {
-    const jobHits = person.employeeNo ? byJob.get(String(person.employeeNo).trim()) || [] : [];
-    const nameHits = byName.get(String(person.name || "").trim()) || [];
+    const job = String(person.employeeNo || "").trim();
+    const name = String(person.name || "").trim();
+    const jobHits = byJob.get(job) || [];
+    const nameHits = byName.get(name) || [];
+    if (jobHits.length > 1 || siteJobs.get(job) > 1) {
+      return { personId: Number(person.id), userid: "", match: "工号重复", confirmed: false, candidates: publicUsers(jobHits) };
+    }
     if (jobHits.length === 1) {
       return { personId: Number(person.id), userid: jobHits[0].userid, match: "工号", confirmed: true, candidates: [] };
-    }
-    if (jobHits.length > 1) {
-      return { personId: Number(person.id), userid: "", match: "工号重复", confirmed: false, candidates: publicUsers(jobHits) };
     }
     if (nameHits.length > 1) {
       return { personId: Number(person.id), userid: "", match: "重名待核对", confirmed: false, candidates: publicUsers(nameHits) };
     }
-    const name = String(person.name || "").trim();
-    if (nameHits.length === 1 && siteNames.get(name) === 1 && !jobHits.length) {
+    const candidateJob = String(nameHits[0]?.jobNumber || nameHits[0]?.job_number || "").trim();
+    if (nameHits.length === 1 && job && candidateJob && job !== candidateJob) {
+      return { personId: Number(person.id), userid: "", match: "工号不一致", confirmed: false, candidates: publicUsers(nameHits) };
+    }
+    if (nameHits.length === 1 && siteNames.get(name) === 1) {
       return { personId: Number(person.id), userid: nameHits[0].userid, match: "姓名", confirmed: true, candidates: [] };
     }
     if (nameHits.length === 1) {
@@ -184,6 +192,7 @@ async function accessToken() {
     if (res.ok === false || !data?.accessToken) {
       const error = new Error("钉钉接口失败");
       error.publicMessage = "应用凭证没有通过";
+      error.code = data?.code || data?.errcode;
       throw error;
     }
     tokenCache = {
@@ -206,7 +215,7 @@ async function oapi(path, body) {
   if (res.ok === false || !data || Number(data.errcode) !== 0) {
     const error = new Error("钉钉接口失败");
     error.publicMessage = error.message;
-    error.code = Number(data?.errcode);
+    error.code = data?.errcode || data?.code;
     throw error;
   }
   return data.result === undefined ? data : data.result;
@@ -280,13 +289,14 @@ export function confirmedBinds() {
   return [...binds.entries()].map(([personId, row]) => ({ personId, ...row }));
 }
 
-export async function saveBinds(rows) {
+export async function saveBinds(rows, { missingOnly = false } = {}) {
   for (const row of rows || []) {
     const personId = Number(row.personId);
     const userid = String(row.userid || "").trim().slice(0, 64);
     if (!personId) {
       continue;
     }
+    if (missingOnly && (!userid || binds.has(personId) || [...binds.values()].some(bind => bind.userid === userid))) continue;
     if (!userid) {
       binds.delete(personId);
       if (dbMode() === "mysql") {
@@ -295,15 +305,26 @@ export async function saveBinds(rows) {
       continue;
     }
     const next = { userid, match: row.match || "人工", confirmed: true };
-    binds.set(personId, next);
     if (dbMode() === "mysql") {
-      await query(
-        `INSERT INTO work_report_ding_bind (person_id, dingtalk_user_id, match_by, confirmed, updated_at)
-         VALUES (?, ?, ?, 1, ?)
-         ON DUPLICATE KEY UPDATE dingtalk_user_id = VALUES(dingtalk_user_id), match_by = VALUES(match_by), confirmed = 1, updated_at = VALUES(updated_at)`,
-        [personId, userid, next.match, new Date().toISOString().slice(0, 19).replace("T", " ")]
-      );
+      const values = [personId, userid, next.match, new Date().toISOString().slice(0, 19).replace("T", " ")];
+      if (missingOnly) {
+        const [result] = await query(
+          `INSERT IGNORE INTO work_report_ding_bind (person_id, dingtalk_user_id, match_by, confirmed, updated_at)
+           SELECT ?, ?, ?, 1, ? FROM DUAL WHERE NOT EXISTS (
+             SELECT 1 FROM work_report_ding_bind WHERE dingtalk_user_id = ? AND confirmed = 1)`,
+          [...values, userid]
+        );
+        if (!result.affectedRows) continue;
+      } else {
+        await query(
+          `INSERT INTO work_report_ding_bind (person_id, dingtalk_user_id, match_by, confirmed, updated_at)
+           VALUES (?, ?, ?, 1, ?)
+           ON DUPLICATE KEY UPDATE dingtalk_user_id = VALUES(dingtalk_user_id), match_by = VALUES(match_by), confirmed = 1, updated_at = VALUES(updated_at)`,
+          values
+        );
+      }
     }
+    binds.set(personId, next);
   }
 }
 
@@ -347,12 +368,20 @@ async function listDingUsers() {
 
 export async function syncBinds(people) {
   const users = await listDingUsers();
-  const proposals = proposeBinds(people, users);
-  await saveBinds(proposals.filter((row) => row.confirmed && row.userid));
+  const proposals = proposeBinds((people || []).filter(person => person.status !== "离职"), users);
+  const claims = new Map();
+  for (const row of proposals) {
+    if (row.confirmed && row.userid) claims.set(row.userid, (claims.get(row.userid) || 0) + 1);
+  }
+  await saveBinds(proposals.filter(row => row.confirmed && claims.get(row.userid) === 1), { missingOnly: true });
   return proposals.map((row) => {
     const saved = binds.get(row.personId);
     if (saved && saved.confirmed) {
       return { ...row, userid: saved.userid, match: saved.match, confirmed: true };
+    }
+    if (row.confirmed && row.userid) {
+      return { ...row, userid: "", match: "绑定冲突待核对", confirmed: false,
+        candidates: publicUsers(users.filter(user => user.userid === row.userid)) };
     }
     return row;
   });
@@ -833,12 +862,15 @@ async function sendCorpCard(userid, title, markdown, url, button, card = null) {
   if (!agentId) {
     throw dingFail("待配置工作通知 AgentId");
   }
+  const oa = cardOA({ ...(card || legacyCard(title, markdown, url, button, '')),
+    url: url || WORK_URL, button: button || '去处理' });
+  // DingTalk allows an OA status bar for at most five recipients.
+  if (userid.split(",").length > 5) delete oa.status_bar;
   const accepted = await oapi("/topapi/message/corpconversation/asyncsend_v2", {
     agent_id: Number(agentId) || agentId,
     userid_list: userid,
     to_all_user: false,
-    msg: { msgtype: "oa", oa: cardOA({ ...(card || legacyCard(title, markdown, url, button, '')),
-      url: url || WORK_URL, button: button || '去处理' }) }
+    msg: { msgtype: "oa", oa }
   });
   if (!accepted?.task_id) throw dingFail("工作通知未返回受理编号");
   return accepted.task_id;

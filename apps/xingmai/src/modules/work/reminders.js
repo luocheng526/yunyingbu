@@ -135,7 +135,8 @@ export async function reminderStatus(ctx) {
   const recent = (await records('notice')).filter(n => (n.reminderKind || n.eventKind) && (ctx.director || personIds.has(String(n.personId))))
     .sort((a, b) => time(b.lastAttemptAt || b.createdAt) - time(a.lastAttemptAt || a.createdAt)).slice(0, 100)
     .map(n => ({ title: n.title, personName: n.personName, statusLabel: labels[n.deliveryStatus] || '待发送',
-      lastAttemptAt: n.lastAttemptAt, createdAt: n.createdAt, attempts: n.attempts, sentAt: n.sentAt, nextAttemptAt: n.nextAttemptAt }));
+      lastAttemptAt: n.lastAttemptAt, createdAt: n.createdAt, attempts: n.attempts, sentAt: n.sentAt,
+      nextAttemptAt: n.nextAttemptAt, providerErrorCode: n.providerErrorCode || undefined }));
   return { ok: true, active: people.length, bound: people.length - unbound.length, unbound, recent,
     attendanceSync: await attendanceSnapshotStatus(shanghaiNow().date),
     rule: `北京时间：截止前 ${ctx.config.dueSoonMinutes} 分钟提醒；持续逾期 / 验收超时每日 ${ctx.config.repeatReminderAt} 催办；日报 ${ctx.config.deadline} 催交。` };

@@ -271,12 +271,13 @@ test('daily batch retries only unresolved current recipients after backoff', asy
     isCurrent: async candidate => candidate !== second || !secondSubmitted,
     sendBatch: async userids => {
       sends.push(userids);
-      if (sends.length === 1) throw new Error('temporarily unavailable');
+      if (sends.length === 1) throw Object.assign(new Error('temporarily unavailable'), { code: 88 });
       return 'receipt';
     }
   };
   assert.deepEqual(await deliverDailyNotices([first, second, invalid], options),
     { sent: 0, failed: 2, blocked: 1, skipped: 0, cancelled: 0 });
+  assert.equal((await record(first.id)).providerErrorCode, '88');
   now = at('18:00:30');
   assert.equal((await deliverDailyNotices([first, second, invalid], options)).skipped, 3);
   secondSubmitted = true;
@@ -284,6 +285,7 @@ test('daily batch retries only unresolved current recipients after backoff', asy
   assert.equal((await deliverDailyNotices([first, second, invalid], options)).sent, 1);
   assert.deepEqual(sends, [['ding-4', 'ding-8'], ['ding-4']]);
   assert.equal((await record(first.id)).providerTaskId, 'receipt');
+  assert.equal((await record(first.id)).providerErrorCode, '');
   assert.equal((await record(second.id)).sentAt, undefined);
   assert.equal((await record(invalid.id)).attempts, 0);
 });

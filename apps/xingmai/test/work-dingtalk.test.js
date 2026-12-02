@@ -5,6 +5,7 @@ import {
   classifyLeave,
   classifySchedule,
   dingPublic,
+  dingUserOf,
   inRemindWindow,
   loadAttendance,
   proposeBinds,
@@ -12,10 +13,12 @@ import {
   saveAppConfig,
   saveBinds,
   saveNotifyWebhook,
+  sendBatchWorkNotice,
   sendTaskNotice,
   setDingTransport,
   shanghaiNow,
-  shiftWindow
+  shiftWindow,
+  syncBinds
 } from "../src/modules/work/dingtalk.js";
 import { diaryObligation, resetDiaryStore, runDiaryReminder, saveDiaryRest, saveDiarySettings, saveDingBinds } from "../src/modules/work/diary.js";
 import { resetWorkStore, saveMembers } from "../src/modules/work/store.js";
@@ -126,6 +129,74 @@ test("工号一致自动绑定，重名只给出待核对", () => {
   assert.equal(rows[2].candidates.length, 2);
   assert.equal(rows[3].confirmed, true);
   assert.equal(rows[3].match, "姓名");
+});
+
+test("同步通讯录仅补绑未绑定且身份明确的在职人员", async () => {
+  const people = [
+    { id: 1, name: "原手动绑定" },
+    { id: 2, name: "唯一匹配" },
+    { id: 3, name: "工号冲突", employeeNo: "XM3" },
+    { id: 4, name: "账号已被占用" },
+    { id: 5, name: "离职员工", status: "离职" }
+  ];
+  const list = [
+    { userid: "another-ding", name: "原手动绑定" },
+    { userid: "new-ding", name: "唯一匹配" },
+    { userid: "conflicting-id", name: "工号冲突", job_number: "OTHER3" },
+    { userid: "manual-ding", name: "账号已被占用" },
+    { userid: "departed-ding", name: "离职员工" }
+  ];
+  setDingTransport(async url => ({ json: async () =>
+    String(url).includes("accessToken") ? { accessToken: "token" } :
+    String(url).includes("/corpconversation/asyncsend_v2") ? { errcode: 33012 } :
+    String(url).includes("/user/list") ? { errcode: 0, result: { list, has_more: false } } :
+    { errcode: 0, result: [] }
+  }));
+  try {
+    assert.ok((await saveAppConfig({ agentId: "10001", clientId: "dingabc123", clientSecret: "fixture-secret" })).ok);
+    await saveBinds([{ personId: 1, userid: "manual-ding", match: "人工" }]);
+    const proposals = await syncBinds(people);
+    assert.equal(dingUserOf(1), "manual-ding");
+    assert.equal(dingUserOf(2), "new-ding");
+    assert.equal(dingUserOf(3), "");
+    assert.equal(dingUserOf(4), "");
+    assert.equal(dingUserOf(5), "");
+    assert.equal(proposals.find(row => row.personId === 3).match, "工号不一致");
+    assert.equal(proposals.find(row => row.personId === 4).match, "绑定冲突待核对");
+    await syncBinds(people);
+    assert.equal(dingUserOf(1), "manual-ding");
+    assert.equal(dingUserOf(2), "new-ding");
+  } finally {
+    resetDingStore();
+    setDingTransport(globalThis.fetch);
+  }
+});
+
+test("日报批量工作通知超过五人时移除 OA 状态栏", async () => {
+  const sends = [];
+  setDingTransport(async (url, options) => {
+    if (String(url).includes("accessToken")) return { json: async () => ({ accessToken: "token" }) };
+    if (!String(url).includes("/corpconversation/asyncsend_v2")) return { json: async () => ({ errcode: 33012 }) };
+    const request = JSON.parse(options.body);
+    if (request.userid_list === "0") return { json: async () => ({ errcode: 33012 }) };
+    sends.push(request);
+    const ok = request.userid_list.split(",").length <= 5 || !request.msg.oa.status_bar;
+    return { json: async () => ok ? { errcode: 0, task_id: 123 } : { errcode: 400, errmsg: "OA 状态栏最多 5 人" } };
+  });
+  try {
+    assert.ok((await saveAppConfig({ agentId: "10001", clientId: "dingabc123", clientSecret: "fixture-secret" })).ok);
+    const item = { title: "日报催交", text: "请填写日报", url: "https://zx.xingmaierp.cc/work" };
+    const users = Array.from({ length: 40 }, (_, i) => "ding-" + i);
+    assert.equal(await sendBatchWorkNotice(users.slice(0, 5), item), 123);
+    assert.equal(await sendBatchWorkNotice(users, item), 123);
+    assert.ok(sends[0].msg.oa.status_bar);
+    assert.equal(sends[1].msg.oa.status_bar, undefined);
+    assert.deepEqual(sends[1].userid_list.split(","), users);
+    assert.equal(sends[1].to_all_user, false);
+  } finally {
+    resetDingStore();
+    setDingTransport(globalThis.fetch);
+  }
 });
 
 test("钉钉免报、半天假和待核对会写进当天应报状态", async () => {
