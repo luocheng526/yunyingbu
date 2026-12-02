@@ -181,6 +181,45 @@ test("考勤管理统一排除指定部门，历史明细和导出使用相同�
   assert.deepEqual(Array.from(historical.rows, (row) => row.id), ["included"]);
 });
 
+test("考勤人数按应出勤名册统计，名册外打卡和重复账号不会多算", () => {
+  const source = readFileSync(new URL("../public/shared/modules/hr.js", import.meta.url), "utf8");
+  const context = {};
+  vm.runInNewContext(source.trimEnd().replace(/\}\(\);$/, "; globalThis.clockView = clockView; }();"), context);
+  const date = "2025-11-30";
+  const month = date.slice(0, 7);
+  const staff = [
+    { id: 1, orgPersonId: 91, dingtalkUserId: "bound", name: "已绑定员工" },
+    { id: 2, orgPersonId: 92, name: "未绑定员工" },
+    { id: 3, name: "换号员工", jobNumber: "003" },
+    { id: 4, orgPersonId: 94, name: "请假员工" },
+    { id: 5, orgPersonId: 95, name: "已离职员工", status: "离职", leftOn: date },
+    { id: 6, orgPersonId: 96, name: "待入职员工", joinedOn: "2025-12-01" }
+  ];
+  const punch = (dingtalkUserId, userName, fields = {}) => ({
+    dingtalkUserId, userName, workDate: date, checkType: "OnDuty", checkAt: `${date} 08:53`, ...fields
+  });
+  const punches = [
+    punch("bound", "已绑定员工"),
+    punch("legacy", "未绑定员工"),
+    punch("old-account", "换号员工", { jobNumber: "003" }),
+    punch("new-account", "换号员工", { jobNumber: "003" }),
+    punch("not-on-roster", "名册外人员"),
+    punch("departed", "已离职员工", { personId: 95 }),
+    punch("future", "待入职员工", { personId: 96 })
+  ];
+  const leaves = [{ personId: 94, startAt: `${date} 00:00`, endAt: `${date} 23:59`, leaveName: "调休" }];
+  const view = context.clockView({ getAttribute: () => null }, { month, staff, punches, leaves });
+  assert.equal(view.expected, 4);
+  assert.equal(view.came, 3);
+  assert.equal(view.leave, 1);
+  assert.equal(view.absent, 0);
+  assert.equal(view.rate(view.came), 75);
+  assert.equal(view.series.at(-1).active, 3);
+  assert.equal(view.rows.length, 4);
+  assert.equal(view.rows.filter((row) => row.name === "换号员工").length, 1);
+  assert.equal(view.rows.some((row) => row.name === "名册外人员"), false);
+});
+
 test("本月迟到满三次才显示，同一天重复打卡只算一次", () => {
   const source = readFileSync(new URL("../public/shared/modules/hr.js", import.meta.url), "utf8");
   const context = {};

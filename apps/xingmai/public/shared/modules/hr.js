@@ -1316,6 +1316,42 @@ function readClockDate(root) {
   return true;
 }
 
+function clockRosterMemberOn(person, date) {
+  if (person.joinedOn && person.joinedOn > date) return false;
+  if (person.leftOn) return person.leftOn > date;
+  return person.status !== "离职";
+}
+
+function clockRosterKey(person) {
+  if (person.orgPersonId) return `org:${person.orgPersonId}`;
+  if (person.id) return `staff:${person.id}`;
+  return `account:${person.dingtalkUserId || person.name || ""}`;
+}
+
+function clockRosterPunches(punches, roster) {
+  const byOrg = new Map(roster.filter((person) => person.orgPersonId).map((person) => [person.orgPersonId, person]));
+  const byUser = new Map(roster.filter((person) => person.dingtalkUserId).map((person) => [person.dingtalkUserId, person]));
+  const byJob = new Map();
+  const byName = new Map();
+  for (const person of roster) {
+    const name = String(person.name || "").trim();
+    const job = String(person.jobNumber || "").trim();
+    if (name) byName.set(name, byName.has(name) ? null : person);
+    if (job) byJob.set(job, byJob.has(job) ? null : person);
+  }
+  return punches.flatMap((punch) => {
+    let person = byOrg.get(punch.personId) || byUser.get(punch.dingtalkUserId);
+    if (!person && !punch.personId) {
+      const job = String(punch.jobNumber || "").trim();
+      const legacy = (job && byJob.get(job)) || byName.get(String(punch.userName || "").trim());
+      if (legacy && !legacy.dingtalkUserId && (!job || !legacy.jobNumber || job === legacy.jobNumber)) person = legacy;
+    }
+    if (!person || !clockRosterMemberOn(person, punch.workDate)) return [];
+    return [{ ...punch, rosterKey: clockRosterKey(person), personId: person.orgPersonId || 0, userName: person.name || punch.userName,
+      department: punch.department || person.department, jobNumber: person.jobNumber || punch.jobNumber }];
+  });
+}
+
 function clockAttendanceRows(punches, roster, leaves) {
   const organizationByUser = new Map(roster.filter((person) => person.dingtalkUserId && person.orgPersonId)
     .map((person) => [person.dingtalkUserId, person.orgPersonId]));
@@ -1323,15 +1359,17 @@ function clockAttendanceRows(punches, roster, leaves) {
   for (const punch of punches) {
     if (!punch.workDate) continue;
     const id = punch.dingtalkUserId || punch.userName || "";
-    const key = `${id}|${punch.workDate}`;
+    const orgPersonId = punch.personId || organizationByUser.get(punch.dingtalkUserId);
+    const personKey = punch.rosterKey || (orgPersonId ? `org:${orgPersonId}` : `account:${id}`);
+    const key = `${personKey}|${punch.workDate}`;
     let row = punchesByPersonDay.get(key);
     if (!row) {
-      row = { id, date: punch.workDate, name: "", dept: "", job: "", on: "", off: "", label: "", late: 0 };
+      row = { id, rosterKey: punch.rosterKey, date: punch.workDate, name: "", dept: "", job: "", on: "", off: "", label: "", late: 0 };
       punchesByPersonDay.set(key, row);
     }
     row.name = punch.userName || row.name;
     row.dingtalkUserId = punch.dingtalkUserId || row.dingtalkUserId;
-    row.orgPersonId = punch.personId || organizationByUser.get(punch.dingtalkUserId) || row.orgPersonId;
+    row.orgPersonId = orgPersonId || row.orgPersonId;
     row.dept = punch.department || row.dept;
     row.job = punch.jobNumber || row.job;
     const isClockOut = punch.checkType === "OffDuty";
@@ -1345,14 +1383,7 @@ function clockAttendanceRows(punches, roster, leaves) {
   }
   const rows = [...punchesByPersonDay.values()];
   const recordedDays = Object.create(null);
-  const known = new Set();
-  const knownOrganization = new Set();
-  for (const row of rows) {
-    recordedDays[row.date] = 1;
-    known.add(`${row.id}|${row.date}`);
-    if (row.name) known.add(`${row.name}|${row.date}`);
-    if (row.orgPersonId) knownOrganization.add(`${row.orgPersonId}|${row.date}`);
-  }
+  for (const row of rows) recordedDays[row.date] = 1;
   const leaveByPersonDay = new Map();
   for (const date of Object.keys(recordedDays)) {
     for (const leave of leaves) {
@@ -1362,9 +1393,11 @@ function clockAttendanceRows(punches, roster, leaves) {
       if (leave.personId) leaveByPersonDay.set(`org:${leave.personId}|${date}`, name);
     }
     for (const person of roster) {
+      if (!clockRosterMemberOn(person, date)) continue;
+      const rosterKey = clockRosterKey(person);
+      if (punchesByPersonDay.has(`${rosterKey}|${date}`)) continue;
       const id = person.dingtalkUserId || person.name || "";
-      if (known.has(`${id}|${date}`) || known.has(`${person.name || ""}|${date}`) || knownOrganization.has(`${person.orgPersonId}|${date}`)) continue;
-      rows.push({ id, dingtalkUserId: person.dingtalkUserId, orgPersonId: person.orgPersonId, date, name: person.name || "", dept: person.department || "", job: person.jobNumber || "", on: "", off: "", label: "", late: 0 });
+      rows.push({ id, rosterKey, dingtalkUserId: person.dingtalkUserId, orgPersonId: person.orgPersonId, date, name: person.name || "", dept: person.department || "", job: person.jobNumber || "", on: "", off: "", label: "", late: 0 });
     }
   }
   for (const row of rows) {
@@ -1388,8 +1421,8 @@ function clockMonthlyLatePeople(rows, month, end) {
   for (const row of rows) {
     if (row.status !== "迟到" || row.date.slice(0, 7) !== month || row.date > end) continue;
     const orgId = row.orgPersonId || orgByUser.get(row.dingtalkUserId);
-    const key = orgId ? `org:${orgId}` : row.dingtalkUserId ? `ding:${row.dingtalkUserId}` :
-      row.job ? `job:${row.job}` : row.id ? `name:${row.id}` : "";
+    const key = row.rosterKey || (orgId ? `org:${orgId}` : row.dingtalkUserId ? `ding:${row.dingtalkUserId}` :
+      row.job ? `job:${row.job}` : row.id ? `name:${row.id}` : "");
     if (!key) continue;
     if (!people.has(key)) people.set(key, { name: "", dept: "", job: "", last: "", dates: new Set() });
     const person = people.get(key);
@@ -1450,7 +1483,7 @@ function clockView(root, data) {
     const recorded = departmentByUser.get(row.dingtalkUserId) || departmentByOrg.get(personId);
     return !clockExcludedDepartments.has(hrSearchKey(recorded?.department));
   };
-  const roster = staff.filter((person) => person.status !== "离职" && inClockScope(person));
+  const roster = staff.filter(inClockScope);
   const punches = rawPunches.filter(inClockScope);
   const punchNames = new Map();
   for (const { dingtalkUserId, userName } of punches) {
@@ -1469,8 +1502,9 @@ function clockView(root, data) {
       department: byUser?.department || byOrg?.department || row.department,
       jobNumber: byUser?.jobNumber || byOrg?.jobNumber };
   });
-  const monthly = clockAttendanceRows(punches, roster, leaves);
+  const monthly = clockAttendanceRows(staff.length ? clockRosterPunches(punches, roster) : punches, roster, leaves);
   const ref = days.findLast((date) => monthly.recordedDays[date]) || end;
+  const expected = roster.filter((person) => clockRosterMemberOn(person, ref)).length;
   const dayRows = monthly.rows.filter((row) => row.date === ref);
   const count = (status) => dayRows.filter((row) => row.status === status).length;
   const came = count("正常") + count("迟到");
@@ -1478,8 +1512,9 @@ function clockView(root, data) {
   const inMonth = date.slice(0, 7) === month;
   const detailLoaded = data.detailDate === date;
   const detailReady = inMonth || (detailLoaded && !data.detailError);
-  const availableRows = inMonth ? monthly.rows :
-    detailReady ? clockAttendanceRows((data.detailPunches || []).filter(inClockScope), roster, leaves).rows : [];
+  const otherMonthPunches = (data.detailPunches || []).filter(inClockScope);
+  const availableRows = inMonth ? monthly.rows : detailReady ?
+    clockAttendanceRows(staff.length ? clockRosterPunches(otherMonthPunches, roster) : otherMonthPunches, roster, leaves).rows : [];
   const detailRows = availableRows.filter((row) => row.date === date);
   const key = hrSearchKey(q);
   const rows = detailRows.filter((row) => (!dept || row.dept === dept) &&
@@ -1490,9 +1525,9 @@ function clockView(root, data) {
   const selectedView = root.getAttribute("data-clock-view");
   return {
     month, ref, dayRows, monthlyLatePeople: clockMonthlyLatePeople(monthly.rows, month, end),
-    came, expected: roster.length || came, know: roster.length > 0,
-    absent: roster.length ? count("缺勤") : 0, late: count("迟到"), leave: count("请假"),
-    rate: (value) => roster.length ? Math.round(value / roster.length * 1000) / 10 : 0,
+    came, expected: expected || came, know: expected > 0,
+    absent: expected ? count("缺勤") : 0, late: count("迟到"), leave: count("请假"),
+    rate: (value) => expected ? Math.round(value / expected * 1000) / 10 : 0,
     series: clockTrendSeries(data.trendDates || clockTrendDates(month, today), monthly.recordedDays, monthly.rows),
     trendUnavailable: data.trendUnavailable,
     otCount: new Set(dayOvertime.map((row) => row.personId)).size,
