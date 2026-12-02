@@ -4,7 +4,7 @@ import { setPoolForTests } from "../src/modules/profile/auth.js";
 import { createDingClient } from "../src/modules/hr/dingtalk.js";
 import { startDingStream } from "../src/modules/hr/stream.js";
 import { pullLeaves, readStoredBoard, startScheduler, stopScheduler, syncScheduledLeaves } from "../src/modules/hr/sync.js";
-import { createStaff, latestSync, listLeaves, listPunches, listQuotas, recordSync, replaceDayPunches, replaceLeavesInRange, replaceQuotas, resetHrStore, saveDingUsers } from "../src/modules/hr/store.js";
+import { createStaff, latestSync, listLeaves, listPunches, listQuotas, readEffortMonth, readHrHome, recordSync, replaceDayPunches, replaceLeavesInRange, replaceQuotas, resetHrStore, saveDingUsers, saveEffortMonth } from "../src/modules/hr/store.js";
 
 test("定向审批同步只拉相关员工，保留其他员工请假和已存调休余额", async () => {
   resetHrStore();
@@ -152,7 +152,7 @@ test("服务重启时先等 MySQL，按持久化记录跳过已完成的当天�
   } });
   t.mock.timers.tick(1000);
   await drain();
-  assert.deepEqual(reads, ["today", "daily", "attendance-leave", "effort", "effort-month"]);
+  assert.deepEqual(reads, ["today", "daily", "attendance-leave", "daily", "effort", "effort-month"]);
   assert.deepEqual(external, []);
   assert.equal(completedTicks, 1);
 });
@@ -211,6 +211,59 @@ test("重新启动后补拉已失败的考勤，通讯录出错时用缓存，�
   await drain();
   assert.equal(calls.length, 5);
   assert.equal((await listPunches({ date: yesterday }))[0].recordId, "stored");
+});
+
+test("昨日打卡失败不生成奋斗时长，补档成功后重算旧报表并更新看板", async (t) => {
+  resetHrStore();
+  const prior = process.env.DINGTALK_CALLS;
+  process.env.DINGTALK_CALLS = "daily";
+  t.after(() => {
+    stopScheduler();
+    resetHrStore();
+    if (prior === undefined) delete process.env.DINGTALK_CALLS;
+    else process.env.DINGTALK_CALLS = prior;
+  });
+  const today = "2026-12-02";
+  const yesterday = "2026-12-01";
+  const month = "2026-12";
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse(today + "T10:00:00+08:00") });
+  await recordSync("today", today, true, "已留档");
+  await recordSync("daily", yesterday, false, "昨天的打卡未同步");
+  await recordSync("attendance-leave", today, true, "已同步请假");
+  const client = {
+    configured: () => true,
+    listUsers: () => assert.fail("无需重新拉取通讯录"),
+    listAttendance: () => assert.fail("无需重新请求钉钉打卡")
+  };
+  const drain = () => new Promise((resolve) => setImmediate(resolve));
+  startScheduler(client, { requireMysql: false });
+  await drain();
+  assert.equal(await readEffortMonth(month), null);
+  assert.equal(await latestSync("effort"), null);
+  stopScheduler();
+
+  await saveDingUsers([{ userId: "employee", userName: "测试员工", department: "韩梦凯运营中心" }]);
+  await saveEffortMonth(month, { hours: 0, teams: [{ name: "韩梦凯运营中心", average: 0 }] });
+  await recordSync("effort", yesterday, true, "旧版在打卡补齐前标记成功");
+  t.mock.timers.setTime(Date.parse(today + "T14:29:25+08:00"));
+  await replaceDayPunches(yesterday, ["employee"], [{
+    dingtalkUserId: "employee", userName: "测试员工", department: "韩梦凯运营中心",
+    workDate: yesterday, checkType: "OffDuty", checkAt: yesterday + " 19:30:00"
+  }]);
+  await recordSync("daily", yesterday, true, "已补齐打卡");
+
+  startScheduler(client, { requireMysql: false });
+  await drain();
+  assert.equal((await readEffortMonth(month)).report.hours, 1.5);
+  const { teams } = await readHrHome({ today });
+  assert.deepEqual(teams, [{ name: "韩梦凯运营中心", value: 1.5, unit: "小时" }]);
+  const repaired = await latestSync("effort");
+  assert.equal(Boolean(repaired.ok), true);
+  assert.equal(repaired.createdAt, new Date().toISOString());
+
+  t.mock.timers.tick(15 * 60 * 1000);
+  await drain();
+  assert.deepEqual(await latestSync("effort"), repaired);
 });
 
 test("通讯录更新过程中写入失败时回滚，保留上次同步的名单", async (t) => {

@@ -645,10 +645,12 @@ export function boardPack({ date, users = [], punches = [], leaves = [], dates =
   });
 }
 
-export function shouldPullYesterday(parts, latest, yesterday, now = Date.now()) {
+export function shouldPullYesterday(parts, latest, yesterday, now = Date.now(), attendanceSyncedAt) {
   if (!parts || Number(parts.hour) < 10) return false;
-  if (latest && latest.ok && latest.workDate === yesterday) return false;
-  if (latest && latest.ok === false && latest.workDate === yesterday && latest.createdAt) {
+  if (latest?.workDate === yesterday && latest.ok) {
+    return Date.parse(latest.createdAt) < Date.parse(attendanceSyncedAt);
+  }
+  if (latest?.workDate === yesterday && latest.createdAt) {
     const at = Date.parse(latest.createdAt);
     if (Number.isFinite(at) && now - at < 6 * 60 * 60 * 1000) return false;
   }
@@ -1430,25 +1432,29 @@ export function startScheduler(client = createDingClient({ scheduled: true }), {
         }
       }
       if (!fullSync) await syncScheduledLeaves(today, client);
-    }
-    if (shouldPullYesterday(parts, await latestSync("effort"), yesterday)) {
-      try {
-        await archiveEffortMonth(yesterday.slice(0, 7));
-        await recordSync("effort", yesterday, true, `已留档 ${yesterday.slice(0, 7)} 的奋斗时长`);
-      } catch (err) {
-        await recordSync("effort", yesterday, false, String(err.message || "奋斗时长没有留档").slice(0, 180));
+
+      const daily = await latestSync("daily");
+      if (daily?.ok && daily.workDate === yesterday) {
+        if (shouldPullYesterday(parts, await latestSync("effort"), yesterday, Date.now(), daily.createdAt)) {
+          try {
+            await archiveEffortMonth(yesterday.slice(0, 7));
+            await recordSync("effort", yesterday, true, `已留档 ${yesterday.slice(0, 7)} 的奋斗时长`);
+          } catch (err) {
+            await recordSync("effort", yesterday, false, String(err.message || "奋斗时长没有留档").slice(0, 180));
+          }
+        }
+        if (shouldArchiveEffortMonth(parts, await latestSync("effort-month"), today)) {
+          const month = previousMonth(today);
+          try {
+            await archiveEffortMonth(month);
+            await recordSync("effort-month", month, true, `${month} 奋斗时长已覆盖`);
+          } catch (err) {
+            await recordSync("effort-month", month, false, String(err.message || "上月奋斗时长没有覆盖").slice(0, 180));
+          }
+        }
       }
+      await afterDaily?.({ today, client });
     }
-    if (shouldArchiveEffortMonth(parts, await latestSync("effort-month"), today)) {
-      const month = previousMonth(today);
-      try {
-        await archiveEffortMonth(month);
-        await recordSync("effort-month", month, true, `${month} 奋斗时长已覆盖`);
-      } catch (err) {
-        await recordSync("effort-month", month, false, String(err.message || "上月奋斗时长没有覆盖").slice(0, 180));
-      }
-    }
-    if (parts.hour >= 10) await afterDaily?.({ today, client });
   };
   let running = false;
   const check = () => {
