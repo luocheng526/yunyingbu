@@ -69,6 +69,7 @@ export const HR_SCHEMA = [
     start_at VARCHAR(32) NOT NULL,
     end_at VARCHAR(32) NOT NULL,
     duration VARCHAR(32) NOT NULL DEFAULT '',
+    duration_unit VARCHAR(16) NOT NULL DEFAULT '',
     record_key VARCHAR(191) NOT NULL,
     UNIQUE KEY uq_hr_leave (record_key)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -354,6 +355,9 @@ async function migrateLeaveTable() {
   const names = new Set(columns.map((row) => row.COLUMN_NAME));
   if (!names.has("dingtalk_userid")) {
     await query("ALTER TABLE hr_leave_records ADD COLUMN dingtalk_userid VARCHAR(64) NOT NULL DEFAULT ''");
+  }
+  if (!names.has("duration_unit")) {
+    await query("ALTER TABLE hr_leave_records ADD COLUMN duration_unit VARCHAR(16) NOT NULL DEFAULT ''");
   }
 }
 
@@ -1001,6 +1005,7 @@ function leaveRow(row) {
     startAt: clip(row.startAt, 32),
     endAt: clip(row.endAt, 32),
     duration: clip(row.duration, 32),
+    durationUnit: ["percent_day", "percent_hour"].includes(row.durationUnit) ? row.durationUnit : "",
     recordKey: clip(row.recordKey, 191)
   };
 }
@@ -1033,11 +1038,12 @@ export async function replaceLeavesInRange(userIds, startAt, endAt, rows, { clea
       for (const row of clean) {
         await connection.query(
           `INSERT INTO hr_leave_records
-            (person_id, dingtalk_userid, leave_code, leave_name, start_at, end_at, duration, record_key)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (person_id, dingtalk_userid, leave_code, leave_name, start_at, end_at, duration, duration_unit, record_key)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON DUPLICATE KEY UPDATE person_id = VALUES(person_id), dingtalk_userid = VALUES(dingtalk_userid),
-             leave_name = VALUES(leave_name), start_at = VALUES(start_at), end_at = VALUES(end_at), duration = VALUES(duration)`,
-          [row.personId, row.dingtalkUserId, row.leaveCode, row.leaveName, row.startAt, row.endAt, row.duration, row.recordKey]
+             leave_name = VALUES(leave_name), start_at = VALUES(start_at), end_at = VALUES(end_at),
+             duration = VALUES(duration), duration_unit = VALUES(duration_unit)`,
+          [row.personId, row.dingtalkUserId, row.leaveCode, row.leaveName, row.startAt, row.endAt, row.duration, row.durationUnit, row.recordKey]
         );
       }
       await connection.commit();
@@ -1330,6 +1336,7 @@ function mapLeave(row) {
     startAt: row.start_at,
     endAt: row.end_at,
     duration: row.duration,
+    durationUnit: row.duration_unit || "",
     recordKey: row.record_key
   };
 }

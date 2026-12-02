@@ -98,11 +98,23 @@ test("请假列表按钉钉 ID 补姓名，历史记录找不到姓名时显示�
   assert.equal(leaves.find((row) => row.dingtalkUserId === directoryId).userName, "通讯录员工");
 
   const source = readFileSync(new URL("../public/shared/modules/hr.js", import.meta.url), "utf8");
-  const context = { document: { getElementById: () => ({}) } };
+  const context = {
+    document: { getElementById: () => ({}) },
+    Option: function (text, value) { this.text = text; this.value = value; }
+  };
   vm.runInNewContext(source.trimEnd().replace(/\}\(\);$/, "; globalThis.renderClock = renderClock; }();"), context);
   const panel = { querySelector: () => null, innerHTML: "" };
+  const results = { querySelector: () => null, firstElementChild: {}, innerHTML: "" };
+  const controls = {
+    "[data-clock]": panel,
+    "[data-clock-leave-month]": { value: date.slice(0, 7) },
+    "[data-clock-leave-type]": { options: [], replaceChildren(...options) { this.options = options; } },
+    "[data-clock-leave-count]": {},
+    "[data-clock-leave-legend]": {},
+    "[data-clock-leave-results]": results
+  };
   const root = {
-    querySelector: (selector) => selector === "[data-clock]" ? panel : null,
+    querySelector: (selector) => controls[selector] || null,
     getAttribute: (attribute) => attribute === "data-clock-view" ? "leave" : null
   };
   context.renderClock(root, {
@@ -111,6 +123,35 @@ test("请假列表按钉钉 ID 补姓名，历史记录找不到姓名时显示�
     punches: [{ dingtalkUserId: punchId, userName: "留档员工", workDate: date, checkType: "OnDuty" }],
     staff: [{ orgPersonId: 42, name: "离职员工", status: "离职" }]
   });
-  const nameCells = [...panel.innerHTML.matchAll(/<tr><td>([^<]*)<\/td><td>调休<\/td>/g)].map((match) => match[1]);
+  const nameCells = [...results.innerHTML.matchAll(/<th scope="row" class="hr-leave-person"><strong>([^<]*)<\/strong>/g)].map((match) => match[1]);
   assert.deepEqual(nameCells.sort(), ["通讯录员工", "留档员工", "姓名未匹配", "离职员工"].sort());
+});
+
+test("本月迟到满三次才显示，同一天重复打卡只算一次", () => {
+  const source = readFileSync(new URL("../public/shared/modules/hr.js", import.meta.url), "utf8");
+  const context = {};
+  vm.runInNewContext(source.trimEnd().replace(/\}\(\);$/, "; Object.assign(globalThis, {clockAttendanceRows, clockMonthlyLatePeople}); }();"), context);
+  const punch = (personId, date, overrides = {}) => ({
+    personId, dingtalkUserId: `user-${personId}`, userName: `员工${personId}`, workDate: date,
+    checkType: "OnDuty", timeResult: "Late", checkAt: `${date} 09:10`, ...overrides
+  });
+  const punches = [
+    punch(1, "2026-12-01"),
+    punch(1, "2026-12-02", { timeResult: "SeriousLate" }),
+    punch(1, "2026-12-02", { checkType: "OffDuty", timeResult: "Normal", checkAt: "2026-12-02 18:00" }),
+    punch(1, "2026-12-03"),
+    punch(1, "2026-12-03", { dingtalkUserId: "alternate-user" }),
+    punch(2, "2026-12-01"),
+    punch(2, "2026-12-02"),
+    punch(2, "2026-11-30"),
+    punch(2, "2026-12-09"),
+    punch(3, "2026-12-01"),
+    punch(3, "2026-12-02"),
+    punch(3, "2026-12-03"),
+    punch(3, "2026-12-04"),
+    punch(3, "2026-12-05", { checkType: "OffDuty" })
+  ];
+  const { rows } = context.clockAttendanceRows(punches, [], []);
+  const people = context.clockMonthlyLatePeople(rows, "2026-12", "2026-12-08");
+  assert.deepEqual(Array.from(people, ({ name, lateCount }) => [name, lateCount]), [["员工1", 3], ["员工3", 4]]);
 });

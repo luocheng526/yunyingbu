@@ -1033,6 +1033,7 @@ export async function pullLeaves(startDate, endDate, client = createDingClient()
       startAt: formatShanghai(start),
       endAt: formatShanghai(end),
       duration: String(row.duration_percent ?? row.duration ?? ""),
+      durationUnit: row.duration_unit,
       recordKey: `${userId}-${code}-${start}-${end}`
     });
   }
