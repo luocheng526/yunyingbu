@@ -277,11 +277,14 @@ hrRouter.get("/timeoff", async (_req, res) => {
     const [quotas, leaves, scope, users] = await Promise.all([
       listQuotas(), listLeaves(), readAttendanceScope(), listDingUsers()
     ]);
-    const names = new Map(users.map(({ userId, userName }) => [userId, userName]));
+    const directory = new Map(users.map((user) => [user.userId, user]));
     res.json({
       ok: true,
       quotas: quotas.filter(scope.includes),
-      leaves: leaves.filter(scope.includes).map((row) => ({ ...row, userName: names.get(row.dingtalkUserId) || "" }))
+      leaves: leaves.filter(scope.includes).map((row) => {
+        const person = directory.get(row.dingtalkUserId);
+        return { ...row, userName: person?.userName || "", department: person?.department || "" };
+      })
     });
   } catch (err) {
     sendErr(res, err);

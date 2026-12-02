@@ -69,7 +69,7 @@ test("请假列表按钉钉 ID 补姓名，历史记录找不到姓名时显示�
   const directoryId = "01234567890123456789";
   const punchId = "12345678901234567890";
   const unknownId = "10987654321098765432";
-  const directory = [{ userId: directoryId, userName: "通讯录员工" }, { userId: unknownId, userName: unknownId }];
+  const directory = [{ userId: directoryId, userName: "通讯录员工", department: "技术部" }, { userId: unknownId, userName: unknownId }];
   await saveDingUsers(directory);
   const ids = [directoryId, punchId, unknownId, "former-account", "external-account"];
   await replaceLeaves(ids, ids.map((id) => ({
@@ -96,6 +96,7 @@ test("请假列表按钉钉 ID 补姓名，历史记录找不到姓名时显示�
   const { leaves } = await response.json();
   assert.equal(leaves.length, 4);
   assert.equal(leaves.find((row) => row.dingtalkUserId === directoryId).userName, "通讯录员工");
+  assert.equal(leaves.find((row) => row.dingtalkUserId === directoryId).department, "技术部");
 
   const source = readFileSync(new URL("../public/shared/modules/hr.js", import.meta.url), "utf8");
   const context = {
@@ -125,6 +126,59 @@ test("请假列表按钉钉 ID 补姓名，历史记录找不到姓名时显示�
   });
   const nameCells = [...results.innerHTML.matchAll(/<th scope="row" class="hr-leave-person"><strong>([^<]*)<\/strong>/g)].map((match) => match[1]);
   assert.deepEqual(nameCells.sort(), ["通讯录员工", "留档员工", "姓名未匹配", "离职员工"].sort());
+});
+
+test("考勤管理统一排除指定部门，历史明细和导出使用相同范围", () => {
+  const source = readFileSync(new URL("../public/shared/modules/hr.js", import.meta.url), "utf8");
+  const context = {};
+  vm.runInNewContext(source.trimEnd().replace(/\}\(\);$/, "; globalThis.clockView = clockView; }();"), context);
+  const month = "2025-11";
+  const latest = "2025-11-30";
+  const history = "2025-10-31";
+  const staff = [
+    { orgPersonId: 1, dingtalkUserId: "included", name: "人事员工", department: "人事部" },
+    { orgPersonId: 2, dingtalkUserId: "trade", name: "工商员工", department: "工商部" },
+    { orgPersonId: 3, dingtalkUserId: "support", name: "客服员工", department: "客服部" }
+  ];
+  const punch = (dingtalkUserId, department, workDate = latest, personId = 0) => ({
+    dingtalkUserId, personId, userName: dingtalkUserId, department, workDate, checkType: "OnDuty",
+    timeResult: "Late", checkAt: workDate + " 09:05"
+  });
+  const punches = [
+    punch("included", "人事部", latest, 1),
+    punch("trade", "", latest, 2),
+    punch("support", "", latest, 3),
+    ...["2025-11-28", "2025-11-29", latest].map((date) => punch("data", "数据维护", date, 4)),
+    punch("automation", " 影刀 ", latest)
+  ];
+  const leaves = [
+    { personId: 2, dingtalkUserId: "trade" },
+    { dingtalkUserId: "data" },
+    { dingtalkUserId: "leave-only", department: "影刀" },
+    { personId: 1, dingtalkUserId: "included" }
+  ];
+  const filters = { "data-clock-dept": "工商部" };
+  const root = { getAttribute: (name) => filters[name] || null };
+  const data = {
+    month, staff, punches, leaves,
+    overtime: [{ personId: 1, workDate: latest, hours: 2 }, { personId: 4, workDate: latest, hours: 5 }]
+  };
+  const view = context.clockView(root, data);
+  assert.equal(view.expected, 1);
+  assert.equal(view.came, 1);
+  assert.deepEqual(Array.from(view.depts), ["人事部"]);
+  assert.deepEqual(Array.from(view.rows, (row) => row.id), ["included"]);
+  assert.deepEqual(Array.from(view.leaves, (row) => row.dingtalkUserId), ["included"]);
+  assert.equal(view.monthlyLatePeople.length, 0);
+  assert.equal(view.otHours, 2);
+  assert.equal(view.series.at(-1).active, 1);
+
+  filters["data-clock-date"] = history;
+  const historical = context.clockView(root, {
+    ...data, detailDate: history,
+    detailPunches: [punch("included", "人事部", history, 1), punch("historical-only", "客服部", history)]
+  });
+  assert.deepEqual(Array.from(historical.rows, (row) => row.id), ["included"]);
 });
 
 test("本月迟到满三次才显示，同一天重复打卡只算一次", () => {

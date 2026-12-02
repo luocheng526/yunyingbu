@@ -1282,9 +1282,10 @@ async function loadClockMonth(state, month) {
 }
 
 function clockFilters(root, defaultDate) {
+  const dept = root.getAttribute("data-clock-dept") || "";
   return {
     date: root.getAttribute("data-clock-date") || defaultDate,
-    dept: root.getAttribute("data-clock-dept") || "",
+    dept: clockExcludedDepartments.has(hrSearchKey(dept)) ? "" : dept,
     status: root.getAttribute("data-clock-status") || "",
     q: root.getAttribute("data-clock-q") || ""
   };
@@ -1419,16 +1420,38 @@ const clockTabs = [
   ["rule", "考勤规则"]
 ];
 
+const clockExcludedDepartments = new Set(["工商部", "客服部", "数据维护", "影刀"]);
+
 function clockView(root, data) {
   const today = r();
   const month = data.month || today.slice(0, 7);
   const end = clockMonthEnd(month, today);
   const days = Array.from({ length: Number(end.slice(8)) }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
   const staff = (data.staff || []).filter((person) => person && !person.externalAttendance);
-  const roster = staff.filter((person) => person.status !== "离职");
   const staffByUser = new Map(staff.filter((person) => person.dingtalkUserId).map((person) => [person.dingtalkUserId, person]));
   const staffByOrg = new Map(staff.filter((person) => person.orgPersonId).map((person) => [person.orgPersonId, person]));
-  const punches = (data.punches || []).concat(data.previousPunches || []);
+  const rawPunches = (data.punches || []).concat(data.previousPunches || []);
+  const departmentByUser = new Map();
+  const departmentByOrg = new Map();
+  for (const punch of rawPunches) {
+    if (!hrSearchKey(punch.department)) continue;
+    if (punch.dingtalkUserId && punch.workDate >= (departmentByUser.get(punch.dingtalkUserId)?.workDate || "")) {
+      departmentByUser.set(punch.dingtalkUserId, punch);
+    }
+    if (punch.personId && punch.workDate >= (departmentByOrg.get(punch.personId)?.workDate || "")) {
+      departmentByOrg.set(punch.personId, punch);
+    }
+  }
+  const inClockScope = (row) => {
+    const personId = row.personId || row.orgPersonId;
+    const departments = [row.department, staffByUser.get(row.dingtalkUserId)?.department, staffByOrg.get(personId)?.department]
+      .map(hrSearchKey).filter(Boolean);
+    if (departments.length) return departments.every((department) => !clockExcludedDepartments.has(department));
+    const recorded = departmentByUser.get(row.dingtalkUserId) || departmentByOrg.get(personId);
+    return !clockExcludedDepartments.has(hrSearchKey(recorded?.department));
+  };
+  const roster = staff.filter((person) => person.status !== "离职" && inClockScope(person));
+  const punches = rawPunches.filter(inClockScope);
   const punchNames = new Map();
   for (const { dingtalkUserId, userName } of punches) {
     const name = clockEmployeeName(userName, dingtalkUserId);
@@ -1436,14 +1459,15 @@ function clockView(root, data) {
       punchNames.set(dingtalkUserId, name);
     }
   }
-  const leaves = (data.leaves || []).map((row) => {
+  const leaves = (data.leaves || []).filter(inClockScope).map((row) => {
     const { dingtalkUserId, personId, userName } = row;
     const byUser = staffByUser.get(dingtalkUserId);
     const byOrg = staffByOrg.get(personId);
     const names = [byUser?.name, byOrg?.name, userName, punchNames.get(dingtalkUserId)];
     const displayName = names.map((name) => clockEmployeeName(name, dingtalkUserId)).find(Boolean) || "姓名未匹配";
     return { ...row, displayName, matchedPersonId: personId || byUser?.orgPersonId,
-      department: byUser?.department || byOrg?.department, jobNumber: byUser?.jobNumber || byOrg?.jobNumber };
+      department: byUser?.department || byOrg?.department || row.department,
+      jobNumber: byUser?.jobNumber || byOrg?.jobNumber };
   });
   const monthly = clockAttendanceRows(punches, roster, leaves);
   const ref = days.findLast((date) => monthly.recordedDays[date]) || end;
@@ -1455,14 +1479,14 @@ function clockView(root, data) {
   const detailLoaded = data.detailDate === date;
   const detailReady = inMonth || (detailLoaded && !data.detailError);
   const availableRows = inMonth ? monthly.rows :
-    detailReady ? clockAttendanceRows(data.detailPunches || [], roster, leaves).rows : [];
+    detailReady ? clockAttendanceRows((data.detailPunches || []).filter(inClockScope), roster, leaves).rows : [];
   const detailRows = availableRows.filter((row) => row.date === date);
   const key = hrSearchKey(q);
   const rows = detailRows.filter((row) => (!dept || row.dept === dept) &&
     (!status || row.status === status) && [row.name, row.job].some((value) => hrSearchKey(value).includes(key)))
     .sort((left, right) => left.name.localeCompare(right.name, "zh"));
   const depts = [...new Set([dept, ...detailRows.map((row) => row.dept)].filter(Boolean))].sort((left, right) => left.localeCompare(right, "zh"));
-  const dayOvertime = (data.overtime || []).filter((row) => row.workDate === ref);
+  const dayOvertime = (data.overtime || []).filter((row) => row.workDate === ref && inClockScope(row));
   const selectedView = root.getAttribute("data-clock-view");
   return {
     month, ref, dayRows, monthlyLatePeople: clockMonthlyLatePeople(monthly.rows, month, end),
