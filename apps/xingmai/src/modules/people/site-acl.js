@@ -7,9 +7,10 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canAssignPerson, canAssignSiteAcl, personBranch, scopeOf, registerOrganizationPermissions } from "./org-acl.js";
-import { listOrgStores } from "./org-board.js";
+import { canAssignPerson, canAssignSiteAcl, personBranch, rowMatchesScope, scopeOf, registerOrganizationPermissions } from "./org-acl.js";
+import { listOrgStores, storeOwners } from "./org-board.js";
 import { listPeople, orgLineOf, orgRoleOf } from "./store.js";
+import { SITE_ACL_TEMPLATES } from "./site-acl-templates.js";
 
 export const SITE_MODULES = [
   {
@@ -551,30 +552,38 @@ export function isConfigured(name) {
   return Boolean(savedGrant(name));
 }
 
+function organizationStoreCap(scope, row) {
+  if (!row || !scope.actor) return emptyCap();
+  const assigned = scope.key === "group"
+    ? row.director === scope.actor || storeOwners(row).includes(scope.actor)
+    : rowMatchesScope(row, scope);
+  return assigned ? allOn() : emptyCap();
+}
+
+function sameCap(left, right) {
+  return left.see === right.see && left.enter === right.enter && left.edit === right.edit;
+}
+
 export function effectiveSiteAcl(name, actorStores = []) {
   const who = canonicalActor(name);
-  const configured = isConfigured(who);
-  const saved = savedGrant(who) || {};
+  const saved = savedGrant(who);
+  const configured = Boolean(saved);
   let modules;
   if (isLuo(who)) {
     modules = maxModules();
   } else if (isLineLeader(who) && !configured) {
-    modules = fillModules(saved.modules, leaderModules());
+    modules = fillModules(null, leaderModules());
   } else {
-    modules = fillModules(saved.modules, blankModules());
+    modules = fillModules(saved?.modules, blankModules());
   }
-  const stores = {};
-  const storeIds = new Set((actorStores || []).map((store) => String(store.id)));
-  Object.keys(saved.stores || {}).forEach((key) => {
-    storeIds.add(String(key));
-  });
-  storeIds.forEach((key) => {
-    if (isLuo(who)) {
-      stores[key] = allOn();
-      return;
+  const stores = Object.fromEntries(Object.entries(saved?.stores || {}).map(([id, cap]) => [id, normalizeCap(cap)]));
+  if (actorStores?.length) {
+    const scope = scopeOf(who);
+    for (const row of actorStores) {
+      const id = String(row.id);
+      if (scope.key === "all" || !Object.hasOwn(stores, id)) stores[id] = organizationStoreCap(scope, row);
     }
-    stores[key] = normalizeCap(saved.stores && saved.stores[key]);
-  });
+  }
   return {
     name: who,
     configured: isLuo(who) ? true : configured,
@@ -628,7 +637,11 @@ export function listSiteAclPeople(actor) {
 }
 
 export function listSiteAclStores(actor) {
-  return listOrgStores({}, actor).map((row) => ({
+  return presentStores(listOrgStores({}, actor));
+}
+
+function presentStores(stores) {
+  return stores.map((row) => ({
     id: row.id,
     storeName: row.storeName,
     storeId: row.storeId || "",
@@ -641,8 +654,25 @@ export function listSiteAclStores(actor) {
   }));
 }
 
+export function listSiteAclTemplates(actor) {
+  if (!canAssignSiteAcl(actor)) return [];
+  const { key } = scopeOf(actor);
+  const atLevel = (level = 0) => ({ see: level >= 1, enter: level >= 2, edit: level >= 3 });
+  return SITE_ACL_TEMPLATES
+    .filter(template => !["han", "shen"].includes(key) || template.branch === key)
+    .map(({ id, name, levels }) => ({
+      id,
+      name,
+      modules: Object.fromEntries(SITE_MODULES.map(({ id, features }) => [id, {
+        ...atLevel(levels[id]),
+        catalogVersion: 2,
+        features: Object.fromEntries(features.map(feature => [feature.id, atLevel(levels[feature.id])]))
+      }]))
+    }));
+}
+
 export function listSiteAclBoard(actor) {
-  const stores = listSiteAclStores(actor);
+  const stores = listOrgStores({}, actor);
   const people = listSiteAclPeople(actor);
   const scope = scopeOf(actor);
   return {
@@ -653,7 +683,7 @@ export function listSiteAclBoard(actor) {
     persist: persistMode,
     catalog: SITE_MODULES,
     people,
-    stores,
+    stores: presentStores(stores),
     me: effectiveSiteAcl(actor, stores)
   };
 }
@@ -671,8 +701,8 @@ export function readPersonSiteAcl(actor, name) {
   if (!canAssignPerson(actor, person)) {
     return { ok: false, statusCode: 403, error: "只能配自己组的人" };
   }
-  const stores = listSiteAclStores(actor);
-  return { ok: true, person, sheet: effectiveSiteAcl(who, stores), stores };
+  const stores = listOrgStores({}, actor);
+  return { ok: true, person, sheet: effectiveSiteAcl(who, stores), stores: presentStores(stores) };
 }
 
 export function savePersonSiteAcl(actor, name, input = {}) {
@@ -705,33 +735,33 @@ async function replacePersonSiteAcl(actor, name, input) {
   if (!canAssignPerson(actor, person)) {
     return { ok: false, statusCode: 403, error: "只能配自己组的人" };
   }
-  const scoped = listSiteAclStores(actor);
-  const scopedIds = new Set(scoped.map((row) => String(row.id)));
+  const scoped = listOrgStores({}, actor);
   const previous = savedGrant(who) || { modules: {}, stores: {} };
   const nextModules = compactModules(input.modules);
   if (!mayAddWorkSettings(actor, previous.modules, nextModules)) {
     return { ok: false, statusCode: 403, error: "工作设置权限请由组织管理员授权" };
   }
   const nextStores = { ...(previous.stores || {}) };
-  Object.keys(nextStores).forEach((key) => {
-    if (scopedIds.has(String(key)) && !(input.stores && Object.prototype.hasOwnProperty.call(input.stores, key))) {
-      delete nextStores[key];
+  const storeChanges = input.storeChanges ?? input.stores;
+  if (storeChanges && typeof storeChanges === "object") {
+    const scope = scopeOf(who);
+    for (const row of scoped) {
+      const id = String(row.id);
+      const inherited = organizationStoreCap(scope, row);
+      if (Object.hasOwn(storeChanges, id)) {
+        const cap = normalizeCap(storeChanges[id]);
+        if (sameCap(cap, normalizeCap(nextStores[id] ?? inherited))) continue;
+        if (sameCap(cap, inherited)) delete nextStores[id];
+        else nextStores[id] = cap;
+      } else if (input.storeChanges == null) {
+        // Legacy clients send the complete selection.
+        delete nextStores[id];
+      }
     }
-  });
-  Object.entries(input.stores || {}).forEach(([key, value]) => {
-    if (!scopedIds.has(String(key))) {
-      return;
-    }
-    const cap = normalizeCap(value);
-    if (cap.see || cap.enter || cap.edit) {
-      nextStores[String(key)] = cap;
-    } else {
-      delete nextStores[String(key)];
-    }
-  });
+  }
   const grant = {
     modules: nextModules,
-    stores: compactStores(nextStores)
+    stores: nextStores
   };
   await persistSiteAcl({ ...grants, [`person:${person.id}`]: grant });
   return {
@@ -776,8 +806,8 @@ export function grantBatchSiteAcl(actor, input = {}) {
     if (!Object.keys(modules).length && !Object.keys(stores).length) {
       return { ok: false, statusCode: 400, error: "请选择要添加的权限" };
     }
-    const scopedIds = new Set(listSiteAclStores(actor).map(store => String(store.id)));
-    if (Object.keys(stores).some(id => !scopedIds.has(id))) {
+    const scoped = new Map(listOrgStores({}, actor).map(store => [String(store.id), store]));
+    if (Object.keys(stores).some(id => !scoped.has(id))) {
       return { ok: false, statusCode: 403, error: "所选店铺已不在可授权范围，请刷新权限配置" };
     }
     for (const module of Object.values(modules)) {
@@ -799,12 +829,18 @@ export function grantBatchSiteAcl(actor, input = {}) {
         return { ok: false, statusCode: 403, error: "工作设置权限请由组织管理员授权" };
       }
       const nextStores = { ...previous?.stores };
+      const scope = scopeOf(person.name);
       for (const [storeId, cap] of Object.entries(stores)) {
-        nextStores[storeId] = addCap(nextStores[storeId], cap);
+        const inherited = organizationStoreCap(scope, scoped.get(storeId));
+        const current = normalizeCap(nextStores[storeId] ?? inherited);
+        const next = addCap(current, cap);
+        if (sameCap(current, next)) continue;
+        if (sameCap(next, inherited)) delete nextStores[storeId];
+        else nextStores[storeId] = next;
       }
       nextGrants[`person:${id}`] = {
         modules: nextModules,
-        stores: compactStores(nextStores)
+        stores: nextStores
       };
     }
     await persistSiteAcl(nextGrants);

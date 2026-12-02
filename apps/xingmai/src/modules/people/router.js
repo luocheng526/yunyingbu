@@ -28,6 +28,7 @@ import {
   grantBatchSiteAcl,
   hydrateSiteAcl,
   listSiteAclBoard,
+  listSiteAclTemplates,
   navVisibility,
   readPersonSiteAcl,
   savePersonSiteAcl,
@@ -330,7 +331,7 @@ peopleRouter.get("/org/site-acl", async (req, res) => {
   await hydrateSiteAcl();
   const actor = await resolveActor(req);
   const board = listSiteAclBoard(actor);
-  res.json({ ok: true, persist: siteAclPersistMode(), ...board });
+  res.json({ ok: true, persist: siteAclPersistMode(), ...board, templates: listSiteAclTemplates(actor) });
 });
 
 peopleRouter.get("/org/rights-board", async (_req, res) => {
