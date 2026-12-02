@@ -1,6 +1,6 @@
 /* xm-module-home 0.1.1315-smslogin */
 (function () {
-  var HOME_JS_STAMP = "home-jzt-total-spend";
+  var HOME_JS_STAMP = "home-xingmai-duty-erp";
   var VIEWS = [
     { key: "company", label: "数据总揽" },
     { key: "overview", label: "团队概括" },
@@ -1794,33 +1794,6 @@
       }
     });
     return keys;
-  }
-  function recordOnDuty(row, keys) {
-    if (!keys) {
-      return true;
-    }
-    if (!row) {
-      return false;
-    }
-    var id = erpRecordId(row) || normShopId(row.shopId || row.id);
-    var name = normShopName(row.shopName || row.storeName || row.name);
-    return !!((id && keys["id:" + id]) || (name && keys["name:" + name]));
-  }
-  function scopeRecords(records, keys) {
-    if (!keys) {
-      return records || [];
-    }
-    return (records || []).filter(function (row) {
-      return recordOnDuty(row, keys);
-    });
-  }
-  function scopePack(pack, keys) {
-    pack = pack || {};
-    if (!keys) {
-      return pack;
-    }
-    var records = scopeRecords(pack.records, keys);
-    return { records: records, summary: sumPack(records), hourly: null };
   }
   function standItemHtml(row, place, unit) {
     var rank = place === 1 ? "01" : place === 2 ? "02" : "03";
@@ -4422,7 +4395,7 @@
           ? state.live2Hint || "实时成交金额取京麦。实时付费金额取京准通当天的「总花费」，推广总花费按店铺汇总。实时付费ROI和付费成交额取京准通「非全站营销」。实时费比 =（实时付费金额 / 实时成交金额）× 100%。"
         : state.view === "week"
           ? "近七天业绩汇总：爬虫填店铺和当天数字，其余可手填；一键发送图片发到钉钉。"
-          : "数字来自星脉 ERP。";
+          : homeErpNote(state.rangePack);
     root.querySelector("#xm-hm-pop h3").textContent =
       "卡片设置 · " + (viewKey === "team" ? "经理团队" : viewKey === "chief" ? "主管/储备" : "数据总揽");
     var setCards = state.view === "company" ? companySetCards(state.cards) : arrangeCards(state.cards || blankCompanyCards());
@@ -4678,15 +4651,15 @@
     }
     return sumPack(pack && pack.records);
   }
-  function mergeSummary(primary, extra) {
-    var out = withRates(primary || {});
-    var src = extra || {};
-    Object.keys(src).forEach(function (key) {
-      if (out[key] == null && src[key] != null) {
-        out[key] = src[key];
-      }
-    });
-    return withRates(out);
+  function homeErpNote(pack) {
+    var info = pack && pack.dutyInfo;
+    if (!info) return "正在按店铺责权读取星脉 ERP。";
+    if (info.unavailable) return "星脉 ERP 或店铺责权暂时无法读取。";
+    if (!info.count) return "当前账号没有匹配的在营店铺。";
+    if (info.salesSource === "missing") return "星脉 ERP 暂未返回所选日期的成交数据。";
+    var source = info.salesSource === "category" ? "星脉 ERP 品类经营数据" : info.salesSource === "realtime" ? "星脉 ERP 实时成交" : "星脉 ERP 店铺日报";
+    return "按店铺责权统计 " + info.count + " 家在营店铺 · " + source +
+      (info.ordersAvailable ? "。" : " · 当前来源未返回去重订单数。");
   }
   function blankCompanyCards() {
     return COMPANY_CARD_DEFS.map(function (def) {
@@ -4707,7 +4680,7 @@
       } else if (def.kind === "rate") {
         value = fmtRate(cur);
       }
-      return { key: def.key, label: def.label, value: value, accent: !!def.accent, trend: trendOf(cur, old), tip: def.tip || "" };
+      return { key: def.key, label: def.label, value: value, accent: !!def.accent, trend: cur == null || old == null || old === 0 ? "" : trendOf(cur, old), tip: def.tip || "" };
     });
   }
   function blankLive() {
@@ -4844,42 +4817,6 @@
     var prevTo = shiftYmd(from, -1);
     return { from: shiftYmd(prevTo, -(days - 1)), to: prevTo };
   }
-  function uniqShops(records) {
-    var seen = {};
-    return (records || []).filter(function (row) {
-      var id = normShopId(row && (row.shopId || row.id)) || (row && row.shopName);
-      if (!id || seen[id]) {
-        return false;
-      }
-      seen[id] = true;
-      return true;
-    });
-  }
-  function fetchShopPages(qs) {
-    var acc = [];
-    var summary = null;
-    function page(n) {
-      var path = "/api/data/shops?pageSize=50&pageNum=" + n + "&currentPage=" + n + (qs ? "&" + qs : "");
-      return api(path).then(function (data) {
-        if (!data || !data.ok || !data.records) {
-          return { records: uniqShops(acc), summary: summary };
-        }
-        if (data.summary) {
-          summary = data.summary;
-        }
-        acc = acc.concat(data.records);
-        var unique = uniqShops(acc);
-        if (unique.length >= (data.total || unique.length) || !data.records.length || n >= 8) {
-          return { records: unique, summary: summary };
-        }
-        if (n > 1 && unique.length === uniqShops(acc.slice(0, acc.length - data.records.length)).length) {
-          return { records: unique, summary: summary };
-        }
-        return page(n + 1);
-      });
-    }
-    return page(1);
-  }
   function normShopId(value) {
     var id = String(value == null ? "" : value).trim();
     return id;
@@ -4896,97 +4833,20 @@
       return Object.assign({}, row, { shopId: id });
     });
   }
-  function summaryFromOverview(data) {
-    var sum = {};
-    ((data && data.cards) || []).forEach(function (card) {
-      if (card && card.key) {
-        sum[card.key] = card.value;
-      }
-    });
-    if (sum.totalPromotionCost == null) {
-      sum.totalPromotionCost = sumField(data && data.trend, "promotionCost");
-    }
-    if (sum.totalPromotionCost == null) {
-      sum.totalPromotionCost = sumField(data && data.shops, "totalPromotionCost");
-    }
-    return withRates(sum);
-  }
-  function fetchOverviewPack(from, to) {
-    return api("/api/data/overview?" + erpQuery(from, to)).then(function (data) {
-      if (!data || !data.ok) {
-        return { records: [], summary: null };
-      }
-      return {
-        records: withShopIds(data.shops || []),
-        summary: summaryFromOverview(data)
-      };
-    });
-  }
-  function fetchCatalogPack() {
-    return api("/api/data/shop-options").then(function (data) {
-      var records = ((data && data.records) || []).map(function (row) {
-        return {
-          shopId: normShopId(row && (row.shopId || row.id)),
-          shopName: (row && (row.shopName || row.name)) || "",
-          id: row && row.id
-        };
-      }).filter(function (row) {
-        return row.shopId || row.shopName;
-      });
-      if (records.length) {
-        return { records: records, summary: null };
-      }
-      return fetchShopPages("").then(function (pack) {
-        return { records: withShopIds(pack.records), summary: pack.summary };
-      });
-    });
-  }
   var packMemo = {};
-  function fetchRangePack(from, to) {
-    var key = String(from) + "|" + String(to);
+  function fetchRangePack(from, to, user) {
+    var key = homeUserName(user) + "|" + String(from) + "|" + String(to);
     var now = Date.now();
     var hit = packMemo[key];
     if (hit && now - hit.at < 15000) {
       return hit.promise;
     }
-    var qs = erpQuery(from, to);
-    var promise = Promise.all([
-      api("/api/home/erp-kpis?" + qs),
-      api("/api/data/overview?" + qs)
-    ]).then(function (pair) {
-      var homePack = pair[0];
-      var overview = pair[1];
-      var overSum = overview && overview.ok ? summaryFromOverview(overview) : {};
-      var records = [];
-      var sum = {};
-      if (homePack && homePack.ok && homePack.summary) {
-        sum = withRates(homePack.summary);
-        records = withShopIds(homePack.records || homePack.shops || []);
+    var promise = api("/api/home/erp-kpis?" + erpQuery(from, to), undefined, true).then(function (pack) {
+      if (!pack || !pack.ok || !pack.dutyTotals) {
+        if (packMemo[key] && packMemo[key].promise === promise) delete packMemo[key];
+        return { records: [], summary: {}, dutyInfo: { unavailable: true } };
       }
-      if (!records.length && overview && overview.ok) {
-        records = withShopIds(overview.shops || []);
-      }
-      sum = mergeSummary(sum, overSum);
-      if (homePack && homePack.ok && homePack.summary) {
-        return { records: records, summary: sum };
-      }
-      if (sum.payAmount != null) {
-        return { records: records, summary: sum };
-      }
-      return api("/api/data/shops?pageSize=1&pageNum=1&currentPage=1&" + qs).then(function (probe) {
-        var row = probe && probe.records && probe.records[0];
-        if (row && (row.payAmount != null || row.totalPromotionCost != null || row.profit != null)) {
-          return fetchShopPages(qs).then(function (pack) {
-            pack.records = withShopIds(pack.records);
-            pack.summary = mergeSummary(pack.summary, overSum);
-            return pack;
-          });
-        }
-        if (overview && overview.ok) {
-          return { records: withShopIds(overview.shops || []), summary: overSum };
-        }
-        return fetchOverviewPack(from, to);
-      });
+      return { records: withShopIds(pack.records || []), summary: pack.dutyTotals, dutyInfo: pack.dutyInfo };
     });
     packMemo[key] = { at: now, promise: promise };
     promise.then(function () {}, function () {
@@ -6294,13 +6154,8 @@
         if (!state.rangePack) {
           return;
         }
-        var keys = liveDutyKeys(state);
-        state.cards = companyCardsFrom(summaryFrom(state.rangePack), summaryFrom(state.prevPack));
-        if (keys) {
-          state.ownCards = companyCardsFrom(summaryFrom(scopePack(state.rangePack, keys)), summaryFrom(scopePack(state.prevPack, keys)));
-        } else {
-          state.ownCards = state.cards;
-        }
+        state.cards = companyCardsFrom(state.rangePack.summary, state.prevPack && state.prevPack.summary);
+        state.ownCards = state.cards;
       }
       function applyLive(todayPack, yestPack, snapPack, localPack, stampClock) {
         state.livePacks = { today: todayPack, yest: yestPack, snap: snapPack };
@@ -6900,9 +6755,8 @@
         var seq = ++boardSeq;
         var prev = previousDates(state.from, state.to);
         return Promise.all([
-          fetchRangePack(state.from, state.to),
-          fetchRangePack(prev.from, prev.to),
-          fetchCatalogPack(),
+          fetchRangePack(state.from, state.to, state.user),
+          fetchRangePack(prev.from, prev.to, state.user),
           api("/api/people"),
           api("/api/people/shops"),
           api("/api/people/grants"),
@@ -6913,14 +6767,14 @@
           }
           var rangePack = pack[0] || { records: [], summary: null };
           var prevPack = pack[1] || { records: [], summary: null };
-          var catalogPack = pack[2] || { records: [], summary: null };
-          var people = pack[3] && pack[3].people ? pack[3].people : [];
-          var peopleShops = pack[4] || { shops: [] };
-          var grants = pack[5] && pack[5].grants ? pack[5].grants : [];
-          var dutyShops = dutyShopsFrom(pack[6], peopleShops);
+          var catalogPack = { records: rangePack.records.concat(prevPack.records) };
+          var people = pack[2] && pack[2].people ? pack[2].people : [];
+          var peopleShops = pack[3] || { shops: [] };
+          var grants = pack[4] && pack[4].grants ? pack[4].grants : [];
+          var dutyShops = dutyShopsFrom(pack[5], peopleShops);
           state.people = people;
           state.dutyShops = dutyShops;
-          state.orgIdle = orgIdleNames(pack[6]);
+          state.orgIdle = orgIdleNames(pack[5]);
           state.rangePack = rangePack;
           state.prevPack = prevPack;
           state.dutyReady = true;
