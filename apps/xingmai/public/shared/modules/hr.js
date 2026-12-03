@@ -2462,7 +2462,7 @@ function recruitMarkup(today) {
           <div class="hr-recruit-view-tools">
             <div class="hr-recruit-controls" data-recruit-section-tools="interview">
               <label class="hr-recruit-date">面试日期 <input type="date" data-recruit-date value="${a(today)}" required /></label>
-              <button type="button" class="hr-recruit-button" data-recruit-import aria-haspopup="dialog">一键导入</button>
+              <button type="button" class="hr-recruit-button" data-recruit-import aria-haspopup="dialog" hidden>一键导入</button>
               <button type="button" class="hr-recruit-button is-primary" data-recruit-open="interview">安排面试</button>
             </div>
             <div class="hr-recruit-controls" data-recruit-section-tools="pending" hidden>
@@ -3120,6 +3120,7 @@ async function openRecruitDemandPeople(panel, demand, kind) {
 }
 
 function renderRecruit(panel, view) {
+  panel.querySelector("[data-recruit-import]").hidden = !view.canImportInterviews;
   panel.querySelector('[data-recruit-section="interview"] [data-recruit-count]').textContent =
     view.interviews.filter((item) => item.interviewAt.slice(0, 10) === r()).length;
   panel.querySelector('[data-recruit-section="pending"] [data-recruit-count]').textContent = view.pending.length;
@@ -3150,6 +3151,7 @@ async function refreshRecruit(root, state, ticket) {
       });
     state.view = {
       pending, recruits, interviews, demands: demandResponse?.demands || [],
+      canImportInterviews: interviewResponse.canImport === true,
       demandAuthor: demandResponse?.author || "", demandError: !demandResponse
     };
     renderRecruit(panel, state.view);
@@ -3308,7 +3310,10 @@ function openRecruitImport(panel) {
       <button type="button" class="hr-recruit-close" data-recruit-close aria-label="关闭">${globalThis.XmUI.icon("close")}</button>
     </header>
     <form data-recruit-import-form data-default-day="${a(selected)}">
-      <p class="hr-recruit-import-hint">可直接使用日常面试表（.xlsx 或 .csv）。保留表头，导入前可核对日期和候选人。</p>
+      <div class="hr-recruit-import-help">
+        <p class="hr-recruit-import-hint">支持日常面试表（.xlsx 或 .csv）。填写候选人明细，导入前核对面试日期。</p>
+        <a class="hr-recruit-button hr-recruit-template" href="/api/hr/interviews/template" download>下载模板</a>
+      </div>
       <div class="hr-recruit-fields">
         ${s("面试表格", '<input type="file" name="file" accept=".xlsx,.csv" required autofocus />')}
         ${s("面试日期", `<input type="date" name="day" value="${a(selected)}" required />`)}
@@ -3836,8 +3841,12 @@ function mountRecruitStyles() {
     .hr-recruit-dialog { width: min(680px, calc(100vw - 24px)); max-width: none; border: 1px solid var(--xm-line); border-radius: 14px; padding: 18px; box-sizing: border-box; color: var(--xm-ink); background: var(--xm-card); box-shadow: 0 18px 80px rgba(12,25,51,.25) }
     .hr-recruit-dialog:has([data-recruit-enrollment]) { width: min(520px, calc(100vw - 24px)) }
     .hr-recruit-dialog:has([data-recruit-import-form]) { width: min(1080px, calc(100vw - 24px)) }
+    .hr-recruit-import-help { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 12px }
+    .hr-recruit-import-help .hr-recruit-import-hint { margin: 0 }
+    .hr-recruit-template { display: inline-flex; align-items: center; color: var(--xm-primary); text-decoration: none }
+    .hr-recruit-template:hover { text-decoration: underline }
     .hr-recruit-import-hint { margin: 0 0 12px; color: var(--xm-muted); font-size: 13px }
-    .hr-recruit-import-hint:empty, [data-recruit-import-sheets][hidden] { display: none }
+    .hr-recruit-import-hint:empty, [data-recruit-import-sheets][hidden], [data-recruit-import][hidden] { display: none }
     [data-recruit-import-status]:not(:empty) { margin: 12px 0 }
     .hr-recruit-import-preview { max-height: 42vh; overflow: auto }
     .hr-recruit-dialog:has(.hr-recruit-month-content) { width: min(1320px, calc(100vw - 24px)) }

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { fileURLToPath } from "node:url";
 import { dbMode } from "../profile/auth.js";
 import { canEditRoster } from "../people/org-acl.js";
 import { rosterTemplates } from "./roster-template.js";
@@ -132,6 +133,21 @@ async function staffWriteOptions(req) {
   const visibility = navVisibility(rosterActor);
   const employmentEditor = visibility.configured ? Boolean(visibility.paths["/hr"]?.edit) : canEditRoster(rosterActor);
   return { rosterActor, employmentEditor };
+}
+
+async function canImportInterviews(req) {
+  const { featureAllowed, isConfigured } = await import("../people/site-acl.js");
+  const actor = req.user.username;
+  return !isConfigured(actor) || featureAllowed(actor, "hr.recruit", "edit");
+}
+
+async function requireInterviewImportAccess(req, res, next) {
+  try {
+    if (await canImportInterviews(req)) return next();
+    res.status(403).json({ ok: false, error: "需要招聘管理编辑权限才能导入面试" });
+  } catch (err) {
+    sendErr(res, err);
+  }
 }
 
 hrRouter.get("/access", async (req, res) => {
@@ -544,10 +560,10 @@ hrRouter.delete("/recruits/:id", async (req, res) => {
   }
 });
 
-hrRouter.get("/interviews", async (_req, res) => {
+hrRouter.get("/interviews", async (req, res) => {
   try {
-    const interviews = await listInterviews();
-    res.json({ ok: true, interviews });
+    const [interviews, canImport] = await Promise.all([listInterviews(), canImportInterviews(req)]);
+    res.json({ ok: true, interviews, canImport });
   } catch (err) {
     sendErr(res, err);
   }
@@ -562,7 +578,13 @@ hrRouter.post("/interviews", async (req, res) => {
   }
 });
 
-hrRouter.post("/interviews/import", async (req, res) => {
+hrRouter.get("/interviews/template", requireInterviewImportAccess, (_req, res) => {
+  const template = fileURLToPath(new URL("./interview-template.xlsx", import.meta.url));
+  res.set("Cache-Control", "private, no-store");
+  res.download(template, "面试导入模板.xlsx");
+});
+
+hrRouter.post("/interviews/import", requireInterviewImportAccess, async (req, res) => {
   try {
     const result = await importInterviews(req.body || {}, actorName(req));
     res.status(201).json({ ok: true, ...result });

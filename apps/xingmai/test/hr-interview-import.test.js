@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import express from "express";
+import { resetSiteAcl, savePersonSiteAcl } from "../src/modules/people/site-acl.js";
+import { createPerson, resetPeopleStore } from "../src/modules/people/store.js";
 import { setDbMode, setPoolForTests } from "../src/modules/profile/auth.js";
 import { hrRouter } from "../src/modules/hr/router.js";
 import { importInterviews, resetHrStore } from "../src/modules/hr/store.js";
 
-test("面试批量导入校验整批、跳过重复并沿用待入职流程", async (t) => {
-  setDbMode("memory");
-  resetHrStore();
+async function openHrApi(t, users = {}) {
+  const identities = { owner: { username: "罗成", displayName: "罗成" }, ...users };
   const app = express();
   app.use(express.json());
   app.use("/api/hr", (req, _res, next) => {
-    if (req.headers["x-test-staff"]) req.user = { username: "罗成", displayName: "罗成" };
+    const key = req.headers["x-test-staff"];
+    if (Object.hasOwn(identities, key)) req.user = identities[key];
     next();
   }, hrRouter);
   const server = await new Promise((resolve) => {
@@ -19,11 +22,17 @@ test("面试批量导入校验整批、跳过重复并沿用待入职流程", as
   });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}/api/hr`;
-  const call = (path, body, auth = true, method = body ? "POST" : "GET") => fetch(base + path, {
+  return (path, body, actor = "owner", method = body ? "POST" : "GET") => fetch(base + path, {
     method,
-    headers: { "Content-Type": "application/json", ...(auth ? { "X-Test-Staff": "1" } : {}) },
+    headers: { "Content-Type": "application/json", ...(actor ? { "X-Test-Staff": actor } : {}) },
     body: body ? JSON.stringify(body) : undefined
   });
+}
+
+test("面试批量导入校验整批、跳过重复并沿用待入职流程", async (t) => {
+  setDbMode("memory");
+  resetHrStore();
+  const call = await openHrApi(t);
   const day = "2026-11-27";
   const rows = [
     { sourceRow: 5, candidateName: "测试甲", phone: "00000000001", position: "运营助理", attendance: "已到访",
@@ -52,9 +61,46 @@ test("面试批量导入校验整批、跳过重复并沿用待入职流程", as
   assert.equal(failed.note, rows[1].note);
   assert.equal((await (await call("/recruits")).json()).recruits[0].detail, rows[0].notificationResult);
 
-  const edited = await call("/interviews/" + failed.id, { interviewAt: day + " 14:30" }, true, "PUT");
+  const edited = await call("/interviews/" + failed.id, { interviewAt: day + " 14:30" }, "owner", "PUT");
   assert.equal(edited.status, 200);
   assert.equal((await edited.json()).interview.interviewAt, day + " 14:30");
+});
+
+test("有招聘编辑权的同事可下载模板和导入，只读同事不能导入", async (t) => {
+  setDbMode("memory");
+  resetHrStore();
+  resetPeopleStore();
+  resetSiteAcl();
+  t.after(() => { resetSiteAcl(); resetPeopleStore(); resetHrStore(); });
+  const full = { edit: true };
+  const readOnly = { enter: true };
+  const users = {};
+  for (const [key, name, cap] of [["editor", "测试招聘编辑", full], ["viewer", "测试招聘只读", readOnly]]) {
+    const { person } = await createPerson({ name, username: key, department: "人事部" });
+    assert.ok(person);
+    const grant = await savePersonSiteAcl("罗成", name, { modules: { hr: { ...full, features: { "hr.recruit": cap } } } });
+    assert.equal(grant.ok, true);
+    users[key] = { username: key, displayName: name };
+  }
+  users.legacy = { username: "legacy-hr", department: "人事部" };
+  users.outside = { username: "outside", department: "运营部" };
+  const call = await openHrApi(t, users);
+  const body = { day: "2026-12-03", rows: [{ candidateName: "授权导入测试" }] };
+  assert.equal((await call("/interviews/template", undefined, false)).status, 401);
+  assert.equal((await call("/interviews/import", body, "outside")).status, 403);
+  assert.equal((await (await call("/interviews", undefined, "viewer")).json()).canImport, false);
+  assert.equal((await call("/interviews/import", body, "viewer")).status, 403);
+  assert.equal((await call("/interviews/template", undefined, "viewer")).status, 403);
+  assert.equal((await (await call("/interviews", undefined, "legacy")).json()).canImport, true);
+  assert.equal((await (await call("/interviews", undefined, "editor")).json()).canImport, true);
+  const template = await call("/interviews/template", undefined, "editor");
+  assert.equal(template.status, 200);
+  assert.match(template.headers.get("content-type"), /spreadsheetml/);
+  assert.match(template.headers.get("content-disposition"), /^attachment/);
+  assert.equal(template.headers.get("cache-control"), "private, no-store");
+  const expected = await readFile(new URL("../src/modules/hr/interview-template.xlsx", import.meta.url));
+  assert.deepEqual(Buffer.from(await template.arrayBuffer()), expected);
+  assert.equal((await call("/interviews/import", body, "editor")).status, 201);
 });
 
 test("面试批量写入失败时回滚，释放导入锁", async (t) => {
