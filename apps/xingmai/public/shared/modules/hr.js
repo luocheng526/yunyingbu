@@ -1770,10 +1770,12 @@ function clockView(root, data) {
     const { dingtalkUserId, personId, userName } = row;
     const byUser = staffByUser.get(dingtalkUserId);
     const byOrg = staffByOrg.get(personId);
+    const matchedPersonId = personId || byUser?.orgPersonId;
+    const recorded = departmentByOrg.get(matchedPersonId) || departmentByUser.get(dingtalkUserId);
     const names = [byUser?.name, byOrg?.name, userName, punchNames.get(dingtalkUserId)];
     const displayName = names.map((name) => clockEmployeeName(name, dingtalkUserId)).find(Boolean) || "姓名未匹配";
-    return { ...row, displayName, matchedPersonId: personId || byUser?.orgPersonId,
-      department: byUser?.department || byOrg?.department || row.department,
+    return { ...row, displayName, matchedPersonId,
+      department: recorded?.department || row.department || byUser?.department || byOrg?.department,
       jobNumber: byUser?.jobNumber || byOrg?.jobNumber };
   });
   const monthly = clockAttendanceRows(staff.length ? clockRosterPunches(punches, roster) : punches, roster, leaves);

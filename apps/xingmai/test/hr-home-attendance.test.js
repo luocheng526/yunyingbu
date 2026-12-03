@@ -144,11 +144,20 @@ test("请假列表按钉钉 ID 补姓名，历史记录找不到姓名时显示�
   context.renderClock(root, {
     month: date.slice(0, 7),
     leaves,
-    punches: [{ dingtalkUserId: punchId, userName: "留档员工", workDate: date, checkType: "OnDuty" }],
-    staff: [{ orgPersonId: 42, name: "离职员工", status: "离职" }]
+    punches: [{ dingtalkUserId: punchId, userName: "留档员工", department: "运营二组（测试主管）", workDate: date, checkType: "OnDuty" }],
+    staff: [
+      { dingtalkUserId: directoryId, department: "运营中心" },
+      { orgPersonId: 42, name: "离职员工", status: "离职" }
+    ]
   });
   const nameCells = [...results.innerHTML.matchAll(/<th scope="row" class="hr-leave-person"><strong>([^<]*)<\/strong>/g)].map((match) => match[1]);
   assert.deepEqual(nameCells.sort(), ["通讯录员工", "留档员工", "姓名未匹配", "离职员工"].sort());
+  const departments = Object.fromEntries([...results.innerHTML.matchAll(
+    /<th scope="row" class="hr-leave-person"><strong>([^<]*)<\/strong>.*?<\/th>\s*<td class="hr-leave-department">([^<]*)<\/td>/g
+  )].map(([, name, department]) => [name, department]));
+  assert.equal(departments["留档员工"], "运营二组（测试主管）");
+  assert.equal(departments["通讯录员工"], "技术部");
+  assert.equal(departments["姓名未匹配"], "—");
 });
 
 test("考勤管理统一排除指定部门，历史明细和导出使用相同范围", () => {
