@@ -171,7 +171,8 @@ function requirements(shopIds) {
 
 export function createBiArchiveWorker({
   store, loadErp = () => import("./erp.js"), clock = () => new Date(),
-  yieldMs = 125, concurrency = 4, jobsPerRun = 96
+  yieldMs = 125, concurrency = 4, jobsPerRun = 96,
+  detailYieldMs = 75, detailConcurrency = 6, detailJobsPerRun = 256
 } = {}) {
   let active;
   const failures = new Map();
@@ -188,6 +189,7 @@ export function createBiArchiveWorker({
     const inventory = keyed(await store.inventory());
     const erp = await loadErp();
     const collected = [];
+    let requestSpacing = yieldMs;
 
     async function pull(path, payload) {
       for (let attempt = 0; ; attempt += 1) {
@@ -195,7 +197,7 @@ export function createBiArchiveWorker({
         while (nextErp > performance.now()) {
           await new Promise(resolve => setTimeout(resolve, nextErp - performance.now()));
         }
-        nextErp = performance.now() + yieldMs;
+        nextErp = performance.now() + requestSpacing;
         try {
           return await erp.erpPost(path, payload, { signal: AbortSignal.timeout(90_000) });
         } catch (error) {
@@ -240,12 +242,13 @@ export function createBiArchiveWorker({
       }, expiry);
     }
 
-    async function drain(jobs) {
+    async function drain(jobs, workers = concurrency) {
       let index = 0;
-      await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
+      await Promise.all(Array.from({ length: Math.min(workers, jobs.length) }, async () => {
         while (index < jobs.length) {
-          const { day, key, fetchData } = jobs[index++];
+          const { day, key, fetchData, finish } = jobs[index++];
           await save(day, key, fetchData);
+          if (finish) await finish();
         }
       }));
     }
@@ -395,8 +398,8 @@ export function createBiArchiveWorker({
     }
 
     async function markComplete({ day, ids }) {
-      if (requirements(ids).every(key => inventory.has(day + "/" + key))) {
-        await store.save(day, "complete", { shopCount: ids.length }, ids.length, clock().getTime());
+      if (due(day, "complete") && requirements(ids).every(key => inventory.has(day + "/" + key))) {
+        await save(day, "complete", async () => ({ data: { shopCount: ids.length }, rows: ids.length }));
       }
     }
 
@@ -421,18 +424,30 @@ export function createBiArchiveWorker({
     await drain(firstBatch);
     if (backlog.length > jobsPerRun) return { collected, more: true };
 
-    const plans = [], details = [];
-    const remaining = jobsPerRun - firstBatch.length;
+    const details = [];
+    let more = false;
     for (const day of older) {
       const plan = await detailPlan(day);
       if (!plan) continue;
-      plans.push(plan);
-      details.push(...plan.jobs);
-      if (details.length > remaining) break;
+      if (!plan.jobs.length) {
+        await markComplete(plan);
+        continue;
+      }
+      const batch = plan.jobs.slice(0, detailJobsPerRun - details.length);
+      let pending = batch.length;
+      const finish = async () => {
+        pending -= 1;
+        if (pending === 0) await markComplete(plan);
+      };
+      details.push(...batch.map(job => ({ ...job, finish })));
+      if (batch.length < plan.jobs.length) {
+        more = true;
+        break;
+      }
     }
-    await drain(details.slice(0, remaining));
-    for (const plan of plans) await markComplete(plan);
-    return { collected, more: details.length > remaining };
+    requestSpacing = detailYieldMs;
+    await drain(details, detailConcurrency);
+    return { collected, more };
   }
 
   return { run, failures };

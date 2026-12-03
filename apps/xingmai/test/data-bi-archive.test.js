@@ -56,7 +56,7 @@ function fixture() {
       }
     }
   };
-  return { store, calls, erp, options: { store, loadErp: async () => erp, clock: () => morning, yieldMs: 0, jobsPerRun: 100 } };
+  return { store, calls, erp, options: { store, loadErp: async () => erp, clock: () => morning, yieldMs: 0, detailYieldMs: 0, jobsPerRun: 100 } };
 }
 
 test("dates include October 1 and save a day after the next 02:00 at UTC+8", () => {
@@ -134,6 +134,22 @@ test("a run completes yesterday with bounded concurrency even with a small backf
   const second = await worker.run();
   assert.equal(second.collected.some(key => key.startsWith(oct2)), false);
   assert.equal((await store.inventory()).filter(row => row.day === oct2).length, snapshots);
+});
+
+test("older detail batches resume with the remaining datasets and mark a completed day", async () => {
+  const { store, calls, options } = fixture();
+  const worker = createBiArchiveWorker({ ...options, detailJobsPerRun: 5 });
+  const first = await worker.run();
+  assert.equal(first.more, true);
+  assert.equal((await store.read(oct2, "complete")).data.shopCount, 2);
+  assert.equal(await store.read(oct1, "complete"), undefined);
+  const saved = (await store.inventory()).filter(row => row.day === oct1 && row.key.includes(":") && !row.key.startsWith("catalog:"));
+  assert.equal(saved.length, 5);
+  const count = calls.length;
+  const resumed = await createBiArchiveWorker({ ...options, detailJobsPerRun: 5 }).run();
+  assert.equal(resumed.more, false);
+  assert.equal(calls.length - count, 3);
+  assert.equal((await store.read(oct1, "complete")).data.shopCount, 2);
 });
 
 test("archived channel, detail and product queries use scoped snapshots with sorting and filters", async () => {
