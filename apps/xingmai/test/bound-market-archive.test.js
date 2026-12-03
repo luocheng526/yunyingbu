@@ -71,7 +71,7 @@ test("discovery on both views creates durable monthly work for permitted scopes"
   await archive.enqueue("tenant-one", [old]);
   await archive.save("tenant-one", old, { status:"failed", message:"旧站平台列表格式未核验。" });
   let repaired = 0;
-  archive.retryPlatformFormatFailures = async owner => {
+  archive.retryLegacyDiscoveryFailures = async owner => {
     await archive.save(owner, old, { status:"pending", message:"" });
     repaired++;
   };

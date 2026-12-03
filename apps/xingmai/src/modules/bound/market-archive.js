@@ -186,7 +186,7 @@ export function createMarketArchiveWorker({
   remember = owner => writeState(OWNER_STATE, owner), jobsPerRun = 12
 } = {}) {
   let holdUntil = 0;
-  const checkedPlatformFormat = new Set();
+  const checkedDiscovery = new Set();
   return async function run() {
     if (clock() < holdUntil) return;
     await archive.locked(async () => {
@@ -194,9 +194,9 @@ export function createMarketArchiveWorker({
       if (!identity.connected) return;
       const owner = identity.owner;
       await remember(owner);
-      if (!checkedPlatformFormat.has(owner)) {
-        await archive.retryPlatformFormatFailures?.(owner);
-        checkedPlatformFormat.add(owner);
+      if (!checkedDiscovery.has(owner)) {
+        await archive.retryLegacyDiscoveryFailures?.(owner);
+        checkedDiscovery.add(owner);
       }
       await archive.enqueue(owner, VIEWS.map(view => marketArchiveJob({ view, report: "platforms" })));
       for (let i = 0; i < jobsPerRun; i++) {

@@ -13,9 +13,14 @@ test("operating pause blocks shop reports and preserves archived routes and mark
   const directory = await mkdtemp(join(tmpdir(), "bound-operating-pause-"));
   resetBoundStore();
   let vendorRequests = 0, discoverRequests = 0;
-  setBoundFetch(async (url) => {
+  setBoundFetch(async (url, request) => {
     vendorRequests++;
     assert.equal(new URL(url).hostname, "biplugs.ecbis.cn");
+    assert.equal(request.headers.Cookie, "sid=fixture");
+    assert.equal(request.headers.Referer, "https://hejun.ecbis.cn/workTable/marketCap");
+    assert.equal(request.headers["access-code"], undefined);
+    assert.match(request.headers["access-referer"], /^[A-Za-z0-9+/=]+XTTI\d+$/);
+    assert.match(request.headers["X-Request-Started-At"], /^\d+$/);
     return Response.json({ code: 0, data: [{ key: "TX" }] });
   });
   const app = express();
@@ -38,7 +43,7 @@ test("operating pause blocks shop reports and preserves archived routes and mark
     assert.equal((await requestShopDayReport({reportId:"channel_operating"})).blocked,"operating_collection_paused");
     assert.equal(discoverRequests,0);
     const {owner} = await marketArchiveIdentity();
-    const source = await requestMarketReport({ market:true, marketView:"marketCap", marketAccess:"gzt_scdp", method:"get",
+    const source = await requestMarketReport({ market:true, marketView:"marketCap", method:"get",
       path:"/category/getChannelListByPlugin", query:{pluginType:"marketCap"}, ownerHash:owner });
     assert.equal(source.payload.code,0);
     assert.equal(vendorRequests,1);

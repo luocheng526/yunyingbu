@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { marketWorktableHeaders } from "./market.js";
 import { Buffer } from "node:buffer";
 import { URLSearchParams } from "node:url";
 import { API_ORIGIN, MASTERS, ORIGIN, PAGE_SIZE, accessCodes, pageById, reports } from "./catalog.js";
@@ -166,9 +167,8 @@ async function callUpstream(current, spec) {
   if (cookie) {
     headers.Cookie = cookie;
   }
-  if (spec.marketAccess || spec.access) {
-    headers["access-code"] = spec.marketAccess || spec.access;
-  }
+  if (spec.market) Object.assign(headers, marketWorktableHeaders(spec.marketView, spec.method));
+  else if (spec.access) headers["access-code"] = spec.access;
   let body;
   if (spec.method === "form") {
     headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8";

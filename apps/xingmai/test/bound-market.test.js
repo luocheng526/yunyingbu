@@ -12,7 +12,7 @@ test("market pages use their own report and category permissions", () => {
   assert.equal(categories.path, "/category/getCategoryById");
   assert.deepEqual(categories.query, { platform: "TX", componentModule: "gzt_scdp", isAuth: true, categoryId: "50013886" });
   const distribution = marketRequest({ report: "distribution", category: "0", startMonth: "2025-12", month: "2026-11" });
-  assert.equal(distribution.marketAccess, "gzt_scdc");
+  assert.equal(distribution.marketView, "marketInsight");
   assert.equal(distribution.query.endMonth, "2026-11");
   const cap = marketRequest({ report: "cap", category: "50013886", month: "2026-10" });
   assert.equal(cap.path, "/marketcap/getCateListByCategoryId");
@@ -48,6 +48,11 @@ test("only authenticated report responses are decoded, and empty data is preserv
   assert.deepEqual(await readMarketReport(query,response()), { status:200, body:{ data } });
   assert.deepEqual(await readMarketReport(query,response(200,0,null)), { status:200, body:{ data:null } });
   assert.equal((await readMarketReport(query,response(401))).body.connection, true);
+  assert.equal((await readMarketReport(query,response(200,"-1"))).body.connection, true);
+  assert.equal((await readMarketReport(query,response(200,"0"))).status, 200);
+  const diagnostic = await readMarketReport(query,async()=>({httpStatus:200,payload:{code:1402,content:"不向页面发送旧站原始正文"}}));
+  assert.match(diagnostic.body.error,/HTTP 200.*1402/);
+  assert.doesNotMatch(diagnostic.body.error,/原始正文/);
   assert.equal((await readMarketReport(query,response(403))).status, 403);
   assert.equal((await readMarketReport(query,response(429))).status, 429);
   assert.equal((await readMarketReport(query,response(200,0,"unknown format"))).status, 502);

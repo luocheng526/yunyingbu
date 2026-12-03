@@ -92,11 +92,12 @@ export function createMarketArchiveStore({ run = query, pool = getPool } = {}) {
       return rows.map(row => ({ view: row.view, month: row.month, report: row.report, status: row.status, total: Number(row.total) }));
     },
 
-    async retryPlatformFormatFailures(owner) {
+    async retryLegacyDiscoveryFailures(owner) {
       await ready();
       await run("UPDATE " + TABLE + " SET status='pending',attempts=0,retry_at=0,message=''" +
-        " WHERE owner=? AND report='platforms' AND status='failed' AND message=?",
-        [owner, "旧站平台列表格式未核验。"]);
+        " WHERE owner=? AND ((report='platforms' AND status='failed' AND message=?)" +
+        " OR (status IN ('pending','failed') AND message=?))",
+        [owner, "旧站平台列表格式未核验。", "边界 BI 暂未返回市场数据。请确认该账号开通了对应报告。"]);
     },
 
     async retry(owner) {

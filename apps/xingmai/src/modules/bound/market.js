@@ -1,5 +1,24 @@
-import { createDecipheriv } from "node:crypto";
+import { constants, createDecipheriv, createPublicKey, publicEncrypt, randomBytes } from "node:crypto";
 const WIRE_KEY = "xishuiwangluoMDF";
+const WORKTABLE_ROUTES = new Set(["marketCap", "marketInsight", "marketInsightRank"]);
+// Public route-attribution key shipped by the Boundary BI worktable client.
+const WORKTABLE_TRACE_KEY = createPublicKey({
+  key: Buffer.from("MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDK8f4XpdksSxi4jRk6+mQcsdM9DVORNhps/gEW/zn5+JfUHX9yZ2RLpIha74bMKqMO+e7ssDQCpOUgLH5fQE355J9+EDOAG9uIDtCtQGv/XtGiWaKWWcwJOHMo2DtG72u9K+Is/0d7/bJdOww3enPZLc+PQ3GZ3xDgE6VuiTWRSQIDAQAB", "base64"),
+  format: "der", type: "spki"
+});
+const WORKTABLE_TRACE_ID = String(Date.now());
+
+export function marketWorktableHeaders(view, method) {
+  if (!WORKTABLE_ROUTES.has(view)) throw new Error("Unsupported Boundary worktable route");
+  const startedAt = String(Date.now());
+  const trace = Buffer.from(["BI", "/workTable/" + view, startedAt, randomBytes(6).toString("hex")].join("-"));
+  const encrypted = publicEncrypt({ key: WORKTABLE_TRACE_KEY, padding: constants.RSA_PKCS1_PADDING }, trace).toString("base64");
+  return {
+    "access-referer": encrypted + "XTTI" + WORKTABLE_TRACE_ID,
+    "X-Request-Started-At": startedAt,
+    ...(method === "get" ? { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" } : {})
+  };
+}
 
 const INSIGHT = "marketInsight";
 const CAP = "marketCap";
@@ -26,7 +45,7 @@ export function marketRequest(query) {
   const view = query.view === CAP || ["cap", "trend", "keywords"].includes(report) ? CAP : INSIGHT;
   const componentModule = view === CAP ? "gzt_scdp" : "gzt_scdc";
   const build = (method, path, data) => ({
-    market: true, marketAccess: componentModule, marketView: view, method, path,
+    market: true, marketView: report === "ranking" ? "marketInsightRank" : view, method, path,
     [method === "get" ? "query" : "body"]: data
   });
 
@@ -92,13 +111,17 @@ export async function readMarketReport(query, request, signal) {
     if (result.blocked === "upstream_cooldown") return { ...reply(429, { error: "边界 BI 请求频繁，请稍后重试。" }), retryAfterMs: result.retryAfterMs };
     if (result.blocked) return reply(503, { error: "边界数据连接暂忙，请稍后重试。" });
     const { httpStatus, payload } = result;
-    if (httpStatus === 429) return reply(429, { error: "边界 BI 请求频繁，请稍后重试。" });
-    if (httpStatus === 401 || [-1, -7, 9901, 1011].includes(payload?.code)) {
+    const rawCode = payload?.code;
+    const code = typeof rawCode === "number" || typeof rawCode === "string" && /^-?\d{1,10}$/.test(rawCode)
+      ? Number(rawCode) : null;
+    if (httpStatus === 429 || code === 429) return { ...reply(429, { error: "边界 BI 请求频繁，请稍后重试。" }), retryAfterMs: result.retryAfterMs };
+    if (httpStatus === 401 || [-1, -7, 401, 9901, 1011].includes(code)) {
       return reply(409, { error: "边界登录已失效，请在「连接旧站」重新登录。", connection: true });
     }
-    if (httpStatus === 403) return reply(403, { error: "当前边界账号无权查看此市场报告。" });
-    if (httpStatus >= 400 || !payload || payload.code !== 0 || !Object.hasOwn(payload, "data")) {
-      return reply(502, { error: "边界 BI 暂未返回市场数据。请确认该账号开通了对应报告。" });
+    if (httpStatus === 403 || code === 403) return reply(403, { error: "边界 BI 拒绝了此市场报告请求。" });
+    if (httpStatus >= 400 || !payload || code !== 0 || !Object.hasOwn(payload, "data")) {
+      const details = [Number.isInteger(httpStatus) ? "HTTP " + httpStatus : "", code === null ? "" : "业务状态 " + code].filter(Boolean).join("，");
+      return reply(502, { error: "边界 BI 未返回报表数据" + (details ? "（" + details + "）" : "") + "。" });
     }
     const data = decode(payload.data);
     if (data != null && typeof data !== "object") return reply(502, { error: "边界 BI 返回了无法识别的报表格式。" });
