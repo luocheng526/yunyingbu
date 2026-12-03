@@ -1340,6 +1340,10 @@ function mountClockLayoutStyles() {
     .hr-clock [data-clock] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; container: hr-clock-content / inline-size; }
     .hr-clock [data-clock] > .hr-home-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
     .hr-clock [data-clock] > .hr-home-kpis .hr-home-kpi-main em { white-space: normal; }
+    .hr-clock [data-clock] button.hr-home-kpi { font-family: inherit; color: inherit; text-align: left; cursor: pointer; }
+    .hr-clock [data-clock] button.hr-home-kpi:hover,
+    .hr-clock [data-clock] button.hr-home-kpi[aria-pressed="true"] { outline: 2px solid var(--xm-primary, #2f6bff); outline-offset: -2px; }
+    .hr-clock [data-clock] button.hr-home-kpi:focus-visible { outline: 2px solid var(--xm-primary, #2f6bff); outline-offset: 2px; }
     .hr-clock [data-clock] > .hr-clock-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, .85fr) minmax(0, 1fr); gap: 16px; }
     .hr-clock [data-clock] > .hr-clock-grid > section { min-width: 0; min-height: 312px; box-sizing: border-box; }
     .hr-clock .hr-clock-trend, .hr-clock .hr-clock-distribution { display: flex; flex-direction: column; }
@@ -1719,6 +1723,10 @@ const clockTabs = [
 
 const clockExcludedDepartments = new Set(["工商部", "客服部", "数据维护", "影刀"]);
 
+function clockAttended(row) {
+  return row.status === "正常" || row.status === "迟到";
+}
+
 function clockView(root, data) {
   const today = r();
   const month = data.month || today.slice(0, 7);
@@ -1771,7 +1779,7 @@ function clockView(root, data) {
   const expected = roster.filter((person) => clockRosterMemberOn(person, ref)).length;
   const dayRows = monthly.rows.filter((row) => row.date === ref);
   const count = (status) => dayRows.filter((row) => row.status === status).length;
-  const came = count("正常") + count("迟到");
+  const came = dayRows.filter(clockAttended).length;
   const { date, dept, status, q } = clockFilters(root, ref);
   const inMonth = date.slice(0, 7) === month;
   const detailLoaded = data.detailDate === date;
@@ -1782,7 +1790,8 @@ function clockView(root, data) {
   const detailRows = availableRows.filter((row) => row.date === date);
   const key = hrSearchKey(q);
   const rows = detailRows.filter((row) => (!dept || row.dept === dept) &&
-    (!status || row.status === status) && [row.name, row.job].some((value) => hrSearchKey(value).includes(key)))
+    (!status || (status === "实际出勤" ? clockAttended(row) : row.status === status)) &&
+    [row.name, row.job].some((value) => hrSearchKey(value).includes(key)))
     .sort((left, right) => left.name.localeCompare(right.name, "zh"));
   const depts = [...new Set([dept, ...detailRows.map((row) => row.dept)].filter(Boolean))].sort((left, right) => left.localeCompare(right, "zh"));
   const dayOvertime = (data.overtime || []).filter((row) => row.workDate === ref && inClockScope(row));
@@ -1808,7 +1817,7 @@ function clockDetailsMarkup() {
     <input data-clock-q aria-label="搜索员工姓名或工号" placeholder="搜索员工姓名 / 工号" />
     <select data-clock-dept aria-label="所属部门"></select>
     <select data-clock-status aria-label="考勤状态"><option value="">考勤状态：全部</option>
-      ${["正常", "迟到", "缺勤", "请假"].map((status) => `<option>${status}</option>`).join("")}
+      ${["实际出勤", "正常", "迟到", "缺勤", "请假"].map((status) => `<option>${status}</option>`).join("")}
     </select>
     <input type="date" data-clock-date aria-label="考勤日期" />
     <button type="button" data-act="clock-query">查询</button>
@@ -2052,6 +2061,19 @@ function clearClockDate(root) {
   root.removeAttribute("data-clock-page");
 }
 
+function selectClockSummary(root, state, status) {
+  clearClockDate(root);
+  root.removeAttribute("data-clock-q");
+  root.removeAttribute("data-clock-dept");
+  root.setAttribute("data-clock-status", status);
+  root.setAttribute("data-clock-view", "detail");
+  if (state.clockPending) D(root, state);
+  else renderClock(root, state.view, true);
+  const details = root.querySelector('[data-clock-view="detail"]');
+  details?.focus({ preventScroll: true });
+  details?.scrollIntoView({ block: "nearest" });
+}
+
 function renderClockDetails(container, view) {
   const search = container.querySelector("[data-clock-q]");
   if (!hrComposing.has(search) && search.value !== view.q) search.value = view.q;
@@ -2213,21 +2235,74 @@ if (selectedStaffView && selectedStaffView !== staffView) {
   t.removeAttribute("data-staff-page");
 }
 for(var o=r(),i=o.slice(0,7),s=roster.filter(person=>!person.needsOrganization),c=dt(i+"-01",-1),u=c.slice(0,7),p=dt(u+"-01",-1),f=s.filter((function(t){return st(t,o)})),g=ft(s,(function(t){return st(t,c)})),y=ft(s,(function(t){return(t.joinedOn||"").slice(0,7)===i})),k=ft(s,(function(t){return(t.joinedOn||"").slice(0,7)===u})),w=ft(s,(function(t){return(t.leftOn||"").slice(0,7)===i})),j=ft(s,(function(t){return(t.leftOn||"").slice(0,7)===u})),S=ft(s,(function(t){return st(t,p)})),M=g?Math.round(w/g*1e3)/10:0,z=S?Math.round(j/S*1e3)/10:0,N=[],q=f.filter((function(t){var e=ut(t,o);return"试用期"===e||"待转正"===e})).length,O=6;O>=0;O--)N.push(dt(o,-O));var E=[ht("在职人数",f.length,"人","较上月 "+h(f.length-g),f.length>=g,"#e8f1ff","#2f6bff","staff",st,N,s),ht("本月入职",y,"人","较上月 "+h(y-k),y>=k,"#e9fbf1","#16a34a","hired",(function(t,e){return t.joinedOn===e}),N,s),ht("本月离职",w,"人","较上月 "+h(w-j),w<=j,"#fff1f0","#f04438","left",(function(t,e){return t.leftOn===e}),N,s),ht("员工流失率",g?M:"—",g?"%":"",g?"较上月 "+h(Math.round(10*(M-z))/10)+"pct":"上月还没有在职人数",M<=z,"#f3e8ff","#8b5cf6","lunch",(function(t,e){return t.leftOn===e}),N,s),ht("试用期人数",q,"人","占比 "+(f.length?Math.round(q/f.length*1e3)/10:0)+"%",!0,"#fff6e8","#f5a524","cake",(function(t,e){return st(t,e)&&t.joinedOn&&dt(t.joinedOn,90)>=e}),N,s)].join(""),C={};f.forEach((function(t){var e=t.department||"未分部门";C[e]=(C[e]||0)+1}));var T=Object.keys(C).map((function(t){return{name:t,count:C[t]}})).sort((function(t,e){return e.count-t.count||t.name.localeCompare(e.name,"zh")})),D=T.slice(0,5),I=T.slice(5).reduce((function(t,e){return t+e.count}),0);I&&D.push({name:"其他",count:I});var L=D.map((function(t,e){return{name:t.name,count:t.count,color:b[e%b.length]}})),U=f.filter((function(t){return null!=staffTenureMonths(t,o)})),R=1,H=[["<3个月",0,3],["3-6个月",3,6],["6-12个月",6,12],["1-2年",12,24],["2-3年",24,36],[">3年",36,Infinity]].map((function(t){var e=U.filter((function(e){var a=staffTenureMonths(e,o);return a>=t[1]&&a<t[2]})).length;return e>R&&(R=e),{label:t[0],count:e}})),P=["在职","试用期","待转正"].map((function(t,e){return{name:t,count:f.filter((function(e){return ut(e,o)===t})).length,color:["#2f6bff","#16a34a","#f5a524"][e]}})).filter((function(t){return t.count})),F='<div class="hr-clock-grid"><section class="hr-card hr-home-card"><h3>员工结构（按部门）</h3>'+(L.length?'<div class="hr-donut-wrap">'+v(L,{label: "在职人数",value:f.length})+x(L)+"</div>":'<div class="hr-empty">还没有在职人员</div>')+'</section><section class="hr-card hr-home-card"><h3>员工司龄分布</h3>'+(U.length?'<div class="hr-cols">'+H.map((function(t){return'<div class="hr-col"><b>'+t.count+'人</b><i style="height:'+Math.max(8,Math.round(100*t.count/R))+'%"></i><span>'+a(t.label)+"</span></div>"})).join("")+"</div>":'<div class="hr-empty">还没有入职日期</div>')+'</section><section class="hr-card hr-home-card"><h3>员工状态分布</h3>'+(P.length?'<div class="hr-donut-wrap">'+v(P,{label: "在职人数",value:f.length})+x(P)+"</div>":'<div class="hr-empty">还没有在职人员</div>')+'<div class="hr-empty">即将离职还没有录入。</div></section></div>',V=staffView,B=null==t.getAttribute("data-staff-state")?"在职":t.getAttribute("data-staff-state"),Y=t.getAttribute("data-staff-dept")||"",selectedLevel=t.getAttribute("data-staff-level")||"",X=t.getAttribute("data-staff-from")||"",J=t.getAttribute("data-staff-to")||"",Q=t.querySelector("[data-staff-search]"),G=document.activeElement&&document.activeElement.hasAttribute&&document.activeElement.hasAttribute("data-staff-search"),Z=hrSearchKey(Q?.value),$={};roster.forEach((function(t){t.department&&($[t.department]=1)}));var _=(V==="pending"?pending:V==="list"||V==="leave"?roster:s).filter((function(t){var e=ut(t,o);return V==="pending"?true:"regular"===V?"试用期"===e||"待转正"===e:"leave"===V?"离职"===e:!("在职"===B&&"离职"===e)&&!(B&&"在职"!==B&&(B==="转正"?e!=="在职"||t.employmentStage!=="转正":e!==B))&&(!Y||(t.department||"")===Y)&&(!selectedLevel||t.jobLevel===selectedLevel)&&(!(X||J)||t.joinedOn)&&(!X||t.joinedOn>=X)&&(!J||t.joinedOn<=J)&&(!Z||(t.name+t.jobNumber+t.phone+t.department).replace(/\s+/g,"").toLowerCase().indexOf(Z)>=0)})).sort(V==="list"||V==="leave"?compareStaffByRosterNumber:compareStaffNames),K='<div class="hr-clock-tabs">'+staffTabs.map((function(t){return'<button type="button" data-staff-view="'+t[0]+'" aria-selected="'+(V===t[0])+'">'+t[1]+"</button>"})).join("")+"</div>",W="regular"===V?'<div class="hr-empty">转正记录还没有录入。以下为试用期和待转正员工。</div>':"",tt="";if("file"===V)tt=staffProfileMarkup(t,people);else{var at=Math.max(1,Math.ceil(_.length/20)),rt=Math.min(Math.max(1,+t.getAttribute("data-staff-page")||1),at),nt=_.slice(20*(rt-1),20*rt);tt=W+("leave"===V?staffLeaveControls():"")+("list"===V?'<h3>甄选员工详细名单</h3><p class="hr-lead">左右滚动查看全部列。双击单元格可编辑，回车或点击外部保存，Esc 取消。工龄按月编辑。</p><div class="hr-clock-filters"><input data-staff-search placeholder="搜索员工姓名 / 工号 / 手机号" value="'+a(Q?.value||"")+'" /><select data-staff-dept><option value="">所属部门：全部</option>'+Object.keys($).sort((function(t,e){return t.localeCompare(e,"zh")})).map((function(t){return'<option value="'+a(t)+'"'+(Y===t?" selected":"")+">"+a(t)+"</option>"})).join("")+'</select><select data-staff-state><option value="在职"'+("在职"===B?" selected":"")+'>员工状态：在职</option><option value="试用期"'+("试用期"===B?" selected":"")+'>员工状态：试用期</option><option value="待转正"'+("待转正"===B?" selected":"")+'>员工状态：待转正</option><option value="转正"'+("转正"===B?" selected":"")+'>员工状态：转正</option><option value="离职"'+("离职"===B?" selected":"")+'>员工状态：离职</option><option value=""'+(""===B?" selected":"")+'>员工状态：全部</option></select><select data-staff-level><option value="">职级：全部</option>'+staffLevelOptions(s,selectedLevel)+'</select><input type="date" data-staff-from value="'+a(X)+'" /><input type="date" data-staff-to value="'+a(J)+'" /><button type="button" data-act="staff-reset">重置</button></div>':"")+("list"===V||"leave"===V||"pending"===V?staffRosterTable(nt,o,{emptyMessage:Z?"没有匹配的人":V==="leave"?"还没有离职记录":"还没有花名册",departures:V==="leave",statusFor:ut,tenureFor:staffTenureLabel})
-  : staffSummaryTable(nt, o, ut, V === "regular", Z ? "没有匹配的人" : "还没有花名册"))+'<div class="hr-clock-bar"><span>共 '+_.length+' 条记录</span><span><button type="button" data-staff-page="'+(rt-1)+'"'+(rt<=1?" disabled":"")+">上一页</button> "+rt+" / "+at+' <button type="button" data-staff-page="'+(rt+1)+'"'+(rt>=at?" disabled":"")+">下一页</button></span></div>"}if(n.innerHTML='<div class="hr-home-kpis">'+E+"</div>"+F+'<section class="hr-card hr-home-card">'+K+tt+"</section>",markStaffInline(n),"file"===V&&mountStaffProfile(t,people),G){var lt=n.querySelector("[data-staff-search]");lt&&(lt.focus(),lt.setSelectionRange&&lt.setSelectionRange(lt.value.length,lt.value.length))}}function dt(t,e){var a=String(t||"").split("-"),r=new Date(Date.UTC(+a[0],a[1]-1,+a[2]+e)),n=r.getUTCMonth()+1,o=r.getUTCDate();return r.getUTCFullYear()+"-"+(n<10?"0":"")+n+"-"+(o<10?"0":"")+o}function st(t,e){if(t?.orgPersonId&&e===r())return t.status==="在职";return!(!t||"离职"===t.status||t.leftOn&&t.leftOn<=e||t.joinedOn&&t.joinedOn>e)}function ut(t,e){if(!st(t,e))return"离职";var a=t.joinedOn&&dt(t.joinedOn,90);return t.employmentStage==="转正"?"在职":t.employmentStage||(!a||a<e?"在职":a<=dt(e,7)?"待转正":"试用期")}function ft(t,e){return t.filter(e).length}function ht(t,e,a,r,n,o,i,l,d,s,c){return m({label:t,value:e,unit:a,hint:r,good:n,bg:o,color:i,icon:l,spark:s.map((function(t){return ft(c,(function(e){return d(e,t)}))}))})}}function M(t,e){var a=String(t.startAt||"").slice(0,10),r=String(t.endAt||"").slice(0,10)||a;return!!(a&&a<=e&&e<=r)}function N(t,e,a,r,n,o,i){return'<article class="hr-home-kpi"><i class="hr-home-icon" style="background:'+n+";color:"+o+'">'+i+'</i><div class="hr-home-kpi-main"><span>'+t+"</span><b>"+e+"<small>"+a+"</small></b><em>"+r+"</em></div></article>"}function renderClock(t,e,detailsOnly=false){var r=t.querySelector("[data-clock]");if(r&&e){mountClockLayoutStyles();var n=clockView(t,e),i=n.ref?n.ref.slice(5):"还没有留档",s=[N("应出勤人数",n.know?n.expected:n.came,"人",n.know?i:"按打卡人数","#e8f1ff","#2f6bff",f("staff")),N("实际出勤人数",n.came,"人",n.know?"出勤率 "+n.rate(n.came)+"%":i,"#e9fbf1","#16a34a",f("hired")),N("缺勤人数",n.know?n.absent:"—",n.know?"人":"",n.know?"缺勤率 "+n.rate(n.absent)+"%":"花名册还没有人","#fff1f0","#f04438",f("left")),N("迟到人数",n.late,"人",n.know?"迟到率 "+n.rate(n.late)+"%":i,"#fff6e8","#f5a524",f("lunch")),N("请假人数",n.leave,"人",n.know?"请假率 "+n.rate(n.leave)+"%":i,"#f3e8ff","#8b5cf6",f("cake"))].join(""),c=[{name:"正常",count:Math.max(0,n.came-n.late),color:"#2f6bff"},{name:"迟到",count:n.late,color:"#f5a524"},{name:"缺勤",count:n.know?n.absent:0,color:"#f04438"},{name:"请假",count:n.leave,color:"#8b5cf6"}].filter((function(t){return t.count})),p=clockTrendMarkup(n),h='<section class="hr-card hr-home-card hr-clock-distribution"><h3>考勤结果分布</h3>'+(c.length?'<div class="hr-donut-wrap">'+v(c,{label: "应出勤",value:n.expected||n.came})+x(c)+"</div>":'<div class="hr-empty">这一天还没有留档</div>')+"</section>",b=clockPendingMarkup(n),y='<div class="hr-clock-tabs">'+clockTabs.map((function(t){return'<button type="button" data-clock-view="'+t[0]+'" aria-selected="'+(n.view===t[0])+'">'+t[1]+"</button>"})).join("")+"</div>",k="";if("leave"===n.view){k=clockLeaveMarkup(t,n)}else if("rule"===n.view)k='<div class="hr-empty">考勤规则还没有录入。</div>';else{k=clockDetailsMarkup()}
-const existingSearch=r.querySelector("[data-clock-q]");
-if(n.view==="detail"&&existingSearch){
-  if(!detailsOnly){
-    r.querySelector("[data-clock-kpis]").innerHTML=s;
-    r.querySelector("[data-clock-charts]").innerHTML=p+h+b;
-  }
-}else{
-  r.innerHTML='<div class="hr-home-kpis" data-clock-kpis>'+s+'</div><div class="hr-clock-grid" data-clock-charts>'+p+h+b+'</div><section class="hr-card hr-home-card hr-clock-details">'+y+k+"</section>";
+  : staffSummaryTable(nt, o, ut, V === "regular", Z ? "没有匹配的人" : "还没有花名册"))+'<div class="hr-clock-bar"><span>共 '+_.length+' 条记录</span><span><button type="button" data-staff-page="'+(rt-1)+'"'+(rt<=1?" disabled":"")+">上一页</button> "+rt+" / "+at+' <button type="button" data-staff-page="'+(rt+1)+'"'+(rt>=at?" disabled":"")+">下一页</button></span></div>"}if(n.innerHTML='<div class="hr-home-kpis">'+E+"</div>"+F+'<section class="hr-card hr-home-card">'+K+tt+"</section>",markStaffInline(n),"file"===V&&mountStaffProfile(t,people),G){var lt=n.querySelector("[data-staff-search]");lt&&(lt.focus(),lt.setSelectionRange&&lt.setSelectionRange(lt.value.length,lt.value.length))}}function dt(t,e){var a=String(t||"").split("-"),r=new Date(Date.UTC(+a[0],a[1]-1,+a[2]+e)),n=r.getUTCMonth()+1,o=r.getUTCDate();return r.getUTCFullYear()+"-"+(n<10?"0":"")+n+"-"+(o<10?"0":"")+o}function st(t,e){if(t?.orgPersonId&&e===r())return t.status==="在职";return!(!t||"离职"===t.status||t.leftOn&&t.leftOn<=e||t.joinedOn&&t.joinedOn>e)}function ut(t,e){if(!st(t,e))return"离职";var a=t.joinedOn&&dt(t.joinedOn,90);return t.employmentStage==="转正"?"在职":t.employmentStage||(!a||a<e?"在职":a<=dt(e,7)?"待转正":"试用期")}function ft(t,e){return t.filter(e).length}function ht(t,e,a,r,n,o,i,l,d,s,c){return m({label:t,value:e,unit:a,hint:r,good:n,bg:o,color:i,icon:l,spark:s.map((function(t){return ft(c,(function(e){return d(e,t)}))}))})}}function M(t,e){var a=String(t.startAt||"").slice(0,10),r=String(t.endAt||"").slice(0,10)||a;return!!(a&&a<=e&&e<=r)}
+
+function clockSummaryStatus(view) {
+  return view.date === view.ref && view.view === "detail" ? view.status : null;
 }
-if(n.view==="detail")renderClockDetails(r,n);
-else if(n.view==="leave")renderClockLeave(t,n);
-const exportButton=t.querySelector('[data-act="clock-export"]');
-if(exportButton)exportButton.disabled=!n.detailReady;
-u(t,n.ref?"":"这个月还没有留档的打卡。",!1)}}function O(t){var e={people:'<circle cx="8" cy="5" r="2"/><path d="M3.4 13c.5-2 2.2-3 4.6-3s4.1 1 4.6 3"/>',dept:'<path d="M3 13V6l5-3 5 3v7"/><path d="M7 13V9h2v4"/>',bag:'<rect x="3" y="5" width="10" height="8" rx="1.4"/><path d="M6 5V4a2 2 0 0 1 4 0v1"/>',stack:'<path d="M3 6.5 8 4l5 2.5L8 9zM3 9.5 8 12l5-2.5"/>',gap:'<circle cx="8" cy="6" r="2"/><path d="M4 13c.4-2 1.8-3 4-3s3.6 1 4 3"/>'};return'<svg viewBox="0 0 16 16" aria-hidden="true">'+(e[t]||e.people)+"</svg>"}function E(t,e){
+
+function clockSummaryMarkup(view) {
+  const day = view.ref ? view.ref.slice(5) : "还没有留档";
+  const rate = (label, value) => view.know ? label + " " + view.rate(value) + "%" : day;
+  const cards = [
+    ["", "应出勤人数", view.expected, view.know ? day : "按打卡人数", "#e8f1ff", "#2f6bff", "staff"],
+    ["实际出勤", "实际出勤人数", view.came, rate("出勤率", view.came), "#e9fbf1", "#16a34a", "hired"],
+    ["缺勤", "缺勤人数", view.know ? view.absent : "—", view.know ? rate("缺勤率", view.absent) : "花名册还没有人", "#fff1f0", "#f04438", "left"],
+    ["迟到", "迟到人数", view.late, rate("迟到率", view.late), "#fff6e8", "#f5a524", "lunch"],
+    ["请假", "请假人数", view.leave, rate("请假率", view.leave), "#f3e8ff", "#8b5cf6", "cake"]
+  ];
+  const selected = clockSummaryStatus(view);
+  return cards.map(([status, label, value, hint, background, color, icon]) => `
+    <button class="hr-home-kpi" type="button" data-clock-summary="${status}" aria-pressed="${status === selected}" aria-controls="hr-clock-details">
+      <i class="hr-home-icon" style="background:${background};color:${color}" aria-hidden="true">${f(icon)}</i>
+      <span class="hr-home-kpi-main"><span>${label}</span><b>${value}<small>${typeof value === "number" ? "人" : ""}</small></b><em>${hint}</em></span>
+    </button>`).join("");
+}
+
+function clockChartsMarkup(view) {
+  const distribution = [
+    { name: "正常", count: Math.max(0, view.came - view.late), color: "#2f6bff" },
+    { name: "迟到", count: view.late, color: "#f5a524" },
+    { name: "缺勤", count: view.know ? view.absent : 0, color: "#f04438" },
+    { name: "请假", count: view.leave, color: "#8b5cf6" }
+  ].filter(({ count }) => count);
+  const chart = distribution.length
+    ? `<div class="hr-donut-wrap">${v(distribution, { label: "应出勤", value: view.expected || view.came })}${x(distribution)}</div>`
+    : '<div class="hr-empty">这一天还没有留档</div>';
+  return clockTrendMarkup(view) + `<section class="hr-card hr-home-card hr-clock-distribution"><h3>考勤结果分布</h3>${chart}</section>` + clockPendingMarkup(view);
+}
+
+function renderClock(root, data, detailsOnly = false) {
+  const container = root.querySelector("[data-clock]");
+  if (!container || !data) return;
+  mountClockLayoutStyles();
+  const view = clockView(root, data);
+  if (view.view === "detail" && container.querySelector("[data-clock-q]")) {
+    if (detailsOnly) {
+      const selected = clockSummaryStatus(view);
+      for (const card of container.querySelectorAll("[data-clock-summary]")) {
+        card.setAttribute("aria-pressed", String(card.getAttribute("data-clock-summary") === selected));
+      }
+    } else {
+      container.querySelector("[data-clock-kpis]").innerHTML = clockSummaryMarkup(view);
+      container.querySelector("[data-clock-charts]").innerHTML = clockChartsMarkup(view);
+    }
+  } else {
+    const tabs = clockTabs.map(([id, label]) => `<button type="button" data-clock-view="${id}" aria-selected="${view.view === id}">${label}</button>`).join("");
+    let contents = '<div class="hr-empty">考勤规则还没有录入。</div>';
+    if (view.view === "detail") contents = clockDetailsMarkup();
+    if (view.view === "leave") contents = clockLeaveMarkup(root, view);
+    container.innerHTML = `<div class="hr-home-kpis" data-clock-kpis>${clockSummaryMarkup(view)}</div>
+      <div class="hr-clock-grid" data-clock-charts>${clockChartsMarkup(view)}</div>
+      <section id="hr-clock-details" class="hr-card hr-home-card hr-clock-details"><div class="hr-clock-tabs">${tabs}</div>${contents}</section>`;
+  }
+  if (view.view === "detail") renderClockDetails(container, view);
+  else if (view.view === "leave") renderClockLeave(root, view);
+  const exportButton = root.querySelector('[data-act="clock-export"]');
+  if (exportButton) exportButton.disabled = !view.detailReady;
+  u(root, view.ref ? "" : "这个月还没有留档的打卡。", false);
+}
+function O(t){var e={people:'<circle cx="8" cy="5" r="2"/><path d="M3.4 13c.5-2 2.2-3 4.6-3s4.1 1 4.6 3"/>',dept:'<path d="M3 13V6l5-3 5 3v7"/><path d="M7 13V9h2v4"/>',bag:'<rect x="3" y="5" width="10" height="8" rx="1.4"/><path d="M6 5V4a2 2 0 0 1 4 0v1"/>',stack:'<path d="M3 6.5 8 4l5 2.5L8 9zM3 9.5 8 12l5-2.5"/>',gap:'<circle cx="8" cy="6" r="2"/><path d="M4 13c.4-2 1.8-3 4-3s3.6 1 4 3"/>'};return'<svg viewBox="0 0 16 16" aria-hidden="true">'+(e[t]||e.people)+"</svg>"}function E(t,e){
 const staff = (e?.staff || []).filter(person => !person.needsOrganization && person.name !== "管理员");
 const pick = t.getAttribute("data-org-dept") || "", personQ = t.getAttribute("data-org-person") || "";
 const status = t.getAttribute("data-org-status") ?? "在职", pos = t.getAttribute("data-org-pos") || "";
@@ -4660,7 +4735,13 @@ var g=o("/api/hr/staff"),v=state.status;return Promise.all([v,g]).then((function
     `;
     document.head.appendChild(dashboardStyle);
   }
-var state={tab:"attendance",ticket:0,alive:!0};function n(t){if(state.alive&&t.target&&t.target.closest){var a=t.target.closest(".hr-tab");if(!a&&"xm-notice-mask"===t.target.id)for(var r=e.querySelectorAll(".hr-tab"),n=0;n<r.length;n++){var o=r[n].getBoundingClientRect();t.clientX>=o.left&&t.clientX<=o.right&&t.clientY>=o.top&&t.clientY<=o.bottom&&(a=r[n])}a&&e.contains(a)&&I(e,state,a.getAttribute("data-tab"))}}return e.innerHTML='<div class="xm-page hr-page xm-ui-scope">'+hrHeaderMarkup()+'<div class="hr-top"><div class="hr-tabs" role="tablist" aria-label="智能人事">'+t.map((function(t,e){var r=0===e;return'<button type="button" class="hr-tab" role="tab" data-tab="'+t.id+'" aria-selected="'+(r?"true":"false")+'" tabindex="'+(r?"0":"-1")+'">'+a(t.label)+"</button>"})).join("")+'</div><div class="hr-refresh"><span class="hr-updated" data-usage>本月用量读取中</span><span class="hr-updated" data-updated>尚未更新</span><button type="button" class="hr-primary" data-act="refresh-board">刷新数据</button></div></div><div class="hr-body" role="tabpanel"></div></div>',p(e,state.tab,r().slice(0,7),r()),window.addEventListener("click",n,!0),e.addEventListener("click",(function(t){const leaveCell=t.target.closest("[data-clock-leave-cell]");if(leaveCell&&state.tab==="clock"&&state.view)return void openClockLeaveDate(e,clockView(e,state.view),leaveCell);if(state.tab==="attendance"&&state.view&&handleDashboardAction(e,state.view,t.target))return;if(state.tab==="recruit")return;var d=t.target.closest("button[data-staff-view],button[data-staff-page],button[data-staff-open],button[data-act='staff-new'],button[data-act='staff-reset'],button[data-act='staff-query']");if(d&&e.contains(d)&&"staff"===state.tab){if(t.preventDefault(),d.hasAttribute("data-staff-view")&&(e.setAttribute("data-staff-view",d.getAttribute("data-staff-view")||"list"),e.setAttribute("data-staff-page","1")),d.hasAttribute("data-staff-open")&&openStaffProfile(e,d.getAttribute("data-staff-open")),d.hasAttribute("data-staff-page")){var s=Number(d.getAttribute("data-staff-page"));s>=1&&e.setAttribute("data-staff-page",String(s))}if("staff-reset"===d.getAttribute("data-act")){["data-staff-dept","data-staff-state","data-staff-level","data-staff-from","data-staff-to","data-staff-page"].forEach((function(t){e.removeAttribute(t)}));var c=e.querySelector("[data-staff-search]");c&&(c.value="")}if("staff-new"===d.getAttribute("data-act")){var p=e.querySelector("form[data-form='staff']");p&&(p.hidden=!1,P(p,null,state.view?.staff),p.scrollIntoView&&p.scrollIntoView())}state.view&&S(e,state.view),d.hasAttribute("data-staff-open")&&focusStaffProfileDetails(e)}else{var f=t.target.closest("button[data-clock-view],button[data-clock-page],button[data-act='clock-reset'],button[data-act='clock-query'],button[data-act='clock-export']");if(f&&e.contains(f)&&state.view&&"clock"===state.tab){if(t.preventDefault(),f.hasAttribute("data-clock-view")&&(e.setAttribute("data-clock-view",f.getAttribute("data-clock-view")||"detail"),e.setAttribute("data-clock-page","1")),f.hasAttribute("data-clock-page")){var h=Number(f.getAttribute("data-clock-page"));h>=1&&e.setAttribute("data-clock-page",String(h))}const action=f.getAttribute("data-act");
+var state={tab:"attendance",ticket:0,alive:!0};function n(t){if(state.alive&&t.target&&t.target.closest){var a=t.target.closest(".hr-tab");if(!a&&"xm-notice-mask"===t.target.id)for(var r=e.querySelectorAll(".hr-tab"),n=0;n<r.length;n++){var o=r[n].getBoundingClientRect();t.clientX>=o.left&&t.clientX<=o.right&&t.clientY>=o.top&&t.clientY<=o.bottom&&(a=r[n])}a&&e.contains(a)&&I(e,state,a.getAttribute("data-tab"))}}return e.innerHTML='<div class="xm-page hr-page xm-ui-scope">'+hrHeaderMarkup()+'<div class="hr-top"><div class="hr-tabs" role="tablist" aria-label="智能人事">'+t.map((function(t,e){var r=0===e;return'<button type="button" class="hr-tab" role="tab" data-tab="'+t.id+'" aria-selected="'+(r?"true":"false")+'" tabindex="'+(r?"0":"-1")+'">'+a(t.label)+"</button>"})).join("")+'</div><div class="hr-refresh"><span class="hr-updated" data-usage>本月用量读取中</span><span class="hr-updated" data-updated>尚未更新</span><button type="button" class="hr-primary" data-act="refresh-board">刷新数据</button></div></div><div class="hr-body" role="tabpanel"></div></div>',p(e,state.tab,r().slice(0,7),r()),window.addEventListener("click",n,!0),e.addEventListener("click",(function(t){
+const summaryCard = t.target.closest("button[data-clock-summary]");
+if (summaryCard && e.contains(summaryCard) && state.tab === "clock" && state.view) {
+  selectClockSummary(e, state, summaryCard.getAttribute("data-clock-summary"));
+  return;
+}
+const leaveCell=t.target.closest("[data-clock-leave-cell]");if(leaveCell&&state.tab==="clock"&&state.view)return void openClockLeaveDate(e,clockView(e,state.view),leaveCell);if(state.tab==="attendance"&&state.view&&handleDashboardAction(e,state.view,t.target))return;if(state.tab==="recruit")return;var d=t.target.closest("button[data-staff-view],button[data-staff-page],button[data-staff-open],button[data-act='staff-new'],button[data-act='staff-reset'],button[data-act='staff-query']");if(d&&e.contains(d)&&"staff"===state.tab){if(t.preventDefault(),d.hasAttribute("data-staff-view")&&(e.setAttribute("data-staff-view",d.getAttribute("data-staff-view")||"list"),e.setAttribute("data-staff-page","1")),d.hasAttribute("data-staff-open")&&openStaffProfile(e,d.getAttribute("data-staff-open")),d.hasAttribute("data-staff-page")){var s=Number(d.getAttribute("data-staff-page"));s>=1&&e.setAttribute("data-staff-page",String(s))}if("staff-reset"===d.getAttribute("data-act")){["data-staff-dept","data-staff-state","data-staff-level","data-staff-from","data-staff-to","data-staff-page"].forEach((function(t){e.removeAttribute(t)}));var c=e.querySelector("[data-staff-search]");c&&(c.value="")}if("staff-new"===d.getAttribute("data-act")){var p=e.querySelector("form[data-form='staff']");p&&(p.hidden=!1,P(p,null,state.view?.staff),p.scrollIntoView&&p.scrollIntoView())}state.view&&S(e,state.view),d.hasAttribute("data-staff-open")&&focusStaffProfileDetails(e)}else{var f=t.target.closest("button[data-clock-view],button[data-clock-page],button[data-act='clock-reset'],button[data-act='clock-query'],button[data-act='clock-export']");if(f&&e.contains(f)&&state.view&&"clock"===state.tab){if(t.preventDefault(),f.hasAttribute("data-clock-view")&&(e.setAttribute("data-clock-view",f.getAttribute("data-clock-view")||"detail"),e.setAttribute("data-clock-page","1")),f.hasAttribute("data-clock-page")){var h=Number(f.getAttribute("data-clock-page"));h>=1&&e.setAttribute("data-clock-page",String(h))}const action=f.getAttribute("data-act");
 if(action==="clock-reset"){
   clearClockDate(e);
   ["data-clock-q","data-clock-dept","data-clock-status"].forEach((name)=>e.removeAttribute(name));

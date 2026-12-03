@@ -223,7 +223,7 @@ test("考勤人数按应出勤名册统计，名册外打卡和重复账号不�
   });
   const punches = [
     punch("bound", "已绑定员工"),
-    punch("legacy", "未绑定员工"),
+    punch("legacy", "未绑定员工", { timeResult: "Late" }),
     punch("old-account", "换号员工", { jobNumber: "003" }),
     punch("new-account", "换号员工", { jobNumber: "003" }),
     punch("not-on-roster", "名册外人员"),
@@ -241,6 +241,16 @@ test("考勤人数按应出勤名册统计，名册外打卡和重复账号不�
   assert.equal(view.rows.length, 4);
   assert.equal(view.rows.filter((row) => row.name === "换号员工").length, 1);
   assert.equal(view.rows.some((row) => row.name === "名册外人员"), false);
+
+  const detailFor = (status) => context.clockView({
+    getAttribute: (attribute) => attribute === "data-clock-status" ? status : null
+  }, { month, staff, punches, leaves });
+  const actual = detailFor("实际出勤");
+  assert.equal(actual.rows.length, actual.came);
+  assert.deepEqual(Array.from(actual.rows, (row) => row.status).sort(), ["正常", "正常", "迟到"]);
+  assert.deepEqual(Array.from(detailFor("迟到").rows, (row) => row.name), ["未绑定员工"]);
+  assert.deepEqual(Array.from(detailFor("请假").rows, (row) => row.name), ["请假员工"]);
+  assert.equal(detailFor("缺勤").rows.length, 0);
 });
 
 test("本月迟到满三次才显示，同一天重复打卡只算一次", () => {
