@@ -1,5 +1,7 @@
-/* xm-module-data 0.1.65 */
+/* Mount the data-center reports inside the shared site shell. */
 (function () {
+  const reportScript = "/data-report.js?v=bi-workflows-1";
+
   function escapeHtml(value) {
     return String(value)
       .replaceAll("&", "&amp;")
@@ -8,54 +10,159 @@
       .replaceAll('"', "&quot;");
   }
 
-  window.XmModules = window.XmModules || {};
-
-  function waitPage(title) {
-    return {
-      mount: function (root) {
-        root.innerHTML =
-          '<main class="page">' +
-          '<header class="page-head"><p class="kicker">数据中心</p><h1>' +
-          escapeHtml(title) +
-          "</h1>" +
-          '<p class="lead">内容待开发。</p></header></main>';
-        return function unmount() {
-          root.innerHTML = "";
-        };
+  function renameDataPaidNav() {
+    const root = document.getElementById("site-nav");
+    if (!root) {
+      return;
+    }
+    Array.prototype.forEach.call(root.querySelectorAll('a[href="/data/paid"], a[href="/data/paid/"]'), function (el) {
+      if (el.textContent.replace(/\s+/g, "") === "实时付费") {
+        el.textContent = "实时看板";
       }
-    };
+    });
   }
 
-  window.XmModules["/data/overview"] = waitPage("数据总揽");
-  window.XmModules["/data/shops"] = waitPage("店铺数据");
-  window.XmModules["/data/goods"] = waitPage("商品数据");
-  window.XmModules["/data/paid"] = waitPage("实时付费");
+  function watchPaidNav() {
+    renameDataPaidNav();
+    const root = document.getElementById("site-nav");
+    if (!root || root.getAttribute("data-xm-paid-renamed") === "1") {
+      return;
+    }
+    root.setAttribute("data-xm-paid-renamed", "1");
+    new MutationObserver(function () {
+      renameDataPaidNav();
+    }).observe(root, { childList: true, subtree: true });
+  }
 
-  window.XmModules["/data"] = {
-    mount: function (root) {
+  function ensureSheet() {
+    if (!document.querySelector('link[href^="/data-pages.css"]')) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "/data-pages.css";
+      document.head.appendChild(link);
+    }
+  }
+
+  function factoryReady(src) {
+    if (/data-report\.js/.test(src)) {
+      return window.XmDataReport?.version === "bi-workflows-1" && typeof window.XmDataReport.mount === "function";
+    }
+    if (/data-live\.js/.test(src)) {
+      return typeof window.XmDataCreateLiveDashboard === "function";
+    }
+    return false;
+  }
+
+  function loadScript(src) {
+    return new Promise(function (resolve) {
+      if (factoryReady(src)) {
+        resolve();
+        return;
+      }
+      const existing = document.querySelector('script[src="' + src + '"]');
+      if (existing) {
+        if (
+          existing.getAttribute("data-loaded") === "1" ||
+          existing.readyState === "complete" ||
+          existing.readyState === "loaded"
+        ) {
+          resolve();
+          return;
+        }
+        existing.addEventListener("load", function () {
+          resolve();
+        });
+        existing.addEventListener("error", function () {
+          resolve();
+        });
+        setTimeout(resolve, 8000);
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = src;
+      script.onload = function () {
+        script.setAttribute("data-loaded", "1");
+        resolve();
+      };
+      script.onerror = function () {
+        resolve();
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  function mountLiveDashboard(root, isActive) {
+    ensureSheet();
+    return loadScript("/data-live.js?v=home-clone1").then(function () {
+      if (!isActive()) return;
+      if (typeof window.XmDataCreateLiveDashboard === "function") {
+        return window.XmDataCreateLiveDashboard(root);
+      }
       root.innerHTML =
-        '<main class="page">' +
-        '<header class="page-head">' +
-        '<p class="kicker">运营部</p>' +
-        " <h1>数据中心</h1>" +
-        '<p class="lead">关键指标看板。数字来自库内种子，带演示标记，不是外部业务库。</p>' +
-        "</header>" +
-        '<section class="kpi-grid" id="cards" aria-label="关键指标">' +
-        '<article class="kpi-card"><div class="label">今日订单</div><div class="value">128<span class="unit">单</span></div></article>' +
-        '<article class="kpi-card"><div class="label">待处理</div><div class="value">17<span class="unit">件</span></div></article>' +
-        '<article class="kpi-card"><div class="label">在职人数</div><div class="value">36<span class="unit">人</span></div></article>' +
-        '<article class="kpi-card"><div class="label">本周发布次数</div><div class="value">5<span class="unit">次</span></div></article>' +
-        "</section>" +
-        '<section class="panel"><h2>最近数据事件</h2><table><thead><tr><th>时间</th><th>类型</th><th>摘要</th></tr></thead>' +
-        '<tbody id="events"><tr><td colspan="3" class="empty">正在加载…</td></tr></tbody></table></section>' +
-        "</main>";
+        '<main class="xm-page data-fill data-overview-root"><p class="lead">示例数据，尚未接入店铺。</p></main>';
+      return function unmount() {
+        root.innerHTML = "";
+      };
+    });
+  }
 
-      const cardsEl = root.querySelector("#cards");
-      const eventsEl = root.querySelector("#events");
-      let dead = false;
+  function mountReport(root, page, isActive) {
+    return loadScript(reportScript).then(function () {
+      if (!isActive()) return;
+      if (factoryReady(reportScript)) {
+        return window.XmDataReport.mount(root, page);
+      }
+      root.innerHTML = '<main class="xm-page"><p role="alert">页面加载失败，请刷新后重试。</p></main>';
+      return function unmount() {
+        root.innerHTML = "";
+      };
+    });
+  }
 
-      function renderCards(cards) {
-        cardsEl.innerHTML = cards
+  function mountList(root, spec) {
+    ensureSheet();
+    root.innerHTML =
+      '<main class="xm-page data-fill">' +
+      "<h1>" +
+      escapeHtml(spec.title) +
+      "</h1>" +
+      '<nav class="data-subnav" id="data-subnav"></nav>' +
+      '<p class="lead">' +
+      escapeHtml(spec.lead) +
+      "</p>" +
+      '<section class="kpi-grid" id="cards"></section>' +
+      '<section class="panel"><h2>' +
+      escapeHtml(spec.tableTitle) +
+      '</h2><table class="data-table"><thead><tr>' +
+      spec.headers
+        .map(function (h) {
+          return "<th>" + escapeHtml(h) + "</th>";
+        })
+        .join("") +
+      '</tr></thead><tbody id="rows"><tr><td colspan="' +
+      spec.headers.length +
+      '">正在加载…</td></tr></tbody></table></section></main>';
+
+    const sub = document.createElement("script");
+    sub.src = "/data-subnav.js";
+    root.appendChild(sub);
+
+    let dead = false;
+    const cardsEl = root.querySelector("#cards");
+    const rowsEl = root.querySelector("#rows");
+
+    fetch(spec.api, { credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then(function (res) {
+        if (!res.ok) {
+          throw new Error("接口 " + res.status);
+        }
+        return res.json();
+      })
+      .then(function (data) {
+        if (dead) {
+          return;
+        }
+        cardsEl.innerHTML = (data.cards || [])
           .map(function (card) {
             return (
               '<article class="kpi-card"><div class="label">' +
@@ -67,59 +174,109 @@
             );
           })
           .join("");
-      }
-
-      function renderEvents(events) {
-        if (!events || !events.length) {
-          eventsEl.innerHTML = '<tr><td colspan="3" class="empty">暂无事件</td></tr>';
-          return;
-        }
-        eventsEl.innerHTML = events
+        rowsEl.innerHTML = (data.rows || [])
           .map(function (row) {
             return (
-              "<tr><td>" +
-              escapeHtml(row.time) +
-              "</td><td>" +
-              escapeHtml(row.type) +
-              "</td><td>" +
-              escapeHtml(row.summary) +
-              "</td></tr>"
+              "<tr>" +
+              spec.cells(row)
+                .map(function (cell) {
+                  return "<td>" + escapeHtml(cell) + "</td>";
+                })
+                .join("") +
+              "</tr>"
             );
           })
           .join("");
-      }
-
-      fetch("/api/data/overview", {
-        credentials: "same-origin",
-        headers: { Accept: "application/json" }
       })
-        .then(function (res) {
-          if (!res.ok) {
-            throw new Error("接口 " + res.status);
-          }
-          return res.json();
-        })
-        .then(function (data) {
-          if (dead) {
-            return;
-          }
-          renderCards(data.cards || []);
-          renderEvents(data.events || []);
-        })
-        .catch(function (err) {
-          if (dead) {
-            return;
-          }
-          eventsEl.innerHTML =
-            '<tr><td colspan="3" class="status error">无法加载：' +
+      .catch(function (err) {
+        if (!dead) {
+          rowsEl.innerHTML =
+            '<tr><td colspan="' +
+            spec.headers.length +
+            '" class="error">' +
             escapeHtml(err.message) +
             "</td></tr>";
-        });
+        }
+      });
 
+    return function unmount() {
+      dead = true;
+      root.innerHTML = "";
+    };
+  }
+
+  window.XmModules = window.XmModules || {};
+
+  function asyncMount(start) {
+    return {
+      mount: function (root) {
+        let stop = null;
+        let active = true;
+        Promise.resolve().then(function () {
+          if (active) return start(root, () => active);
+        }).then(function (unmount) {
+          if (active) stop = unmount;
+          else if (typeof unmount === "function") unmount();
+        }).catch(function () {
+          if (active) root.innerHTML = '<main class="xm-page"><p role="alert">页面加载失败，请刷新后重试。</p></main>';
+        });
+        return function unmount() {
+          if (!active) return;
+          active = false;
+          if (typeof stop === "function") {
+            stop();
+          }
+          root.innerHTML = "";
+        };
+      }
+    };
+  }
+
+  const overviewModule = asyncMount((root, isActive) => mountReport(root, "overview", isActive));
+  const shopsModule = asyncMount((root, isActive) => mountReport(root, "shops", isActive));
+  const goodsModule = asyncMount((root, isActive) => mountReport(root, "goods", isActive));
+  const paidModule = asyncMount(mountLiveDashboard);
+  const homeModule = {
+    mount: function (root) {
+      window.location.replace("/data/overview");
       return function unmount() {
-        dead = true;
         root.innerHTML = "";
       };
     }
   };
+
+  function lockModule(path, module) {
+    try {
+      Object.defineProperty(window.XmModules, path, {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          return module;
+        },
+        set: function () {}
+      });
+    } catch (_err) {
+      window.XmModules[path] = module;
+    }
+  }
+
+  function registerModule(path, module) {
+    lockModule(path, module);
+    if (path !== "/" && !path.endsWith("/")) {
+      lockModule(path + "/", module);
+    }
+  }
+
+  function restoreModules() {
+    registerModule("/data/overview", overviewModule);
+    registerModule("/data/shops", shopsModule);
+    registerModule("/data/goods", goodsModule);
+    registerModule("/data/paid", paidModule);
+    registerModule("/data", homeModule);
+  }
+
+  restoreModules();
+  setInterval(restoreModules, 8000);
+
+  watchPaidNav();
 })();
