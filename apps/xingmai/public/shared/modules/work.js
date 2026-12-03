@@ -1121,7 +1121,7 @@
    '</div><aside id="work-review-preview" class="work-review-preview" aria-label="截图预览" hidden></aside></div></section></div>';
  }
 
- function showReviewImage(pane, index) {
+ function showReviewImage(pane, index, onResult) {
   var stage = pane.querySelector(".work-review-image");
   var zoom = pane.querySelector("[data-review-zoom]");
   zoom.disabled = true;
@@ -1139,6 +1139,7 @@
    stage.innerHTML = '<div><p role="status"></p>' +
     uiButton("重新加载", 'data-review-image="' + index + '"', { variant: "secondary" }) + '</div>';
    stage.querySelector("p").textContent = message;
+   onResult?.(null, message);
   }
   api("/api/work/diary/image?id=" + encodeURIComponent(image.id), { signal: request.signal })
    .then(function (data) {
@@ -1151,10 +1152,76 @@
      if (!stage.isConnected || request.signal.aborted) return;
      stage.replaceChildren(img);
      zoom.disabled = !window.XmWorkRich?.preview;
+     onResult?.(img);
     }, { once: true });
     img.addEventListener("error", function () { showError("截图无法显示"); }, { once: true });
     img.src = "data:" + data.mime + ";base64," + data.data;
    }).catch(function (error) { showError(error.message); });
+ }
+
+ function bindReviewGallery(pane, viewer, images, index) {
+  var toolbar = viewer.querySelector(".wt-viewer-bar");
+  toolbar.querySelector("strong").insertAdjacentHTML("afterend",
+   '<div class="work-review-gallery-nav" role="group" aria-label="切换截图">' +
+   uiButton("上一张", "data-review-gallery-prev", { variant: "secondary" }) +
+   '<span role="status"></span>' +
+   uiButton("下一张", "data-review-gallery-next", { variant: "secondary" }) + "</div>");
+  var previous = toolbar.querySelector("[data-review-gallery-prev]");
+  var next = toolbar.querySelector("[data-review-gallery-next]");
+  var caption = toolbar.querySelector(".work-review-gallery-nav span");
+  var body = viewer.querySelector(".wt-viewer-body");
+  var enlarged = body.querySelector("img");
+  body.insertAdjacentHTML("afterbegin", '<div class="work-review-gallery-message" hidden><p role="status"></p>' +
+   uiButton("重新加载", "data-review-gallery-retry hidden", { variant: "secondary" }) + "</div>");
+  var feedback = body.querySelector(".work-review-gallery-message");
+  var message = feedback.querySelector("p");
+  var retry = feedback.querySelector("[data-review-gallery-retry]");
+
+  function updateNavigation() {
+   var focused = document.activeElement;
+   previous.disabled = index === 0;
+   next.disabled = index === images.length - 1;
+   caption.textContent = (images[index].name || "截图") + " · " + (index + 1) + " / " + images.length;
+   if (focused === previous && previous.disabled) next.focus();
+   if (focused === next && next.disabled) previous.focus();
+  }
+
+  function selectImage(position) {
+   if (position < 0 || position >= images.length) return;
+   index = position;
+   updateNavigation();
+   if (document.activeElement === retry) (next.disabled ? previous : next).focus();
+   enlarged.hidden = true;
+   retry.hidden = true;
+   feedback.hidden = false;
+   message.textContent = "正在读取截图…";
+   body.scrollTo(0, 0);
+   showReviewImage(pane, index, function (loadedImage, error) {
+    if (!viewer.open) return;
+    feedback.hidden = Boolean(loadedImage);
+    retry.hidden = Boolean(loadedImage);
+    message.textContent = error || "";
+    if (!loadedImage) return;
+    enlarged.alt = loadedImage.alt;
+    enlarged.src = loadedImage.src;
+    enlarged.hidden = false;
+   });
+  }
+
+  previous.addEventListener("click", function () { selectImage(index - 1); });
+  next.addEventListener("click", function () { selectImage(index + 1); });
+  retry.addEventListener("click", function () { selectImage(index); });
+  viewer.addEventListener("keydown", function (event) {
+   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+   event.preventDefault();
+   selectImage(index + (event.key === "ArrowLeft" ? -1 : 1));
+  });
+  viewer.addEventListener("close", function () {
+   (pane.querySelector("[data-review-zoom]:enabled") ||
+    pane.querySelector('.work-review-images [aria-pressed="true"]'))?.focus({ preventScroll: true });
+  });
+  updateNavigation();
  }
 
  function openReviewImage(pane) {
@@ -1165,6 +1232,12 @@
   zoom.focus({ preventScroll: true });
   window.XmWorkRich.style();
   window.XmWorkRich.preview(dialog, image.src, image.alt);
+  var viewer = dialog.querySelector(".wt-image-viewer[open]");
+  var images = state.summaryDialog.records[Number(pane.dataset.row)].images;
+  if (viewer && images.length > 1) {
+   var selected = pane.querySelector('.work-review-images [aria-pressed="true"]');
+   bindReviewGallery(pane, viewer, images, Number(selected.dataset.reviewImage));
+  }
  }
 
  function openReviewRecord(root, index, focusSelector) {
@@ -2895,7 +2968,7 @@
   mount: function(root) {
     var stopped=false, cleanup=null;
     if (!document.getElementById('work-center-css')) {
-      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261203-review-zoom';document.head.appendChild(css);
+      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261203-review-gallery';document.head.appendChild(css);
     }
     function run(){
       function mount(){if(!stopped){window.XmWorkRich.style();cleanup=window.XmWorkCenter.mount(root);}}
