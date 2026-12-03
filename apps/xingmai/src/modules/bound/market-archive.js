@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { dbMode } from "../profile/auth.js";
-import { requestMarketReport } from "./collect.js";
+import { marketArchiveIdentity as profile, requestMarketReport } from "./collect.js";
 import { marketRequest, readMarketReport } from "./market.js";
 import { createMarketArchiveStore } from "./market-archive-store.js";
 import { readState, writeState } from "./persist.js";
@@ -168,15 +168,6 @@ function datasetResult(args, data) {
 
 const store = createMarketArchiveStore();
 const pacer = createRequestPacer({ intervalMs: 900 });
-
-async function profile() {
-  const link = await readState("session", null);
-  const id = link?.passwordIdentity;
-  const verified = link?.provider === "PASSWORD" ||
-    (link?.authGeneration && link.qrIdentityGeneration === link.authGeneration);
-  const owner = id?.userId && id?.companyId ? sha(JSON.stringify(id)) : "";
-  return { owner, connected: Boolean(owner && verified && ["logged_in", "collecting"].includes(link?.phase) && Object.keys(link?.cookies ?? {}).length) };
-}
 
 async function ownerForRead(identity) {
   return identity.owner || await readState(OWNER_STATE, "");

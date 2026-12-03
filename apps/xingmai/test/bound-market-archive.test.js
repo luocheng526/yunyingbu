@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { linkStatus, marketArchiveIdentity } from "../src/modules/bound/collect.js";
+import { resetBoundStore, writeState } from "../src/modules/bound/persist.js";
 import {
-  createMarketArchiveWorker, MARKET_ARCHIVE_MONTHS, marketArchiveFollowups,
+  createMarketArchiveWorker, MARKET_ARCHIVE_MONTHS, marketArchiveFollowups, marketArchiveStatus,
   marketArchiveJob, readArchivedMarket
 } from "../src/modules/bound/market-archive.js";
 
@@ -25,6 +28,26 @@ function storage() {
     async get(owner, key) { return jobs.get(storageKey(owner, key)); }
   };
 }
+
+test("verified passwords without a company ID can start market archiving", async () => {
+  resetBoundStore();
+  const identity = { userId: "account-without-company", companyId: "" };
+  const owner = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  const state = { provider: "PASSWORD", phase: "logged_in", passwordIdentity: identity,
+    deviceId: "test-device", authGeneration: "login-v1", cookies: { sid: "test-only" } };
+  try {
+    await writeState("session", state);
+    assert.equal((await linkStatus()).batchLoginReady, true);
+    assert.deepEqual(await marketArchiveIdentity(), { owner, connected: true });
+    assert.equal((await marketArchiveStatus()).connected, true);
+    await writeState("session", { ...state, provider: "WECHAT", qrIdentityGeneration: "old" });
+    assert.equal((await marketArchiveStatus()).connected, false);
+    await writeState("session", { ...state, provider: "WECHAT", qrIdentityGeneration: "login-v1" });
+    assert.equal((await marketArchiveStatus()).connected, true);
+    await writeState("session", { ...state, cookies: {} });
+    assert.deepEqual(await marketArchiveIdentity(), { owner, connected: false });
+  } finally { resetBoundStore(); }
+});
 
 test("the requested archive spans 35 whole months and validates report scope", () => {
   assert.equal(MARKET_ARCHIVE_MONTHS.length, 35);

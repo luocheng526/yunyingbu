@@ -209,6 +209,16 @@ const verifiedLogin = current => current.provider === "PASSWORD" || (QR_PROVIDER
   && Boolean(current.authGeneration) && current.qrIdentityGeneration === current.authGeneration);
 // Keep the legacy field and hash shape to preserve ownership of existing jobs.
 const ownerOf = current => current.passwordIdentity?.userId ? createHash("sha256").update(JSON.stringify(current.passwordIdentity)).digest("hex") : "";
+const verifiedReportSession = (current, owner) => Boolean(owner && verifiedLogin(current) &&
+  ["logged_in", "collecting"].includes(current.phase));
+
+export async function marketArchiveIdentity() {
+  const current = await session();
+  const owner = ownerOf(current);
+  const connected = verifiedReportSession(current, owner) && Boolean(Object.keys(current.cookies).length);
+  return { owner, connected };
+}
+
 export async function requestVisibleShops({ forDailyPerformance = false, forGoodsBackfill = false } = {}) {
   const current = await session(), owner = ownerOf(current);
   if (collectionStatus().batchEnabled || !owner || !verifiedLogin(current)) return { ok: false, statusCode: 409, reason: "server_login_required" };
@@ -500,7 +510,7 @@ export async function linkStatus() {
     authDiagnostic: current.authDiagnostic || null,
     loginRetryAfter: current.loginRetryAfter || null,
     passwordRetryAfter: passwordLoginHold(current)?.until || null,
-    batchLoginReady: ["logged_in", "collecting"].includes(current.phase) && Boolean(ownerOf(current)) && verifiedLogin(current),
+    batchLoginReady: verifiedReportSession(current, ownerOf(current)),
     deviceId: current.deviceId,
     message: qrClient === "old" && current.provider !== "PASSWORD"
       ? "二维码还在闪。请点浏览器左上角的刷新按钮，重新打开这一页。刷新后请用微信扫这一张，它会停住。"
