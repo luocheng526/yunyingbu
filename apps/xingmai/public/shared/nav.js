@@ -1828,6 +1828,111 @@
     });
   }
 
+  let menuHighlight;
+  let menuHighlightTarget;
+  let menuHighlightGoal;
+  let menuHighlightMotion;
+  let menuHighlightObserver;
+  const menuHighlightStyles = document.createElement("link");
+  menuHighlightStyles.rel = "stylesheet";
+  menuHighlightStyles.href = "/shared/menu-highlight.css";
+  menuHighlightStyles.addEventListener("load", bindMenuHighlight, { once: true });
+  document.head.appendChild(menuHighlightStyles);
+
+  function bindMenuHighlight() {
+    const sider = document.querySelector(".xm-sider");
+    if (!menuHighlightStyles.sheet || !sider || menuHighlight?.parentElement === sider) return;
+
+    if (!menuHighlight) {
+      menuHighlight = document.createElement("span");
+      menuHighlight.className = "xm-menu-highlight";
+      menuHighlight.setAttribute("aria-hidden", "true");
+      menuHighlightObserver = new ResizeObserver(paintMenuHighlight);
+    }
+    menuHighlightMotion?.cancel();
+    menuHighlight.hidden = true;
+    menuHighlightTarget = null;
+    menuHighlightGoal = null;
+    sider.prepend(menuHighlight);
+    sider.classList.add("xm-menu-highlight-ready");
+    sider.addEventListener("scroll", paintMenuHighlight, true);
+    menuHighlightObserver.disconnect();
+    menuHighlightObserver.observe(sider);
+    sider.querySelectorAll(".xm-brand, .xm-menu, .xm-menu-group, .xm-menu-item").forEach(function (node) {
+      menuHighlightObserver.observe(node);
+    });
+    paintMenuHighlight();
+  }
+
+  function menuHighlightRebound(distance) {
+    return Math.max(-6, Math.min(6, distance * 0.05));
+  }
+
+  function paintMenuHighlight() {
+    const sider = menuHighlight?.parentElement;
+    if (!sider) return;
+    const link = sider.querySelector('.xm-menu a[aria-current="page"]');
+    const group = link?.closest(".xm-menu-group") || sider.querySelector(".xm-menu-group.is-current");
+    const target = link?.getClientRects().length ? link : group?.querySelector(".xm-menu-parent");
+    const rect = target?.getBoundingClientRect();
+    const scrollport = target?.closest(".xm-menu-main")?.getBoundingClientRect();
+    const clipTop = scrollport && rect ? Math.max(0, scrollport.top - rect.top) : 0;
+    const clipBottom = scrollport && rect ? Math.max(0, rect.bottom - scrollport.bottom) : 0;
+    if (!rect?.width || rect.height <= clipTop + clipBottom) {
+      menuHighlightMotion?.cancel();
+      menuHighlight.hidden = true;
+      menuHighlightTarget = target;
+      return;
+    }
+
+    const origin = sider.getBoundingClientRect();
+    const x = rect.left - origin.left - sider.clientLeft;
+    const y = rect.top - origin.top - sider.clientTop;
+    const goal = {
+      transform: `translate(${x}px, ${y}px)`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+      clipPath: clipTop || clipBottom ? `inset(${clipTop}px 0px ${clipBottom}px)` : "none"
+    };
+    const moved = Object.keys(goal).some(function (property) {
+      return menuHighlightGoal?.[property] !== goal[property];
+    });
+    const slide = moved && !menuHighlight.hidden && menuHighlightTarget !== target &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    menuHighlightTarget = target;
+    menuHighlight.hidden = false;
+    if (!moved) return;
+    menuHighlightGoal = goal;
+
+    let frames;
+    if (slide) {
+      // Read the painted position so a quick second switch continues from mid-slide.
+      const live = menuHighlight.getBoundingClientRect();
+      const style = getComputedStyle(menuHighlight);
+      frames = [
+        {
+          transform: style.transform,
+          width: style.width,
+          height: style.height,
+          clipPath: style.clipPath,
+          easing: "cubic-bezier(.22, .75, .36, 1)"
+        },
+        {
+          ...goal,
+          transform: `translate(${x + menuHighlightRebound(rect.left - live.left)}px, ${y + menuHighlightRebound(rect.top - live.top)}px)`,
+          offset: 0.68,
+          easing: "ease-out"
+        },
+        goal
+      ];
+    }
+    menuHighlightMotion?.cancel();
+    Object.assign(menuHighlight.style, goal);
+    if (frames) {
+      menuHighlightMotion = menuHighlight.animate(frames, { duration: 340 });
+    }
+  }
+
   function paintActive(href) {
     current = normalize(href);
     const links = document.querySelectorAll(".xm-menu a[href]");
@@ -1855,6 +1960,7 @@
         parent.setAttribute("aria-expanded", on ? "true" : "false");
       }
     });
+    paintMenuHighlight();
   }
 
   function ensureReleasesCss() {
@@ -3260,6 +3366,7 @@
 
   function bindMenu(root) {
     const scope = root || document;
+    bindMenuHighlight();
     bindParents(scope);
     const links = scope.querySelectorAll(".xm-menu a[href], a.xm-username[href]");
     Array.prototype.forEach.call(links, function (anchor) {

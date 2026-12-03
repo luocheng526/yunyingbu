@@ -1,0 +1,42 @@
+.xm-sider.xm-menu-highlight-ready {
+  isolation: isolate;
+  --xm-menu-highlight-fill: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--xm-primary) 22%, #fff) 0%,
+    var(--xm-primary-soft) 58%,
+    color-mix(in srgb, var(--xm-primary-soft) 55%, #fff) 100%
+  );
+}
+
+html[data-theme="dark"] .xm-sider.xm-menu-highlight-ready {
+  --xm-menu-highlight-fill: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--xm-primary) 36%, #1c1a14),
+    var(--xm-primary-soft)
+  );
+}
+
+html.xm-glass .xm-sider.xm-menu-highlight-ready {
+  --xm-menu-highlight-fill: #ffffffbc;
+  --xm-menu-highlight-shadow: 0 3px 10px #3a493309, inset 0 1px 0 #fff;
+}
+
+.xm-menu-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 10px;
+  background: var(--xm-menu-highlight-fill);
+  box-shadow: var(--xm-menu-highlight-shadow, none);
+}
+
+html .xm-sider.xm-menu-highlight-ready .xm-menu-item:is(.is-active, [aria-current="page"], .xm-menu-group.is-current > .xm-menu-parent) {
+  background: transparent;
+  box-shadow: none;
+}
+
+html .xm-sider.xm-menu-highlight-ready .xm-menu-item:is(.is-active, [aria-current="page"], .xm-menu-group.is-current > .xm-menu-parent)::before {
+  content: none;
+}
