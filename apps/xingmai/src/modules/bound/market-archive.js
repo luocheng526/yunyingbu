@@ -11,6 +11,8 @@ export const MARKET_ARCHIVE_TO = "2026-11";
 const INSIGHT = "marketInsight";
 const CAP = "marketCap";
 const OWNER_STATE = "market-archive-owner-v1";
+const EXCLUDED_ROOT = "宠物/宠物食品及用品";
+const CATEGORY_REPORTS = new Set(["categories", "distribution", "cap"]);
 const SOURCE_RECHECK_MS = 6 * 60 * 60_000;
 const VIEWS = [INSIGHT, CAP];
 const PLATFORMS = ["TX", "DY", "DYNEW", "PDD"];
@@ -70,11 +72,91 @@ export function marketArchiveJob(input) {
   };
 }
 
+const REPORT_LIST_KEYS = ["columnData", "constituteList", "categoryList", "dataList", "channelList", "platforms",
+  "goodsList", "shopList", "brandList", "list", "rows", "records"];
+
 function listFrom(value) {
   if (Array.isArray(value)) return value;
   if (!value || typeof value !== "object") return null;
-  return [value.columnData, value.constituteList, value.categoryList, value.dataList, value.channelList, value.platforms,
-    value.goodsList, value.shopList, value.brandList, value.list, value.rows, value.records].find(Array.isArray) ?? null;
+  return value[REPORT_LIST_KEYS.find(key => Array.isArray(value[key]))] ?? null;
+}
+
+function idsFromCategory(row) {
+  if (row == null) return [];
+  const values = typeof row === "object" ? [row.categoryId, row.cateId, row.id, row.value, row.leafId] : [row];
+  return values.map(value => String(value ?? "")).filter(value => ID_RE.test(value) && value !== "0");
+}
+
+function excludedCategoryName(value) {
+  return typeof value === "string" && value.replace(/[\s\u00a0]+/gu, "").replaceAll("／", "/")
+    .split(/[>＞›]+/u).includes(EXCLUDED_ROOT);
+}
+
+function categoryNameMatches(row) {
+  if (typeof row === "string") return excludedCategoryName(row);
+  return [row?.categoryName, row?.cateName, row?.name, row?.label, row?.fullCategoryName, row?.fullCateName,
+    row?.fullPath, row?.categoryPath, row?.parentName, row?.secondName].some(excludedCategoryName);
+}
+
+function categoryPath(row) {
+  return [row?.cateIdList, row?.categoryIdList, row?.fullPath, row?.categoryPath]
+    .flatMap(value => Array.isArray(value) ? value : typeof value === "string" ? value.split(/[>＞›]+/u) : []);
+}
+
+function parentIds(row) {
+  return [row?.pid, row?.parentId, row?.parentCategoryId, row?.parentCateId].flatMap(idsFromCategory);
+}
+
+function childrenOf(row) {
+  return Array.isArray(row?.children) ? row.children : [];
+}
+
+// Keep only the in-scope rows and never persist totals calculated over omitted categories.
+export function excludeMarketCategory(data, blocked = new Set()) {
+  const rows = listFrom(data);
+  if (!rows?.length) return data;
+  const omitted = new Set();
+  function omitRows(items, inherited = false) {
+    for (const row of items) {
+      if (!row || typeof row !== "object") continue;
+      const path = categoryPath(row);
+      for (const part of path) if (categoryNameMatches(part)) idsFromCategory(part).forEach(id => blocked.add(id));
+      const ids = idsFromCategory(row);
+      const ancestors = [...parentIds(row), ...path.flatMap(idsFromCategory)];
+      const omit = inherited || categoryNameMatches(row) || path.some(categoryNameMatches) ||
+        ids.some(id => blocked.has(id)) || ancestors.some(id => blocked.has(id));
+      if (omit) {
+        omitted.add(row);
+        ids.forEach(id => blocked.add(id));
+      }
+      omitRows(childrenOf(row), omit);
+    }
+  }
+  let prior;
+  do { prior = blocked.size; omitRows(rows); } while (blocked.size > prior);
+  if (!omitted.size) return data;
+  function filterRows(items) {
+    return items.filter(row => !omitted.has(row)).map(row => childrenOf(row).length ? { ...row, children: filterRows(row.children) } : row);
+  }
+  const filtered = filterRows(rows);
+  if (Array.isArray(data)) return filtered;
+  const listKey = REPORT_LIST_KEYS.find(key => data[key] === rows);
+  const result = { [listKey]: filtered };
+  for (const key of ["month", "endMonth", "columnInfo", "tableKey"]) if (Object.hasOwn(data, key)) result[key] = data[key];
+  if (Object.hasOwn(data, "total")) result.total = filtered.length;
+  return result;
+}
+
+function excludedIdsKey(owner) {
+  return "market-excluded-" + owner.slice(0, 40);
+}
+
+async function readExcludedCategories(owner) {
+  return readState(excludedIdsKey(owner), {});
+}
+
+async function saveExcludedCategories(owner, scope) {
+  return writeState(excludedIdsKey(owner), scope);
 }
 
 function findPlatforms(data) {
@@ -116,6 +198,7 @@ function firstScope(args, { id, leaf }, level) {
 }
 
 export function marketArchiveFollowups(args, data) {
+  if (CATEGORY_REPORTS.has(args.report)) data = excludeMarketCategory(data);
   if (args.report === "platforms") {
     return (findPlatforms(data) ?? []).flatMap(platform => [
       { report: "categories", view: args.view, platform, category: "0" },
@@ -183,7 +266,8 @@ async function fetchJob(job, owner) {
 
 export function createMarketArchiveWorker({
   archive = store, getProfile = profile, request = fetchJob, clock = Date.now,
-  remember = owner => writeState(OWNER_STATE, owner), jobsPerRun = 12
+  remember = owner => writeState(OWNER_STATE, owner), jobsPerRun = 12,
+  readExcluded = readExcludedCategories, saveExcluded = saveExcludedCategories
 } = {}) {
   let holdUntil = 0;
   const checkedDiscovery = new Set();
@@ -194,6 +278,7 @@ export function createMarketArchiveWorker({
       if (!identity.connected) return;
       const owner = identity.owner;
       await remember(owner);
+      const excluded = await readExcluded(owner);
       if (!checkedDiscovery.has(owner)) {
         await archive.retryLegacyDiscoveryFailures?.(owner);
         checkedDiscovery.add(owner);
@@ -202,6 +287,12 @@ export function createMarketArchiveWorker({
       for (let i = 0; i < jobsPerRun; i++) {
         const job = await archive.next(owner, clock());
         if (!job) break;
+        const { platform, category } = job.args;
+        const blocked = new Set(excluded[platform] || []);
+        if (blocked.has(category)) {
+          await archive.save(owner, job, { status: "excluded", attempts: job.attempts });
+          continue;
+        }
         if (job.args.report === "scope") {
           const { category, level, leaf } = job.args;
           await archive.enqueue(owner, firstScope(job.args, { id: category, leaf }, Number(level)).map(marketArchiveJob).filter(Boolean));
@@ -211,7 +302,16 @@ export function createMarketArchiveWorker({
         const response = await request(job, owner);
         const now = clock();
         if (response.status === 200) {
-          const result = datasetResult(job.args, response.body.data);
+          const data = CATEGORY_REPORTS.has(job.args.report) ? excludeMarketCategory(response.body.data, blocked) : response.body.data;
+          if (blocked.size !== (excluded[platform]?.length || 0)) {
+            excluded[platform] = [...blocked];
+            await saveExcluded(owner, excluded);
+          }
+          if (blocked.has(category)) {
+            await archive.save(owner, job, { status: "excluded", attempts: job.attempts });
+            continue;
+          }
+          const result = datasetResult(job.args, data);
           const followups = result.status === "ready" ? marketArchiveFollowups(job.args, result.data) : [];
           await archive.enqueue(owner, followups.map(marketArchiveJob).filter(Boolean));
           await archive.save(owner, job, { ...result, attempts: job.attempts, savedAt: now,
@@ -255,7 +355,7 @@ export async function marketArchiveStatus() {
   const owner = await ownerForRead(identity);
   const coverage = owner && dbMode() === "mysql" ? await store.coverage(owner) : [];
   return { from: MARKET_ARCHIVE_FROM, to: MARKET_ARCHIVE_TO, months: MARKET_ARCHIVE_MONTHS.length,
-    connected: identity.connected, storage: "mysql", coverage: coverage.filter(row => row.report !== "scope") };
+    connected: identity.connected, storage: "mysql", coverage: coverage.filter(row => row.report !== "scope" && row.status !== "excluded") };
 }
 
 export async function retryMarketArchive() {
@@ -265,7 +365,8 @@ export async function retryMarketArchive() {
 }
 
 export async function readArchivedMarket(input, {
-  archive = store, getProfile = profile, getOwner = ownerForRead, database = () => dbMode() === "mysql"
+  archive = store, getProfile = profile, getOwner = ownerForRead, database = () => dbMode() === "mysql",
+  readExcluded = readExcludedCategories
 } = {}) {
   const job = input.report === "latest" ? null : marketArchiveJob(input);
   if (input.report === "scope" || input.report !== "latest" && !job) {
@@ -277,6 +378,9 @@ export async function readArchivedMarket(input, {
   const identity = await getProfile();
   const owner = await getOwner(identity);
   let row;
+  const excluded = owner && database() ? await readExcluded(owner) : {};
+  const blocked = new Set(excluded[job.args.platform] || []);
+  if (blocked.has(job.args.category)) return { status: 404, body: { error: "该类目已排除在归档范围之外。" } };
   if (owner && database()) {
     if (job.args.report === "cap" && !input.month) {
       const keys = MARKET_ARCHIVE_MONTHS.map(month => marketArchiveJob({ ...job.args, month }).key);
@@ -285,7 +389,8 @@ export async function readArchivedMarket(input, {
     row ||= await archive.get(owner, job.key);
   }
   if (row?.status === "ready" || row?.status === "empty") {
-    return { status: 200, body: { data: row.data, source: "archive", savedAt: row.savedAt, month: row.month ?? job.args.month } };
+    const data = CATEGORY_REPORTS.has(job.args.report) ? excludeMarketCategory(row.data, blocked) : row.data;
+    return { status: 200, body: { data, source: "archive", savedAt: row.savedAt, month: row.month ?? job.args.month } };
   }
   if (row?.status === "unavailable" || row?.status === "failed") {
     return { status: 422, body: { error: row.message || "该范围暂无可用归档。", state: row.status } };

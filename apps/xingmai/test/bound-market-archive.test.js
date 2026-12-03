@@ -5,7 +5,7 @@ import { linkStatus, marketArchiveIdentity } from "../src/modules/bound/collect.
 import { resetBoundStore, writeState } from "../src/modules/bound/persist.js";
 import {
   createMarketArchiveWorker, MARKET_ARCHIVE_MONTHS, marketArchiveFollowups, marketArchiveStatus,
-  marketArchiveJob, readArchivedMarket
+  marketArchiveJob, readArchivedMarket, excludeMarketCategory
 } from "../src/modules/bound/market-archive.js";
 
 function storage() {
@@ -183,4 +183,51 @@ test("a late November report remains queued while the default view can open Octo
   const explicit = await readArchivedMarket(nov.args,read);
   assert.equal(explicit.status,202);
   assert.match(explicit.body.error,/2026-10.*2026-11/);
+});
+
+test("market archives omit the pet root, nested children, and numeric descendant paths", () => {
+  const blocked = new Set();
+  const data = {
+    month: "2026-10", columnInfo: [], total: 4,
+    summary: { gmv: 9999 },
+    columnData: [
+      { categoryId: "42", pid: "41", name: "宠物食品", gmv: 50 },
+      { categoryId: "41", name: "宠物／宠物食品及用品", gmv: 80,
+        children: [{ categoryId: "43", name: "宠物用具", gmv: 30 }] },
+      { categoryId: "44", cateIdList: [{ value: "41", name: "宠物/宠物食品及用品" }], name: "鸟用零食", gmv: 20 },
+      { categoryId: "45", name: "居家日用", gmv: 100 }
+    ]
+  };
+  const result = excludeMarketCategory(data, blocked);
+  assert.deepEqual(result, { month:"2026-10", columnInfo:[], total:1, columnData:[data.columnData[3]] });
+  assert.deepEqual([...blocked].sort(), ["41", "42", "43", "44"]);
+  const scope = marketArchiveFollowups({ report:"categories", view:"marketInsight", platform:"TX", category:"0", level:"1" }, data);
+  assert.deepEqual(scope.map(job=>job.category), ["45"]);
+});
+
+test("pet IDs identified from original categories block queued reports and subsequent archive reads", async () => {
+  const archive = storage(), owner = "pet-filter-test";
+  const knownPet = marketArchiveJob({ report:"ranking", view:"marketInsight", platform:"TX", category:"41", month:"2026-10",rank:"product" });
+  const root = marketArchiveJob({ report:"categories", view:"marketInsight", platform:"TX", category:"0" });
+  await archive.enqueue(owner,[root,knownPet]);
+  const requests=[];
+  let exclusions={};
+  const run=createMarketArchiveWorker({ archive,getProfile:async()=>({owner,connected:true}),remember:async()=>{},
+    readExcluded:async()=>exclusions,saveExcluded:async(_owner,value)=>{exclusions=structuredClone(value);},
+    jobsPerRun:10,clock:()=>1000,
+    request:async({args})=>{
+      requests.push(args);
+      return {status:200,body:{data:args.report==="platforms"?[]:[
+        {categoryId:"41",categoryName:"宠物/宠物食品及用品",children:[{categoryId:"42",name:"宠物食品"}]}
+      ]}};
+    }
+  });
+  await run();
+  assert.deepEqual(exclusions,{TX:["41","42"]});
+  assert.equal(requests.some(x=>x.category==="41"||x.category==="42"),false);
+  assert.equal((await archive.get(owner,knownPet.key)).status,"excluded");
+  assert.deepEqual((await archive.get(owner,root.key)).data,[]);
+  const response=await readArchivedMarket(knownPet.args,{archive,getOwner:async()=>owner,getProfile:async()=>({owner,connected:true}),
+    database:()=>true,readExcluded:async()=>exclusions});
+  assert.equal(response.status,404);
 });
