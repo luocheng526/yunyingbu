@@ -1123,6 +1123,8 @@
 
  function showReviewImage(pane, index) {
   var stage = pane.querySelector(".work-review-image");
+  var zoom = pane.querySelector("[data-review-zoom]");
+  zoom.disabled = true;
   stage.request?.abort();
   var button = pane.querySelector('[data-review-image="' + index + '"]');
   pane.querySelectorAll("[data-review-image]").forEach(function (choice) {
@@ -1143,12 +1145,26 @@
     if (!stage.isConnected || request.signal.aborted) return;
     var img = document.createElement("img");
     img.alt = image.name || "截图";
+    img.title = "双击放大截图";
+    img.draggable = false;
     img.addEventListener("load", function () {
-     if (stage.isConnected && !request.signal.aborted) stage.replaceChildren(img);
+     if (!stage.isConnected || request.signal.aborted) return;
+     stage.replaceChildren(img);
+     zoom.disabled = !window.XmWorkRich?.preview;
     }, { once: true });
     img.addEventListener("error", function () { showError("截图无法显示"); }, { once: true });
     img.src = "data:" + data.mime + ";base64," + data.data;
    }).catch(function (error) { showError(error.message); });
+ }
+
+ function openReviewImage(pane) {
+  var image = pane.querySelector(".work-review-image img");
+  var zoom = pane.querySelector("[data-review-zoom]");
+  var dialog = pane.closest(".work-review-dialog");
+  if (!image || !zoom || zoom.disabled || dialog.querySelector(".wt-image-viewer[open]")) return;
+  zoom.focus({ preventScroll: true });
+  window.XmWorkRich.style();
+  window.XmWorkRich.preview(dialog, image.src, image.alt);
  }
 
  function openReviewRecord(root, index, focusSelector) {
@@ -1173,7 +1189,9 @@
   pane.innerHTML = '<header class="work-review-preview-header"><div><h3 tabindex="-1">截图预览</h3>' +
    '<p class="work-review-selection"><strong>' + esc(record.code || "日报记录") + "</strong> · " +
    esc(record.shop) + " · " + esc(record.person) + '</p></div>' +
-   uiButton("收起", "data-review-hide", { variant: "secondary" }) + "</header>" +
+   '<div class="work-review-preview-controls">' +
+   (record.images.length ? uiButton("放大", "data-review-zoom disabled", { variant: "secondary" }) : "") +
+   uiButton("收起", "data-review-hide", { variant: "secondary" }) + "</div></header>" +
    (record.note ? '<p class="work-summary-note">' + esc(record.note) + "</p>" : "") +
    (record.images.length ? '<div class="work-review-images" role="group" aria-label="截图类型">' +
     record.images.map(function (image, imageIndex) {
@@ -2012,7 +2030,7 @@
 
   root.addEventListener("keydown", function (event) {
    var dialog = root.querySelector(".work-review-dialog");
-   if (!dialog) return;
+   if (!dialog || dialog.querySelector(".wt-image-viewer[open]")) return;
    if (event.key === "Escape") {
     event.preventDefault();
     closeMetricReview(root);
@@ -2027,6 +2045,11 @@
      (event.shiftKey ? last : first).focus();
     }
    }
+  });
+
+  root.addEventListener("dblclick", function (event) {
+   var image = event.target.closest(".work-review-image img");
+   if (image) openReviewImage(image.closest(".work-review-preview"));
   });
 
   async function saveDiaryImage(picked, fieldKey, pasteTarget) {
@@ -2232,6 +2255,11 @@
     var imageIndex = Number(reviewImage.dataset.reviewImage);
     pane.querySelector('.work-review-images [data-review-image="' + imageIndex + '"]').focus({ preventScroll: true });
     showReviewImage(pane, imageIndex);
+    return;
+   }
+   var reviewZoom = event.target.closest("[data-review-zoom]");
+   if (reviewZoom) {
+    openReviewImage(reviewZoom.closest(".work-review-preview"));
     return;
    }
    var reviewHide = event.target.closest("[data-review-hide]");
@@ -2867,7 +2895,7 @@
   mount: function(root) {
     var stopped=false, cleanup=null;
     if (!document.getElementById('work-center-css')) {
-      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261203-review-alignment';document.head.appendChild(css);
+      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261203-review-zoom';document.head.appendChild(css);
     }
     function run(){
       function mount(){if(!stopped){window.XmWorkRich.style();cleanup=window.XmWorkCenter.mount(root);}}
