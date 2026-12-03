@@ -110,7 +110,8 @@ function cloneNodes(list) {
     parent: String(node.parent || ""),
     name: String(node.name || ""),
     unit: String(node.unit || ""),
-    enabled: node.enabled !== false
+    ...(node.deleted ? { deleted: true } : {}),
+    enabled: !node.deleted && node.enabled !== false
   }));
 }
 
@@ -181,24 +182,24 @@ function enabledNodes(nodes) {
 }
 
 function publicCatalog() {
-  return { revision: catalog.revision, nodes: cloneNodes(catalog.nodes) };
+  return { revision: catalog.revision, nodes: cloneNodes(catalog.nodes.filter(node => !node.deleted)) };
 }
 
-function combinedCatalogLanes(nodes) {
+function combinedCatalogLanes(nodes, includeDeleted = false) {
   const byId = new Map(nodes.map(node => [node.id, node]));
   return nodes.flatMap(node => {
     const section = byId.get(node.parent);
-    if (node.kind !== "lane" || section?.kind !== "section" || section.id === "other") return [];
+    if ((!includeDeleted && node.deleted) || node.kind !== "lane" || section?.kind !== "section" || section.id === "other") return [];
     return [{ id: node.id, sectionId: section.id, section: section.name,
       lane: node.id === "campaign" ? "价格星级" : node.name, enabled: node.enabled && section.enabled }];
   });
 }
 
-function combinedCatalogFields(nodes) {
-  const lanes = new Map(combinedCatalogLanes(nodes).map(lane => [lane.id, lane]));
+function combinedCatalogFields(nodes, includeDeleted = false) {
+  const lanes = new Map(combinedCatalogLanes(nodes, includeDeleted).map(lane => [lane.id, lane]));
   return nodes.flatMap(node => {
     const lane = lanes.get(node.parent);
-    if (node.kind !== "metric" || !lane) return [];
+    if ((!includeDeleted && node.deleted) || node.kind !== "metric" || !lane) return [];
     if (lane.sectionId === "ops" && !node.id.startsWith(CUSTOM_FIELD_PREFIX) && !["一键低价商品", "新增入仓量"].includes(node.id)) return [];
     if (["新增SPU", "新增单品", "违约单处置记录"].includes(node.id)) return [];
     const fixedName = node.id === "上品";
@@ -524,7 +525,7 @@ function fail(statusCode, error) {
 }
 
 function sharedLabels(labels) {
-  const names = new Set(catalog.nodes.filter((node) => node.kind === "metric").map((node) => node.name));
+  const names = new Set(catalog.nodes.filter((node) => !node.deleted && node.kind === "metric").map((node) => node.name));
   return (labels || []).map((item) => String(item || "").trim()).filter((item) => item && names.has(item));
 }
 
@@ -688,11 +689,26 @@ export async function saveCombinedDiaryFields(input, scopes = []) {
       return fail(409, "填报项目已更新，请重新打开设置");
     }
     const requestedLanes = input?.lanes ?? [];
-    if (!Array.isArray(requestedLanes) || !Array.isArray(input?.fields) || (!input.fields.length && !requestedLanes.length)) {
+    const deletedIds = input?.deletedIds ?? [];
+    if (!Array.isArray(deletedIds)) return fail(400, "删除项目无效");
+    if (!Array.isArray(requestedLanes) || !Array.isArray(input?.fields) || (!input.fields.length && !requestedLanes.length && !deletedIds.length)) {
       return fail(400, "请提供要保存的子菜单或填报项目");
     }
     const allowed = new Map(combinedCatalogFields(current.nodes).map(field => [field.id, field]));
     const lanes = new Map(combinedCatalogLanes(current.nodes).map(lane => [lane.id, lane]));
+    const removed = new Set(deletedIds);
+    for (const id of removed) {
+      if (!allowed.has(id) && lanes.get(id)?.sectionId !== "goods") return fail(400, "删除项目无效");
+    }
+    // Include all descendants, including legacy fields and product choices.
+    const children = new Map();
+    for (const node of current.nodes) {
+      if (!children.has(node.parent)) children.set(node.parent, []);
+      children.get(node.parent).push(node.id);
+    }
+    for (const id of removed) {
+      for (const child of children.get(id) || []) removed.add(child);
+    }
     const laneChanges = new Map();
     const newLanes = new Map();
     for (const entry of requestedLanes) {
@@ -700,7 +716,7 @@ export async function saveCombinedDiaryFields(input, scopes = []) {
       const adding = entry?.id === undefined && entry?.sectionId === "goods" && typeof entry.clientId === "string" &&
         /^new-[a-z0-9-]{1,60}$/i.test(entry.clientId) && !lanes.has(entry.clientId) && !newLanes.has(entry.clientId);
       const name = typeof entry?.name === "string" ? entry.name.trim() : "";
-      if ((!adding && lane?.sectionId !== "goods") || laneChanges.has(entry?.id) || typeof entry?.enabled !== "boolean") {
+      if (removed.has(entry?.id) || (!adding && lane?.sectionId !== "goods") || laneChanges.has(entry?.id) || typeof entry?.enabled !== "boolean") {
         return fail(400, "子菜单无效");
       }
       if (!name || name.length > 40) return fail(400, "子菜单名称须填写且不超过 40 字");
@@ -714,7 +730,7 @@ export async function saveCombinedDiaryFields(input, scopes = []) {
       const field = allowed.get(entry?.id);
       const parent = newLanes.get(entry?.laneId) || lanes.get(entry?.laneId);
       const adding = entry?.id === undefined && parent;
-      if ((!field && !adding) || changes.has(entry?.id) || typeof entry?.enabled !== "boolean") return fail(400, "填报项目无效");
+      if (removed.has(entry?.id) || removed.has(entry?.laneId) || (!field && !adding) || changes.has(entry?.id) || typeof entry?.enabled !== "boolean") return fail(400, "填报项目无效");
       const update = { enabled: entry.enabled };
       if (!field?.fixedName) {
         const name = typeof entry.name === "string" ? entry.name.trim() : "";
@@ -728,9 +744,10 @@ export async function saveCombinedDiaryFields(input, scopes = []) {
       if (adding) additions.push({ id: CUSTOM_FIELD_PREFIX + randomUUID(), parent: parent.id, kind: "metric", ...update });
       else changes.set(field.id, update);
     }
-    const nodes = current.nodes.map(node => ({ ...node, ...laneChanges.get(node.id), ...changes.get(node.id) }))
+    const nodes = current.nodes.map(node => removed.has(node.id) ? { ...node, deleted: true, enabled: false } :
+      { ...node, ...laneChanges.get(node.id), ...changes.get(node.id) })
       .concat([...newLanes.values()], additions);
-    if (nodes.length > MAX_CATALOG_NODES) return fail(400, "日报目录项目已达上限");
+    if (nodes.filter(node => !node.deleted).length > MAX_CATALOG_NODES) return fail(400, "日报目录项目已达上限");
     return { ok: true, nodes };
   };
   const [scopeId, ...ancestors] = scopes;
@@ -876,7 +893,7 @@ function normalizeDiaryProducts(metricId, source, count, shopKey, knownImages, s
   return [...products.values()].sort((left, right) => left.position - right.position);
 }
 
-function normalizeReport(input, shopKey, knownImages, previous, standardDetails, effectiveCatalog, proofTemplates, submitting) {
+function normalizeReport(input, shopKey, knownImages, previous, standardDetails, effectiveCatalog, proofTemplates, submitting, deleted) {
   const items = {};
   const nodes = effectiveCatalog.nodes;
   const photoFields = standardDetails ? standardPhotoMetrics(nodes) : new Set(diaryPhotoMetrics(nodes));
@@ -884,7 +901,7 @@ function normalizeReport(input, shopKey, knownImages, previous, standardDetails,
   const source = input?.items && typeof input.items === "object" ? input.items : {};
   for (const [key, value] of Object.entries(source)) {
     const id = String(key).slice(0, 64);
-    if (id.startsWith(CUSTOM_FIELD_PREFIX) && !photoFields.has(id)) continue;
+    if (deleted.has(id) || (id.startsWith(CUSTOM_FIELD_PREFIX) && !photoFields.has(id))) continue;
     const count = Number(value?.count);
     const skuPhotos = photoFields.has(id);
     const attached = (Array.isArray(value?.images) ? value.images : [])
@@ -960,7 +977,7 @@ export async function getDiary(user, queryInput, isAdmin, scopes = [], shopScope
     ok: true,
     date,
     today: todayShanghai(),
-    catalog: { revision: source.revision, nodes: cloneNodes(source.nodes) },
+    catalog: { revision: source.revision, nodes: cloneNodes(source.nodes.filter(node => !node.deleted)) },
     catalogSource: source.scopeId || "",
     ...proofs,
     combinedMetricIds: combinedCatalogFields(source.nodes).map(field => field.id),
@@ -1045,6 +1062,7 @@ export async function prepareDiarySave(user, input, isAdmin, combined = false, s
   const changes = new Map();
   const selected = new Set();
   const pending = [];
+  const deleted = new Set(source.nodes.filter(node => node.deleted).map(node => node.id));
   for (const item of incoming) {
     const shopKey = String(item?.shopId || "").trim();
     if (!allowed.has(shopKey)) {
@@ -1059,15 +1077,15 @@ export async function prepareDiarySave(user, input, isAdmin, combined = false, s
       return fail(409, revisionConflict);
     }
     const payload = normalizeReport(item, shopKey, knownImages, current, standardDetails, source,
-      proofs.productProofTemplates, status === "已提交");
-    const late = payload.items["即将超时订单"];
+      proofs.productProofTemplates, status === "已提交", deleted);
+    const late = !deleted.has("即将超时订单") && payload.items["即将超时订单"];
     if (status === "已提交" && late && late.count > 0 && !String(late.detail || "").trim()) {
       return fail(400, `${allowed.get(shopKey).name}：请填写即将超时订单的原因`);
     }
     if (combined && status === "已提交") {
       for (const [metricId, fields] of Object.entries(proofs.productProofTemplates)) {
         const item = payload.items[metricId];
-        if (!item?.count) continue;
+        if (deleted.has(metricId) || !item?.count) continue;
         const products = item.products || [];
         const previous = current?.items?.[metricId];
         // Allow editing the rest of an older submission while its product entries stay intact.
@@ -1327,7 +1345,7 @@ export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = ()
   const namedMetrics = new Map();
   const combinedMetrics = new Map();
   for (const source of sources) {
-    for (const field of combinedCatalogFields(source.nodes)) {
+    for (const field of combinedCatalogFields(source.nodes, true)) {
       if (!combinedMetrics.has(field.id)) combinedMetrics.set(field.id, field);
     }
     for (const node of source.nodes) {
@@ -1497,22 +1515,23 @@ export async function saveDiaryRest(user, input, isAdmin) {
   return diaryDuty(user, { date }, isAdmin);
 }
 
-function cleanCatalog(input) {
+function cleanCatalog(input, current) {
   const nodes = cloneNodes(input?.nodes);
   const kinds = new Set(["section", "lane", "metric", "extra", "note", "choice"]);
   if (!nodes.length || nodes.length > MAX_CATALOG_NODES) {
     return fail(400, "填报项目数量不合法");
   }
-  const ids = new Set();
+  const archived = current.nodes.filter(node => node.deleted);
+  const ids = new Set(archived.map(node => node.id));
   for (const node of nodes) {
-    if (!node.id || ids.has(node.id) || !kinds.has(node.kind) || !node.name.trim()) {
+    if (node.deleted || !node.id || ids.has(node.id) || !kinds.has(node.kind) || !node.name.trim()) {
       return fail(400, "请填写项目名称");
     }
     ids.add(node.id);
     node.name = node.name.trim().slice(0, 40);
     node.unit = node.unit.trim().slice(0, 8);
   }
-  return { ok: true, nodes };
+  return { ok: true, nodes: nodes.concat(archived) };
 }
 
 function bindRows(people, proposals) {
@@ -1797,7 +1816,7 @@ export async function saveDiarySettings(user, input, isAdmin) {
   }
   if (input?.catalog) {
     const result = await changeCatalog(current => Number(input.catalog.revision) && Number(input.catalog.revision) !== current.revision
-      ? fail(409, "填报项目已更新，请重新打开设置") : cleanCatalog(input.catalog));
+      ? fail(409, "填报项目已更新，请重新打开设置") : cleanCatalog(input.catalog, current));
     if (!result.ok) return result;
   }
   await saveMeta("policy", policy);

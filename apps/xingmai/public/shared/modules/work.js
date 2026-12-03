@@ -1551,8 +1551,9 @@
   var unit = readonly || field.fixedUnit ? esc(field.unit || "—") : '<input data-current-unit maxlength="8" aria-label="' +
    (label ? label + '单位' : '新增填报项单位') + '" value="' + esc(field.unit) + '" placeholder="单位选填">';
   var action = field.enabled ? "停用" : "恢复";
-  var control = readonly ? "" : field.id ? uiButton(action, 'data-toggle-current-field aria-label="' + action + label + '"', { variant: "secondary" }) :
-   uiButton("移除", "data-discard-current-field", { variant: "secondary" });
+  var toggle = field.id ? uiButton(action, 'data-toggle-current-field aria-label="' + action + label + '"', { variant: "secondary" }) :
+   "";
+  var control = readonly ? "" : toggle + uiButton("删除", 'data-discard-current-field aria-label="删除' + label + '"', { variant: "secondary" });
   return '<div class="work-current-field" data-current-field="' + esc(currentSettingKey(field)) +
    '" data-current-enabled="' + field.enabled + '"><div>' + name + '</div><div>' + unit +
    '</div><div class="work-current-field-actions"><span data-current-field-state>' +
@@ -1607,9 +1608,11 @@
     : '<input data-current-lane-name maxlength="40" aria-label="子菜单名称" value="' + esc(lane.lane) + '" placeholder="输入子菜单名称">';
    var add = !readonly && lane.enabled ? uiButton("新增填报项", "data-add-current-field", { variant: "secondary" }) : "";
    var action = lane.enabled ? "停用" : "恢复";
-   var edit = readonly || section !== "goods" ? "" : lane.id
+   var toggle = lane.id
     ? uiButton(action + "子菜单", 'data-toggle-current-lane aria-label="' + action + esc(lane.lane) + '子菜单"', { variant: "secondary" })
-    : uiButton("移除子菜单", "data-discard-current-lane", { variant: "secondary" });
+    : "";
+   var edit = readonly || section !== "goods" ? "" : toggle + uiButton("删除子菜单",
+    'data-discard-current-lane aria-label="删除' + esc(lane.lane) + '子菜单"', { variant: "secondary" });
    return '<section class="work-current-lane" data-current-lane="' + esc(key) + '"><header><div class="work-current-lane-title">' +
     name + (section === "goods" ? '<small>' + currentSettingStatus(lane) + '</small>' : '') + '</div>' +
     '<div class="work-current-field-actions">' + add + edit + '</div></header>' +
@@ -1624,7 +1627,7 @@
    (section === "orders" ? '<p class="work-muted">订单处置还包含预警单、违约单、处置记录和信息违规。</p>' : "") +
    (readonly ? '<p class="work-muted">当前账号可查看填报项。</p>' : uiButton("保存填报内容", "data-save-current-fields")),
    (root._diaryScope ? "适用范围 " + esc(root._diaryScope) + "。" : "") +
-    "按填写日报的栏目维护子菜单和填报项。保存后生效，停用项目的历史数据仍可在工作汇总中查看。");
+    "按填写日报的栏目维护子菜单和填报项。停用的项目可恢复。删除在保存后生效，历史日报保留。");
  }
 
  function renderDiarySettings(attendanceOnly = false) {
@@ -2969,10 +2972,19 @@
     item.enabled = !item.enabled;
     paint(root);
    } else if (target.hasAttribute("data-discard-current-lane") && lane) {
+    if (lane.id) {
+     var count = model.fields.filter(entry => entry.laneId === lane.id).length;
+     if (!window.confirm("删除子菜单「" + lane.lane + "」及其下 " + count + " 个填报项？保存填报内容后生效，历史日报保留。")) return;
+     (model.deletedIds ||= []).push(lane.id);
+    }
     model.lanes = model.lanes.filter(function (entry) { return entry !== lane; });
     model.fields = model.fields.filter(function (entry) { return entry.laneId !== currentSettingKey(lane); });
     paint(root);
    } else if (target.hasAttribute("data-discard-current-field") && field) {
+    if (field.id) {
+     if (!window.confirm("删除填报项「" + field.name + "」？保存填报内容后生效，历史日报保留。")) return;
+     (model.deletedIds ||= []).push(field.id);
+    }
     model.fields = model.fields.filter(function (entry) { return entry !== field; });
     paint(root);
    } else if (target.hasAttribute("data-save-current-fields") || proofSave) {
@@ -2989,7 +3001,7 @@
     var fields = model.fields.map(function (entry) {
      return { id: entry.id, laneId: entry.laneId, name: entry.name, unit: entry.unit, enabled: entry.enabled };
     });
-    var payload = proofSave ? productProofSettingsData(model) : { revision: model.revision, sourceScope: model.sourceScope, lanes: lanes, fields: fields };
+    var payload = proofSave ? productProofSettingsData(model) : { revision: model.revision, sourceScope: model.sourceScope, lanes: lanes, fields: fields, deletedIds: model.deletedIds || [] };
     api(root._diaryFieldsPath, { method: "PUT", body: payload })
      .then(function (data) {
       if (!root.isConnected) return;

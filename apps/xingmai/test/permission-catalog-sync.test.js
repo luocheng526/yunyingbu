@@ -342,6 +342,23 @@ test('shop diary fields and role templates follow each manager’s reporting lin
     await request(2, '/center/daily', 'POST', { date: day(), submit: true, shopDiary: standardReport });
     assert.equal((await request(0, summaryPath)).shopDiarySummary.metrics.find(field => field.id === shenField.id).total, 2);
     assert.ok(!(await request(1, summaryPath)).shopDiarySummary.metrics.some(field => field.id === shenField.id));
+    const current = await request(0, fieldsPath);
+    const erase = { revision: current.revision, sourceScope: current.sourceScope,
+      deletedIds: [shenField.id, 'reviews'], fields: [] };
+    await request(0, fieldsPath, 'PUT', { ...erase, deletedIds: ['goods'] }, 400);
+    await request(2, fieldsPath, 'PUT', erase, 403);
+    await request(0, fieldsPath, 'PUT', erase);
+    await request(0, fieldsPath, 'PUT', erase, 409);
+    const afterDelete = await request(0, fieldsPath);
+    assert.ok(!afterDelete.lanes.some(item => item.id === 'reviews'));
+    assert.ok(!afterDelete.fields.some(item => item.id === shenField.id || item.laneId === 'reviews'));
+    const afterFill = await request(2, diaryPath);
+    assert.ok(!afterFill.catalog.nodes.some(node => node.id === shenField.id || node.parent === 'reviews'));
+    assert.ok((await request(3, diaryPath)).catalog.nodes.some(node => node.id === 'reviews'));
+    const history = (await request(0, summaryPath)).shopDiarySummary;
+    assert.equal(history.metrics.find(item => item.id === shenField.id).name, shenField.name);
+    assert.equal(history.metrics.find(item => item.id === shenField.id).total, 2);
+    assert.equal(history.rows.find(row => row.items[shenField.id]).items[shenField.id].detail, '已核对');
     await patchPerson(staff[0].person.id, { lineManager: otherManager.username });
     resetOrgMemo();
     const transferred = await request(2, diaryPath);
