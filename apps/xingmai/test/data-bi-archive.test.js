@@ -92,11 +92,15 @@ test("dates include October 1 and save a day after the next 08:00 at UTC+8", () 
   assert.equal(run.at(-1), "2026-12-02");
 });
 
-test("checks repeat every two days from December 4 and review the previous month on day 3", () => {
+test("checks review two days back every day, plus the previous month on day 3", () => {
   assert.deepEqual(archiveReviewDays("2026-12-04", 7), []);
-  assert.deepEqual(archiveReviewDays("2026-12-04", 8), [{ day: "2026-12-02", due: "2026-12-04", kind: "two-day" }]);
-  assert.deepEqual(archiveReviewDays("2026-12-05", 8), archiveReviewDays("2026-12-04", 8));
-  assert.deepEqual(archiveReviewDays("2026-12-06", 8)[0], { day: "2026-12-04", due: "2026-12-06", kind: "two-day" });
+  const first = { day: "2026-12-02", due: "2026-12-04", kind: "daily" };
+  const second = { day: "2026-12-03", due: "2026-12-05", kind: "daily" };
+  const third = { day: "2026-12-04", due: "2026-12-06", kind: "daily" };
+  assert.deepEqual(archiveReviewDays("2026-12-04", 8), [first]);
+  assert.deepEqual(archiveReviewDays("2026-12-05", 7), [first]);
+  assert.deepEqual(archiveReviewDays("2026-12-05", 8), [second, first]);
+  assert.deepEqual(archiveReviewDays("2026-12-06", 8), [third, second, first]);
   assert.equal(archiveReviewDays("2027-01-03", 7).some(job => job.kind === "monthly"), false);
   const december = archiveReviewDays("2027-01-03", 8).filter(job => job.kind === "monthly");
   assert.equal(december.length, 31);
@@ -189,7 +193,7 @@ test("older detail batches resume with the remaining datasets and mark a complet
   assert.equal((await store.read(oct1, "complete")).data.shopCount, 2);
 });
 
-test("a two-day review publishes only after every dataset passes, and resumes an interrupted review", async () => {
+test("a daily review publishes only after every dataset passes, and resumes an interrupted review", async () => {
   const { store, erp, calls, options } = fixture();
   const reviewedDay = "2026-12-02", due = "2026-12-04", yesterday = "2026-12-03";
   await createBiArchiveWorker({

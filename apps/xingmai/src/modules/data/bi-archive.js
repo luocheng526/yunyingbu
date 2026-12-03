@@ -6,6 +6,7 @@ export const BI_ARCHIVE_START = "2026-10-01";
 export const BI_META_DAY = "1970-01-01";
 const COLLECTION_HOUR = 8;
 const REVIEW_START = "2026-12-04";
+const DAILY_REVIEW_LAG_DAYS = 2;
 const pack = promisify(gzip);
 const unpack = promisify(gunzip);
 const LOCK = "xingmai.bi-archive.v1";
@@ -69,8 +70,8 @@ export function archiveReviewDays(today = shanghaiYmd(), hour = shanghaiHour()) 
       byDay.set(day, { day, due, kind });
     }
   }
-  for (let due = REVIEW_START; due <= through; due = shiftYmd(due, 2)) {
-    schedule(shiftYmd(due, -2), due, "two-day");
+  for (const due of ymdList(REVIEW_START, through)) {
+    schedule(shiftYmd(due, -DAILY_REVIEW_LAG_DAYS), due, "daily");
   }
   for (let month = REVIEW_START.slice(0, 7) + "-01"; month <= through;) {
     const due = month.slice(0, 7) + "-03";
@@ -669,7 +670,7 @@ export async function biArchiveStatus(now = new Date()) {
     expectedDays: days.length, completeDays: flags.filter(day => day.complete).length,
     coreDays: flags.filter(day => Object.values(day.core).every(Boolean)).length,
     days: flags, retryingDatasets: worker.failures.size,
-    schedule: { hour: COLLECTION_HOUR, reviewIntervalDays: 2, monthlyReviewDay: 3 },
+    schedule: { hour: COLLECTION_HOUR, reviewIntervalDays: 1, reviewLagDays: DAILY_REVIEW_LAG_DAYS, monthlyReviewDay: 3 },
     reviews: {
       pendingDays: pending.length,
       lastCompleted: latestReview ? { day: latestReview.day, due: latestReview.due, checkedAt: latestReview.checkedAt } : null
