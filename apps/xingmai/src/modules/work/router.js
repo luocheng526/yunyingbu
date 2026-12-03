@@ -244,7 +244,7 @@ workRouter.get(
       return sendResult(res, { ok: false, error: "组织中心未授予查看工作汇报权限" }, 403);
     }
     sendResult(res, await diarySummary(req.query || {}, (id) => canSeeShopDiaryAuthor(ctx, ctx.byId.get(String(id))),
-      undefined, diarySettingsScopes(ctx.me)), 403);
+      undefined, diarySettingsScopes(ctx.me), id => diarySettingsScopes(ctx.byId.get(String(id)))), 403);
   })
 );
 

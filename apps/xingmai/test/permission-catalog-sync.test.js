@@ -257,6 +257,20 @@ test('shop diary fields and role templates follow each manager’s reporting lin
       assert.ok(!otherView.combinedMetricIds.includes(newlySaved.id));
       assert.deepEqual(otherView.reportFields['运营'], i === 0 ? defaultOperatorTemplate : ['沈团队补充']);
     }
+    const [directorSummary, shenSummary, hanSummary] = await Promise.all(
+      [4, 0, 1].map(user => request(user, summaryPath))
+    );
+    const teamFields = summary => summary.shopDiarySummary.metrics.filter(field => field.id.startsWith('custom-'));
+    assert.deepEqual(teamFields(directorSummary).map(field => field.name).sort(), ['沈团队填报项', '韩团队填报项']);
+    assert.ok(teamFields(directorSummary).every(field => field.total === 0));
+    assert.deepEqual(teamFields(shenSummary).map(field => field.name), ['沈团队填报项']);
+    assert.deepEqual(teamFields(hanSummary).map(field => field.name), ['韩团队填报项']);
+    const shenPerson = staff[0].person.id;
+    const filtered = await request(4, summaryPath + '&person=' + shenPerson);
+    assert.deepEqual(teamFields(filtered).map(field => field.name), ['沈团队填报项']);
+    const directSummary = await request(4, '/diary/summary?from=' + day() + '&to=' + day() + '&personId=' + shenPerson);
+    assert.deepEqual(directSummary.metrics.filter(field => field.id.startsWith('custom-')).map(field => field.name), ['沈团队填报项']);
+
     const directorView = await request(4, diaryPath);
     assert.equal(directorView.catalogSource, '');
     assert.deepEqual(directorView.reportFields, { '总监': seniorDefaults['总监'] });

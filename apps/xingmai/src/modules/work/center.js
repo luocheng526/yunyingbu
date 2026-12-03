@@ -108,7 +108,8 @@ export async function centerData(user,query={}) {
   const personMatches=p=>(!query.team||p.teamId===query.team)&&(!query.person||p.id===query.person)&&(!query.role||p.role===query.role)&&(!query.department||p.department===query.department)&&(!query.board||p.board===query.board);
   const [daily,works,issues,notices,absence,shopDiarySummary,diaryTemplate]=await Promise.all([
     records('daily'),records('work'),records('issue'),records('notice'),eligibility(ctx,to),
-    reportView&&!query.detail?diarySummary({from,to,personId:query.person,shopId:query.shop},canReadShopAuthor,id=>personMatches(ctx.byId.get(String(id))),diaryScopes):null,
+    reportView&&!query.detail?diarySummary({from,to,personId:query.person,shopId:query.shop},canReadShopAuthor,id=>personMatches(ctx.byId.get(String(id))),diaryScopes,
+      id=>diarySettingsScopes(ctx.byId.get(String(id)))):null,
     diaryReportTemplate(diaryOwner)
   ]);
   let tasks=rows.map(t=>decorate(ctx,t)).filter(t=>localDay(t.created_at||t.events?.[0]?.at)<=to && (within(t.due_at,from,to)||within(t.created_at||t.events?.[0]?.at,from,to)||within(t.completed_at,from,to)||(!terminal(t)&&localDay(t.start_at)<=to)));

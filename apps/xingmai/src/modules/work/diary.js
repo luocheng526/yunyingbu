@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { dbMode, getPool, query } from "../profile/auth.js";
-import { record, scopedDiaryRecord, writeRecord } from "./center-db.js";
+import { record, records, scopedDiaryRecord, writeRecord } from "./center-db.js";
 import { listGrants, listPeople, listShops, hydratePeopleRoster } from "../people/store.js";
 import { hydrateOrgStores } from "../people/org-board.js";
 import { attendanceSnapshotStatus, savedAttendance, syncAttendanceSnapshot } from "./attendance-snapshot.js";
@@ -1301,7 +1301,7 @@ function metricValue(report, id) {
   return Number(item.count) || 0;
 }
 
-export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = () => true, scopes = []) {
+export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = () => true, scopes = [], authorScopes) {
   await readyDiary();
   const from = parseDate(queryInput?.from || todayShanghai());
   const to = parseDate(queryInput?.to || from);
@@ -1312,16 +1312,16 @@ export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = ()
   const authors = new Map(bundle.people.filter((person) => canReadAuthor(person.id)).map((person) => [Number(person.id), person]));
   const personFilter = String(queryInput?.personId || "").trim();
   const shopFilter = String(queryInput?.shopId || "").trim();
+  const selectedAuthors = [...authors.values()].filter(person =>
+    matchesAuthor(person.id) && (!personFilter || String(person.id) === personFilter));
+  const selectedIds = new Set(selectedAuthors.map(person => Number(person.id)));
   const visible = [];
   for (const row of reports.values()) {
     if (row.status !== "已提交" || row.date < from || row.date > to || row.shopKey === PERSONAL) {
       continue;
     }
     const author = authors.get(row.personId);
-    if (!author || !matchesAuthor(author.id)) {
-      continue;
-    }
-    if (personFilter && String(author.id) !== personFilter) {
+    if (!selectedIds.has(row.personId)) {
       continue;
     }
     if (shopFilter && row.shopKey !== shopFilter) {
@@ -1332,26 +1332,44 @@ export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = ()
   }
   visible.sort((a, b) => b.row.date.localeCompare(a.row.date) ||
     a.author.name.localeCompare(b.author.name, "zh") || a.shopName.localeCompare(b.shopName, "zh"));
-  const activeCatalog = await catalogFor(scopes);
-  const activeMetrics = new Set(combinedCatalogFields(activeCatalog.nodes).map(field => field.id));
-  const activeLanes = new Set(combinedCatalogLanes(activeCatalog.nodes).filter(lane => lane.enabled).map(lane => lane.id));
+  const savedCatalogs = new Map((await records(CATALOG_KIND)).map(saved => [saved.scopeId, saved.catalog]));
+  const effectiveCatalog = scopeIds => savedCatalogs.get(scopeIds.find(id => savedCatalogs.has(id))) || catalog;
+  const viewerCatalog = effectiveCatalog(scopes);
+  const submittedAuthors = new Set(visible.map(({ row }) => row.personId));
+  const activeCatalogs = new Set();
+  if (authorScopes) {
+    for (const author of selectedAuthors) {
+      if (author.status === "离职") continue;
+      if (shopFilter && !submittedAuthors.has(Number(author.id)) &&
+          !shopsFor(author.id, to, bundle.shops, bundle.grants).some(shop => String(shop.id) === shopFilter)) continue;
+      activeCatalogs.add(effectiveCatalog(authorScopes(author.id)));
+    }
+  } else {
+    activeCatalogs.add(viewerCatalog);
+  }
+
+  const namedMetrics = new Map();
+  const currentSources = new Set([viewerCatalog, ...activeCatalogs]);
+  for (const source of currentSources) {
+    if (!activeCatalogs.has(source)) continue;
+    const activeLanes = new Set(combinedCatalogLanes(source.nodes).filter(lane => lane.enabled).map(lane => lane.id));
+    for (const field of combinedCatalogFields(source.nodes)) {
+      if (field.enabled && activeLanes.has(field.laneId) && !namedMetrics.has(field.id)) namedMetrics.set(field.id, field);
+    }
+  }
+
+  // Keep retired fields from visible submissions, including reports from a former team.
   const recordedMetrics = new Set(visible.flatMap(({ row }) => Object.entries(row.items || {})
     .filter(([id, item]) => metricValue(row, id) || item.detail || item.spus || item.sku || item.images?.length || item.products?.length || item.actions?.length)
     .map(([id]) => id)));
   const pastScopes = new Set(visible.flatMap(({ row }) => row.catalogScopes || []));
-  pastScopes.delete(activeCatalog.scopeId);
-  const past = await Promise.all([...pastScopes].map(scope => record(CATALOG_KIND + ":" + scope)));
-  const sources = [activeCatalog, catalog, ...past.filter(Boolean).map(saved => saved.catalog)];
-  const namedMetrics = new Map();
-  const combinedMetrics = new Map();
+  const sources = new Set([...currentSources, ...[...pastScopes].map(id => savedCatalogs.get(id)).filter(Boolean), catalog]);
   for (const source of sources) {
-    for (const field of combinedCatalogFields(source.nodes, true)) {
-      if (!combinedMetrics.has(field.id)) combinedMetrics.set(field.id, field);
-    }
+    const fields = new Map(combinedCatalogFields(source.nodes, true).map(field => [field.id, field]));
     for (const node of source.nodes) {
-      if (node.kind !== "metric" || namedMetrics.has(node.id)) continue;
-      const current = source === activeCatalog && node.enabled !== false && activeMetrics.has(node.id) && activeLanes.has(node.parent);
-      if (current || recordedMetrics.has(node.id)) namedMetrics.set(node.id, node);
+      if (node.kind === "metric" && recordedMetrics.has(node.id) && !namedMetrics.has(node.id)) {
+        namedMetrics.set(node.id, fields.get(node.id) || node);
+      }
     }
   }
   const metrics = [...namedMetrics.values()];
@@ -1396,7 +1414,7 @@ export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = ()
       id: node.id,
       name: node.id === "上品" ? "新增商品数" : node.name,
       unit: node.id === "一键低价商品" ? "店次" : node.unit,
-      sectionId: combinedMetrics.get(node.id)?.sectionId,
+      sectionId: node.sectionId,
       total: totals[node.id] || 0
     })),
     rows: visible.map((item) => ({
