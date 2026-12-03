@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { isHrDesk } from "../home/nav-items.js";
 import { runSingleProbe, singleProbeStatus } from "./probe.js";
 import { createShopDayRouter } from "./shop-day-router.js";
-import { marketArchiveStatus, readArchivedMarket, retryMarketArchive, startMarketArchive } from "./market-archive.js";
+import { importVisibleMarketReports, marketArchiveStatus, readArchivedMarket, retryMarketArchive, startMarketArchive } from "./market-archive.js";
 import {
   catalogBody,
   coverageBody,
@@ -100,14 +100,30 @@ boundRouter.get("/market/archive-status", async (req, res) => {
   res.json(await marketArchiveStatus());
 });
 
-boundRouter.post("/market/archive-retry", async (req, res) => {
-  if (!requireAdmin(req, res)) return;
-  let sameOrigin = true;
+function localMarketJson(req) {
+  if (!req.is("application/json") || req.get("sec-fetch-site") === "cross-site") return false;
   try {
     const origin = req.get("origin");
-    if (origin) sameOrigin = new URL(origin).host === req.get("host");
-  } catch { sameOrigin = false; }
-  if (!req.is("application/json") || req.get("sec-fetch-site") === "cross-site" || !sameOrigin) {
+    return !origin || new URL(origin).host === req.get("host");
+  } catch { return false; }
+}
+
+boundRouter.post("/market/archive-import", async (req, res, next) => {
+  if (!requireUser(req, res)) return;
+  const username = String(req.user.username ?? "").toLowerCase();
+  if (username !== "luocheng" && username !== "罗成") {
+    return res.status(403).json({ error: "只有管理员能导入市场报表。" });
+  }
+  if (!localMarketJson(req)) return res.status(403).json({ error: "请从本站提交归档。" });
+  try {
+    const { status, body } = await importVisibleMarketReports(req.body);
+    res.status(status).json(body);
+  } catch (error) { next(error); }
+});
+
+boundRouter.post("/market/archive-retry", async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  if (!localMarketJson(req)) {
     return res.status(403).json({ error: "请从本站提交重试。" });
   }
   const queued = await retryMarketArchive();

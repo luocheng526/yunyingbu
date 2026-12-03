@@ -63,6 +63,20 @@ export function createMarketArchiveStore({ run = query, pool = getPool } = {}) {
       ]);
     },
 
+    async importVisibleReports(owner, entries, savedAt) {
+      await ready();
+      const values = entries.flatMap(({ job, data }) => [
+        owner, job.key, job.args.view, job.args.report, job.args.month ?? "",
+        job.priority, JSON.stringify(job.args), savedAt, JSON.stringify(data)
+      ]);
+      await run("INSERT INTO " + TABLE +
+        " (owner,job_key,view_name,report,report_month,priority,job,status,saved_at,payload) VALUES " +
+        entries.map(() => "(?,?,?,?,?,?,?,'ready',?,?)").join(",") +
+        " ON DUPLICATE KEY UPDATE payload=IF(status='ready',payload,VALUES(payload))," +
+        " saved_at=IF(status='ready',saved_at,VALUES(saved_at)), message=IF(status='ready',message,'')," +
+        " retry_at=IF(status='ready',retry_at,0), status='ready'", values);
+    },
+
     async get(owner, key) {
       await ready();
       const [rows] = await run("SELECT status,saved_at,message,payload FROM " + TABLE + " WHERE owner=? AND job_key=?",
@@ -73,11 +87,12 @@ export function createMarketArchiveStore({ run = query, pool = getPool } = {}) {
         data: row.payload === null ? null : JSON.parse(row.payload) };
     },
 
-    async newest(owner, keys) {
+    async newest(owner, keys, { readyOnly = false } = {}) {
       await ready();
       if (!keys.length) return null;
       const [rows] = await run("SELECT status,saved_at,payload,report_month FROM " + TABLE +
-        " WHERE owner=? AND status IN ('ready','empty') AND job_key IN (" + keys.map(() => "?").join(",") +
+        " WHERE owner=? AND status IN " + (readyOnly ? "('ready')" : "('ready','empty')") +
+        " AND job_key IN (" + keys.map(() => "?").join(",") +
         ") ORDER BY report_month DESC LIMIT 1", [owner, ...keys]);
       const row = rows[0];
       if (!row) return null;

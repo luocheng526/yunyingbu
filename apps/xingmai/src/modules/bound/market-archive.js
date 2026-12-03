@@ -364,6 +364,73 @@ export async function retryMarketArchive() {
   return store.retry(identity.owner);
 }
 
+const CAP_VISIBLE_COLUMNS = [
+  ["gmv", "销售额"], ["gmvGrow", "销售额环比"], ["payCount", "支付人数"], ["unitPrice", "客单价"],
+  ["visitorCount", "访客数"], ["parentGmv", "父行业销售额"], ["parentBuyerCount", "父行业支付人数"],
+  ["parentBuyerShare", "较父行业支付人数占比"]
+];
+const VISIBLE_NUMBER = /^(?:--|[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?[万亿%]?)$/u;
+const visibleValue = value => typeof value === "string" && value.length <= 35 && VISIBLE_NUMBER.test(value);
+const visibleName = value => typeof value === "string" && value.length > 0 && value.length <= 150 &&
+  value === value.trim() && !/[\r\n]/u.test(value);
+
+function visibleImportEntries(input, blocked) {
+  const { month, platform, insight, cap } = input ?? {};
+  if (!archivedMonth(month) || platform !== "TX" ||
+      insight?.source !== "https://hejun.ecbis.cn/workTable/marketInsight" ||
+      cap?.source !== "https://hejun.ecbis.cn/workTable/marketCap" ||
+      !Array.isArray(insight.rows) || !insight.rows.length || insight.rows.length > 100 ||
+      !Array.isArray(cap.rows) || cap.rows.length !== cap.total || !cap.total ||
+      cap.columns?.length !== CAP_VISIBLE_COLUMNS.length ||
+      !CAP_VISIBLE_COLUMNS.every(([,label], i) => cap.columns[i] === label)) return null;
+
+  const distribution = [];
+  const ids = new Set();
+  for (const row of insight.rows) {
+    if (!Array.isArray(row) || row.length !== 6) return null;
+    const [cateId, cateName, gmv, gmvYoy, buyerCount, buyerYoy] = row;
+    if (typeof cateId !== "string" || !ID_RE.test(cateId) || cateId === "0" || ids.has(cateId) ||
+        blocked.has(cateId) || !visibleName(cateName) || excludedCategoryName(cateName) ||
+        ![gmv, gmvYoy, buyerCount, buyerYoy].every(visibleValue)) return null;
+    ids.add(cateId);
+    distribution.push({ cateId, cateName, gmv, gmvYoy, buyerCount, buyerYoy });
+  }
+  if (!ids.has(cap.category)) return null;
+
+  const columnData = [];
+  for (const row of cap.rows) {
+    if (!Array.isArray(row) || row.length !== 3 + CAP_VISIBLE_COLUMNS.length) return null;
+    const [rank, secondName, name, ...metrics] = row;
+    const index = columnData.length + 1;
+    if (rank !== String(index) || ![secondName, name].every(visibleName) ||
+        [secondName, name].some(excludedCategoryName) || !metrics.every(visibleValue)) return null;
+    const values = Object.fromEntries(CAP_VISIBLE_COLUMNS.map(([key], i) => [key, metrics[i]]));
+    columnData.push({ index, secondName, name, ...values });
+  }
+  const roots = distribution.map(({ cateId, cateName }) => ({ cateId, cateName }));
+  const entry = (view, report, data, args = {}) => ({ job: marketArchiveJob({ view, report, platform, ...args }), data });
+  const sourceCapture = { method: "visible-report", precision: "display" };
+  return [
+    entry(INSIGHT, "platforms", [platform]), entry(CAP, "platforms", [platform]),
+    entry(INSIGHT, "categories", roots), entry(CAP, "categories", roots),
+    entry(INSIGHT, "distribution", { rows: distribution, sourceCapture: { ...sourceCapture, url: insight.source } },
+      { month, startMonth: month }),
+    entry(CAP, "cap", { month, total: cap.total, columnData, sourceCapture: { ...sourceCapture, url: cap.source },
+      columnInfo: CAP_VISIBLE_COLUMNS.map(([columnKey, columnName]) => ({ columnKey, columnName })) },
+      { category: cap.category, month })
+  ];
+}
+
+export async function importVisibleMarketReports(input) {
+  const owner = await ownerForRead(await profile());
+  if (!owner || dbMode() !== "mysql") return { status: 409, body: { error: "请先连接旧站以确定数据归属。" } };
+  const excluded = await readExcludedCategories(owner);
+  const entries = visibleImportEntries(input, new Set(excluded.TX || []));
+  if (!entries) return { status: 400, body: { error: "报表范围、类目、页数或指标格式不符。" } };
+  await store.importVisibleReports(owner, entries, Date.now());
+  return { status: 200, body: { ok: true, month: input.month, insightRows: input.insight.rows.length, capRows: input.cap.total } };
+}
+
 export async function readArchivedMarket(input, {
   archive = store, getProfile = profile, getOwner = ownerForRead, database = () => dbMode() === "mysql",
   readExcluded = readExcludedCategories
@@ -373,7 +440,18 @@ export async function readArchivedMarket(input, {
     return { status: 400, body: { error: "归档范围为 2024 年 1 月至 2026 年 11 月。关键词按所选月份读取。" } };
   }
   if (input.report === "latest") {
-    return { status: 200, body: { data: { month: MARKET_ARCHIVE_TO, competeMonth: MARKET_ARCHIVE_TO }, source: "archive" } };
+    const data = { month: MARKET_ARCHIVE_TO, competeMonth: MARKET_ARCHIVE_TO };
+    if (database() && input.view === INSIGHT && !input.rank && ID_RE.test(input.category ?? "0")) {
+      const owner = await getOwner(await getProfile());
+      const scope = { report: "distribution", view: INSIGHT, platform: input.platform, category: input.category };
+      const annual = marketArchiveJob({ ...scope, month: MARKET_ARCHIVE_TO, startMonth: shiftMarketMonth(MARKET_ARCHIVE_TO, -11) });
+      if (owner && annual && (await archive.get(owner, annual.key))?.status !== "ready") {
+        const keys = MARKET_ARCHIVE_MONTHS.map(month => marketArchiveJob({ ...scope, month, startMonth: month }).key);
+        const latest = await archive.newest(owner, keys, { readyOnly: true });
+        if (latest) Object.assign(data, { month: latest.month, duration: "1" });
+      }
+    }
+    return { status: 200, body: { data, source: "archive" } };
   }
   const identity = await getProfile();
   const owner = await getOwner(identity);

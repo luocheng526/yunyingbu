@@ -164,10 +164,11 @@ export function mountMarket(root, { openConnection } = {}) {
       if (cap() && !selected()) return;
       if (!cap() && !selected() && rank) return;
       if (refreshMonth && !cap()) {
-        const latest = await request("latest", {}, job.signal);
+        const latest = await request("latest", rank ? { rank } : {}, job.signal);
         if (!job.current()) return;
         const latestMonth = rank ? latest?.competeMonth ?? latest?.month : latest?.month;
         month = monthPattern.test(latestMonth) ? latestMonth : defaultMonth;
+        if (!rank) duration = latest?.duration === "1" ? "1" : "12";
       }
       const kind = cap() ? "cap" : rank ? "ranking" : "distribution";
       const params = cap() ? (refreshMonth ? {} : { month })
