@@ -1039,7 +1039,7 @@
         const notes=Object.entries(version.notes||{}).filter(([label,text])=>
           String(text||'').trim()||version.composerImages?.some(image=>image.field===label));
         const tasks=version.snapshot?.tasks||[],work=version.snapshot?.work||[];
-        return `<p class="wc-muted">${esc(version.personName)} · ${esc(version.date)} · ${esc(version.teamName)} · 版本 ${esc(version.revision||daily.revision)}</p>
+        return `<div class="wc-daily-detail-meta"><strong>${esc(version.personName)}</strong><time datetime="${esc(version.date)}">${esc(version.date)}</time><span>${esc(version.teamName)}</span><span>版本 ${esc(version.revision||daily.revision)}</span></div>
           ${shops}
           ${notes.map(([label,text])=>`<h3>${esc(label)}</h3><p class="wc-text">${esc(text)}</p>${imageCards(version.composerImages,daily.id,label)}`).join('')}
           ${tasks.length?table(['关联任务','提交时状态','进度'],tasks.map(t=>[link(t.title,'task',t.id),status(t.status),t.progress+'%'])):''}
@@ -1049,27 +1049,36 @@
       const shops=daily.submittedAt&&can('reports')?'<section data-daily-shops aria-live="polite">正在读取店铺日报…</section>':'';
       const history=(daily.history||[]).slice().reverse();
       modal('工作日报',report(daily,shops)+(history.length?`<details><summary>历史版本（${history.length}）</summary>${history.map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));
+      dialog.classList.add('wc-daily-detail');
       if(shops)loadDailyShops(dialog.querySelector('[data-daily-shops]'),daily);
     }
 
     async function loadDailyShops(host,daily) {
       const params=new URLSearchParams({from:daily.date,to:daily.date,personId:daily.personId});
       try {
-        const [summary]=await Promise.all([api('diary/summary?'+params),window.XmWorkLegacy.loadShopDiaryUi()]);
+        const summary=await api('diary/summary?'+params);
         if(!host.isConnected)return;
         const rows=summary.rows.filter(row=>row.day===daily.date&&String(row.personId)===String(daily.personId));
-        host.innerHTML=rows.length?card('当日已交店铺日报',rows.map(row=>
-          `<h3>${esc(row.shopName)}</h3>${window.XmWorkLegacy.shopReportBody(row,summary.metrics,true)}`).join('')):
+        host.innerHTML=rows.length?`<h3>当日已交店铺日报</h3>${rows.map(row=>window.XmWorkLegacy.dailyShopReport(row,summary.metrics)).join('')}`:
           '<p class="wc-muted">当天暂无可查看的已交店铺日报。</p>';
         host.addEventListener('click',async event=>{
           const button=event.target.closest('[data-preview-image]');
           if(!button||button.disabled)return;
           button.disabled=true;
+          button.parentElement.querySelector('[data-diary-image-error]')?.remove();
           try {
-            const image=await api('diary/image?id='+encodeURIComponent(button.dataset.previewImage));
+            const [image]=await Promise.all([api('diary/image?id='+encodeURIComponent(button.dataset.previewImage)),
+              window.XmWorkLegacy.loadShopDiaryUi()]);
             if(host.isConnected&&dialog?.open)window.XmWorkRich.preview(dialog,'data:'+image.mime+';base64,'+image.data,image.name||'截图');
           } catch(error) {
-            if(host.isConnected)notify(error.message,true);
+            if(host.isConnected) {
+              const message=document.createElement('span');
+              message.className='wc-daily-image-error';
+              message.dataset.diaryImageError='';
+              message.setAttribute('role','status');
+              message.textContent=error.message;
+              button.after(message);
+            }
           } finally {button.disabled=false;}
         });
       } catch(error) {

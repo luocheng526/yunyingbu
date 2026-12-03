@@ -1332,7 +1332,7 @@
   })?.focus({ preventScroll: true });
  }
 
- function shopReportBody(report, metrics, compact) {
+ function shopReportFields(report, metrics, compact) {
   function hasContent(item) {
    return item && (Number(item.count) || itemDetailText(item) || summaryCodes(item) || item.images?.length || item.products?.length);
   }
@@ -1345,9 +1345,71 @@
     fields.push({ id: id, name: id, notesOnly: notesOnly.includes(id) });
    }
   }
+  return fields.filter(metric => !compact || hasContent(report.items?.[metric.id]));
+ }
+
+ function dailyProofButton(image, label, inline = false) {
+  return '<button type="button" class="' + (inline ? 'wc-daily-row-action' : 'wc-daily-proof') +
+   '" data-preview-image="' + esc(image.id) + '" aria-label="' + esc(label) + '">' +
+   esc(inline ? "查看截图" : image.name && !/^image\.[a-z]+$/i.test(image.name) ? image.name : label) + '</button>';
+ }
+
+ function dailyShopReport(report, metrics) {
+  const rows = shopReportFields(report, metrics, true).map(metric => {
+   const item = report.items[metric.id];
+   const label = metricLabel(metric);
+   const products = matchingProducts(item);
+   const images = item.images || [];
+   const productProofs = products.map(productProofImages);
+   const photoCount = images.length + productProofs.reduce((total, proofs) => total + proofs.length, 0);
+   const codes = summaryCodes(item).split("、").filter(Boolean);
+   const note = itemDetailText(item);
+   const count = metric.notesOnly || item.count == null ? "—" : Number(item.count);
+   const showDetails = photoCount > 1 || codes.length > 1 || Boolean(note);
+   const cells = '<span class="wc-daily-row-label">' + esc(label) + '</span>' +
+    '<span class="wc-daily-row-count" aria-label="数量 ' + esc(count) + '">' + esc(count) + '</span>' +
+    '<span class="wc-daily-row-code' + (codes.length ? '' : ' is-empty') + '">' +
+    esc(codes[0] || "—") + (codes.length > 1 ? ' <small>+' + (codes.length - 1) + '</small>' : '') + '</span>';
+   if (!showDetails) {
+    const image = images[0] || productProofs.flat()[0];
+    return '<div class="wc-daily-row">' + cells +
+     (image ? '<span class="wc-daily-row-control">' + dailyProofButton(image, "查看" + label + "截图", true) + '</span>' : '') + '</div>';
+   }
+   const itemProofs = images.map((image, index) => dailyProofButton(image, "截图 " + (index + 1))).join("");
+   const productGroups = products.map((product, index) => {
+    const proofs = productProofs[index];
+    if (!proofs.length && codes.length <= 1) return "";
+    return '<div class="wc-daily-proof-group">' + (products.length > 1 ?
+     '<b>' + esc(product.sku || "商品 " + product.position) + '</b>' : '') +
+     proofs.map(image => dailyProofButton(image, image.name || "截图")).join("") + '</div>';
+   }).join("");
+   const moreCodes = codes.length > 1 && !products.length ?
+    '<p class="wc-text">' + esc(codes.join("、")) + '</p>' : '';
+   return '<details class="wc-daily-row-details"><summary class="wc-daily-row">' + cells +
+    '<span class="wc-daily-row-control"><span class="wc-daily-row-action">' +
+    (photoCount ? '截图 ' + photoCount : '查看明细') + '<span class="wc-daily-chevron" aria-hidden="true"></span></span></span></summary>' +
+    '<div class="wc-daily-row-panel">' + (note ? '<p class="wc-text">' + esc(note) + '</p>' : '') +
+    moreCodes + (itemProofs ? '<div class="wc-daily-proof-group">' + itemProofs + '</div>' : '') +
+    productGroups + '</div></details>';
+  });
+  const extras = (report.extra || []).map(choiceName).join("、");
+  const proofs = Object.entries(report.proofs || {}).filter(([, images]) => images?.length);
+  return '<section class="wc-daily-shop"><h4>' + esc(report.shopName) + '</h4>' +
+   (rows.length ? '<div class="wc-daily-row wc-daily-row-head" aria-hidden="true">' +
+    '<span>工作内容</span><span>数量</span><span>SKU / SPU</span><span>明细</span></div>' + rows.join("") :
+    (!extras && !report.notes && !proofs.length ? '<p class="wc-muted wc-daily-shop-empty">暂无填报明细</p>' : '')) +
+   (extras || report.notes || proofs.length ? '<div class="wc-daily-shop-notes">' +
+    (extras ? '<p>其他工作 · ' + esc(extras) + '</p>' : '') +
+    (report.notes ? '<p class="wc-text">备注 · ' + esc(report.notes) + '</p>' : '') +
+    proofs.map(([label, images]) => '<div class="wc-daily-proof-group"><b>' + esc(label) + '</b>' +
+     images.map((image, index) => dailyProofButton(image, "截图 " + (index + 1))).join("") + '</div>').join("") +
+    '</div>' : '') + '</section>';
+ }
+
+ function shopReportBody(report, metrics) {
   return summaryTable(
     ["工作内容", "数量", "SKU / SPU", "明细"],
-    fields.filter(metric => !compact || hasContent(report.items?.[metric.id]))
+    shopReportFields(report, metrics, false)
      .map(function (metric) {
       var item = (report.items && report.items[metric.id]) || {};
       return (
@@ -1387,7 +1449,7 @@
    "　" +
    esc(report.shopName) +
    "</p>" +
-   shopReportBody(report, metrics, false);
+   shopReportBody(report, metrics);
   return (
    '<div class="work-modal"><div class="work-dialog" role="dialog">' +
    uiCard(title, body + uiButton("关闭", "data-summary-close", { variant: "secondary" })) +
@@ -3056,7 +3118,7 @@
     if (root.isConnected) oops(root)(error);
    });
   },
-  shopReportBody: shopReportBody,
+  dailyShopReport: dailyShopReport,
   mountSummary: function (root, summary, sku) {
    state.summary = summary;
    state.summaryDialog = null;
@@ -3137,7 +3199,7 @@
   mount: function(root) {
     var stopped=false, cleanup=null;
     if (!document.getElementById('work-center-css')) {
-      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261203-product-proof-templates';document.head.appendChild(css);
+      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261203-daily-report-layout';document.head.appendChild(css);
     }
     function run(){
       function mount(){if(!stopped){window.XmWorkRich.style();cleanup=window.XmWorkCenter.mount(root);}}
@@ -3148,7 +3210,7 @@
     if(window.XmWorkCenter?.permissionVersion==='catalog-2')run();
     else {
       root.innerHTML='<div style="padding:32px">正在打开工作中心…</div>';
-      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=20261203-daily-shop-detail';script.onload=run;
+      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=20261203-daily-report-layout';script.onload=run;
       script.onerror=function(){if(!stopped)root.innerHTML='<div style="padding:32px">工作中心加载失败，请刷新页面重试。</div>';};
       document.head.appendChild(script);
     }
