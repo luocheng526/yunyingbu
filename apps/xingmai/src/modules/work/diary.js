@@ -223,7 +223,8 @@ async function catalogFor(scopes) {
 
 export async function getCombinedDiaryFields(scopes = []) {
   await readyDiary();
-  return publicCombinedDiaryFields(await catalogFor(scopes));
+  const [source, proofs] = await Promise.all([catalogFor(scopes), productProofTemplate(scopes)]);
+  return { ...publicCombinedDiaryFields(source), ...proofs };
 }
 
 function publicPolicy() {
@@ -315,10 +316,14 @@ async function orgBundle() {
 }
 
 function shopsFor(personId, day, shops, grants) {
+  return shopsForPeople(new Set([Number(personId)]), day, shops, grants);
+}
+
+function shopsForPeople(personIds, day, shops, grants) {
   const byId = new Map(shops.map((shop) => [Number(shop.id), shop]));
   const seen = new Map();
   grants
-    .filter((grant) => Number(grant.personId) === Number(personId) && grantOpen(grant, day))
+    .filter((grant) => personIds.has(Number(grant.personId)) && grantOpen(grant, day))
     .forEach((grant) => {
       expandShop(byId.get(Number(grant.shopId)), shops).forEach((shop) => {
         if (shop.kind === "店铺") {
@@ -327,6 +332,11 @@ function shopsFor(personId, day, shops, grants) {
       });
     });
   return [...seen.values()];
+}
+
+function reportShopsFor(person, date, bundle, scope) {
+  if (scope?.reporterId !== String(person.id)) return shopsFor(person.id, date, bundle.shops, bundle.grants);
+  return shopsForPeople(new Set(scope.memberIds.map(Number)), date, bundle.shops, bundle.grants);
 }
 
 function manages(viewer, target, byId) {
@@ -759,6 +769,57 @@ const PRODUCT_PROOF_FIELDS = new Map([
   ["上品", { main: "商品主图", display: "前端展示" }],
   ["优化", { basic: "基本信息", skuInfo: "SKU信息", main: "主图", detail: "详情图", mainVideo: "主图视频", materials: "商品素材" }]
 ]);
+const PRODUCT_PROOF_TEMPLATE_KIND = "diary-product-proofs";
+const TEMPLATE_PROOF_ID = /^t-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const ADDED_PROOF_ID = /^a-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const PROOF_TITLE_LIMIT = 40;
+
+function defaultProductProofTemplates() {
+  return Object.fromEntries([...PRODUCT_PROOF_FIELDS].map(([metric, fields]) => [
+    metric, Object.entries(fields).map(([id, title]) => ({ id, title, required: true }))
+  ]));
+}
+
+async function productProofTemplate(scopes) {
+  const saved = await scopedDiaryRecord(PRODUCT_PROOF_TEMPLATE_KIND, [...scopes, "default"]);
+  return {
+    productProofTemplates: saved?.templates || defaultProductProofTemplates(),
+    productProofRevision: saved?.revision || 0,
+    productProofSource: saved?.scopeId || ""
+  };
+}
+
+export async function saveProductProofTemplates(input, scopes = []) {
+  const scopeId = scopes[0] || "default";
+  const key = PRODUCT_PROOF_TEMPLATE_KIND + ":" + scopeId;
+  const saved = await record(key);
+  const current = await productProofTemplate(scopes);
+  if (input.productProofRevision !== current.productProofRevision || input.productProofSource !== current.productProofSource) {
+    return fail(409, "商品截图模板已更新，请重新打开设置");
+  }
+  const templates = {};
+  for (const [metric, defaults] of PRODUCT_PROOF_FIELDS) {
+    const slots = input.productProofTemplates?.[metric];
+    if (!Array.isArray(slots)) return fail(400, "请提供新增商品和优化商品的截图模板");
+    const ids = new Set();
+    const titles = new Set();
+    templates[metric] = [];
+    for (const slot of slots) {
+      const id = slot?.id;
+      const title = typeof slot?.title === "string" ? slot.title.trim() : "";
+      if (typeof id !== "string" || (!Object.hasOwn(defaults, id) && !TEMPLATE_PROOF_ID.test(id)) ||
+          ids.has(id) || typeof slot.required !== "boolean") return fail(400, "截图模板项目无效");
+      if (!title || title.length > PROOF_TITLE_LIMIT || titles.has(title)) {
+        return fail(400, "同一模板的截图标题须填写、不能重复，且不超过 40 字");
+      }
+      ids.add(id);
+      titles.add(title);
+      templates[metric].push({ id, title, required: slot.required });
+    }
+  }
+  await writeRecord(PRODUCT_PROOF_TEMPLATE_KIND, key, { scopeId, templates }, saved?.revision || 0);
+  return getCombinedDiaryFields(scopes);
+}
 const ORDER_PASTE_FIELDS = new Set(["即将超时订单", "预警单", "违约单", "处置记录", "信息违规"]);
 const SKU_PHOTO_FIELDS = new Set([
   "评价合并", "差评整改", "评价数", "穿热销数量",
@@ -774,25 +835,48 @@ function standardPhotoMetrics(nodes) {
   return new Set([...diaryPhotoMetrics(nodes), ...combinedCatalogFields(nodes).map(field => field.id)]);
 }
 
-function normalizeDiaryProducts(metricId, source, count, shopKey, knownImages) {
-  const kinds = Object.keys(PRODUCT_PROOF_FIELDS.get(metricId));
+function normalizeDiaryProducts(metricId, source, count, shopKey, knownImages, slots, previous, submitting) {
+  const defaults = PRODUCT_PROOF_FIELDS.get(metricId);
+  const titles = new Map(slots.map(slot => [slot.id, slot.title]));
+  const earlier = new Map((previous || []).map(product => [product.position, product]));
+  const matchedImage = (position, id, proof) => {
+    const image = knownImages.get(String(proof?.id || ""));
+    return image?.shopKey === shopKey && image.fieldKey === `${metricId}:${position}:${id}`
+      ? { id: image.id, name: image.name } : null;
+  };
   const products = new Map();
   for (const product of Array.isArray(source) ? source : []) {
     const position = Number(product?.position);
     if (!Number.isInteger(position) || position < 1 || position > count) continue;
     const entry = { position, sku: String(product.sku ?? "").trim().slice(0, 64) };
-    for (const kind of kinds) {
-      const image = knownImages.get(String(product[kind]?.id || ""));
-      if (image?.shopKey === shopKey && image.fieldKey === `${metricId}:${position}:${kind}`) {
-        entry[kind] = { id: image.id, name: image.name };
-      }
+    const old = earlier.get(position);
+    for (const [kind, fallback] of Object.entries(defaults)) {
+      const image = matchedImage(position, kind, product[kind]);
+      if (!image) continue;
+      const title = old?.[kind]?.id === image.id ? old[kind].title || fallback : titles.get(kind) || fallback;
+      entry[kind] = title === fallback ? image : { ...image, title };
     }
-    if (entry.sku || kinds.some(kind => entry[kind])) products.set(position, entry);
+    const extraProofs = new Map();
+    for (const proof of Array.isArray(product.extraProofs) ? product.extraProofs : []) {
+      const id = proof?.id;
+      if (typeof id !== "string" || extraProofs.has(id)) continue;
+      const extra = ADDED_PROOF_ID.test(id);
+      if (!extra && !TEMPLATE_PROOF_ID.test(id)) continue;
+      const oldProof = old?.extraProofs?.find(slot => slot.id === id);
+      const image = matchedImage(position, id, proof.image);
+      if (!extra && !titles.has(id) && (!image || oldProof?.image?.id !== image.id)) continue;
+      if (!image && (!extra || submitting)) continue;
+      const manualTitle = typeof proof.title === "string" ? proof.title.trim().slice(0, PROOF_TITLE_LIMIT) : "";
+      const title = extra ? manualTitle : oldProof?.image?.id === image?.id ? oldProof.title : titles.get(id);
+      extraProofs.set(id, { id, title, ...(image ? { image } : {}) });
+    }
+    if (extraProofs.size) entry.extraProofs = [...extraProofs.values()];
+    if (entry.sku || entry.extraProofs || Object.keys(defaults).some(kind => entry[kind])) products.set(position, entry);
   }
   return [...products.values()].sort((left, right) => left.position - right.position);
 }
 
-function normalizeReport(input, shopKey, knownImages, previous, standardDetails, effectiveCatalog) {
+function normalizeReport(input, shopKey, knownImages, previous, standardDetails, effectiveCatalog, proofTemplates, submitting) {
   const items = {};
   const nodes = effectiveCatalog.nodes;
   const photoFields = standardDetails ? standardPhotoMetrics(nodes) : new Set(diaryPhotoMetrics(nodes));
@@ -823,7 +907,8 @@ function normalizeReport(input, shopKey, knownImages, previous, standardDetails,
     if (PRODUCT_PROOF_FIELDS.has(id)) {
       const products = Array.isArray(value?.products) ? value.products : previous?.items?.[id]?.products;
       if (Array.isArray(products)) {
-        items[id].products = normalizeDiaryProducts(id, products, items[id].count, shopKey, knownImages);
+        items[id].products = normalizeDiaryProducts(id, products, items[id].count, shopKey, knownImages,
+          proofTemplates[id], previousItems[id]?.products, submitting);
       }
     }
   }
@@ -849,7 +934,7 @@ function normalizeReport(input, shopKey, knownImages, previous, standardDetails,
   };
 }
 
-export async function getDiary(user, queryInput, isAdmin, scopes = []) {
+export async function getDiary(user, queryInput, isAdmin, scopes = [], shopScope = null) {
   await readyDiary();
   const date = parseDate(queryInput?.date || todayShanghai());
   if (!date) {
@@ -862,24 +947,28 @@ export async function getDiary(user, queryInput, isAdmin, scopes = []) {
   }
   const roster = await rosterReader();
   const labels = me ? roster.templateLabels(me, date) : [];
-  const shops = me ? shopsFor(me.id, date, bundle.shops, bundle.grants) : [];
+  const shops = me ? reportShopsFor(me, date, bundle, shopScope) : [];
+  const shopNames = new Map(shops.map(shop => [shop.id, shop.name]));
   const mine = me
     ? [...reports.values()]
-        .filter((row) => row.personId === Number(me.id) && row.date === date)
-        .map((row) => publicReport(row, shops.find((shop) => shop.id === row.shopKey)?.name || "岗位日报"))
+        .filter((row) => row.personId === Number(me.id) && row.date === date &&
+          (!shopScope || row.shopKey === PERSONAL || shopNames.has(row.shopKey)))
+        .map((row) => publicReport(row, shopNames.get(row.shopKey) || "岗位日报"))
     : [];
-  const source = await catalogFor(scopes);
+  const [source, proofs] = await Promise.all([catalogFor(scopes), productProofTemplate(scopes)]);
   return {
     ok: true,
     date,
     today: todayShanghai(),
     catalog: { revision: source.revision, nodes: cloneNodes(source.nodes) },
     catalogSource: source.scopeId || "",
+    ...proofs,
     combinedMetricIds: combinedCatalogFields(source.nodes).map(field => field.id),
     combinedDetailFormat: "standard",
     skuPhotoMetrics: diaryPhotoMetrics(source.nodes),
     sharedLabels: sharedLabels(labels),
     shops,
+    ...(shopScope?.reporterId === String(me?.id) ? { shopScope: { name: shopScope.name, role: shopScope.role } } : {}),
     mine,
     leader: me ? isLeader(me, isAdmin, bundle.people, bundle.shops, bundle.grants, date) : isAdmin,
     integration: publicPolicy().integration
@@ -917,7 +1006,7 @@ function assertDiaryRevision(actual, expected) {
   if (actual !== expected) throw Object.assign(new Error(revisionConflict), { statusCode: 409 });
 }
 
-export async function prepareDiarySave(user, input, isAdmin, combined = false, scopes = []) {
+export async function prepareDiarySave(user, input, isAdmin, combined = false, scopes = [], shopScope = null) {
   await readyDiary();
   const date = parseDate(input?.date);
   if (!date) {
@@ -925,10 +1014,14 @@ export async function prepareDiarySave(user, input, isAdmin, combined = false, s
   }
   const status = input?.status === "已提交" ? "已提交" : "草稿";
   const standardDetails = combined && input.detailFormat === "standard";
-  const source = await catalogFor(scopes);
+  const [source, proofs] = await Promise.all([catalogFor(scopes), productProofTemplate(scopes)]);
   if (combined && input.catalogRevision !== undefined &&
       (Number(input.catalogRevision) !== source.revision || input.catalogSource !== (source.scopeId || ""))) {
     return fail(409, "店铺日报设置已更新，请重新打开日报后填写");
+  }
+  if (combined && input.productProofRevision !== undefined &&
+      (input.productProofRevision !== proofs.productProofRevision || input.productProofSource !== proofs.productProofSource)) {
+    return fail(409, "商品截图模板已更新，请重新打开日报后填写");
   }
   const bundle = await orgBundle();
   const me = bundle.people.find((person) => namesMatch(user, person));
@@ -938,7 +1031,7 @@ export async function prepareDiarySave(user, input, isAdmin, combined = false, s
   if (isAdmin && input?.personId && Number(input.personId) !== Number(me.id)) {
     return fail(403, "只能填自己的店铺日报");
   }
-  const allowed = new Map(shopsFor(me.id, date, bundle.shops, bundle.grants).map((shop) => [shop.id, shop]));
+  const allowed = new Map(reportShopsFor(me, date, bundle, shopScope).map((shop) => [shop.id, shop]));
   const incoming = Array.isArray(input?.reports) ? input.reports : [];
   if (combined && (!Array.isArray(input.reports) || !Array.isArray(input.removed))) {
     return fail(400, "店铺日报数据格式有误");
@@ -965,13 +1058,14 @@ export async function prepareDiarySave(user, input, isAdmin, combined = false, s
     if ((current?.revision || 0) !== revision) {
       return fail(409, revisionConflict);
     }
-    const payload = normalizeReport(item, shopKey, knownImages, current, standardDetails, source);
+    const payload = normalizeReport(item, shopKey, knownImages, current, standardDetails, source,
+      proofs.productProofTemplates, status === "已提交");
     const late = payload.items["即将超时订单"];
     if (status === "已提交" && late && late.count > 0 && !String(late.detail || "").trim()) {
       return fail(400, `${allowed.get(shopKey).name}：请填写即将超时订单的原因`);
     }
     if (combined && status === "已提交") {
-      for (const [metricId, fields] of PRODUCT_PROOF_FIELDS) {
+      for (const [metricId, fields] of Object.entries(proofs.productProofTemplates)) {
         const item = payload.items[metricId];
         if (!item?.count) continue;
         const products = item.products || [];
@@ -981,7 +1075,9 @@ export async function prepareDiarySave(user, input, isAdmin, combined = false, s
             isDeepStrictEqual(products, previous.products || [])) continue;
         for (let position = 1; position <= item.count; position++) {
           const record = products[position - 1]?.position === position ? products[position - 1] : {};
-          const missing = Object.entries(fields).filter(([kind]) => !record[kind]).map(([, label]) => label);
+          const missing = fields.filter(slot => slot.required && !record[slot.id] &&
+            !record.extraProofs?.some(proof => proof.id === slot.id && proof.image)).map(slot => slot.title);
+          if (record.extraProofs?.some(proof => proof.image && !proof.title)) missing.push("补充截图标题");
           if (!record.sku) missing.unshift("第一个 SKU");
           if (!missing.length) continue;
           const label = metricId === "上品" ? "新增商品" : "优化商品";
@@ -1084,7 +1180,7 @@ function imageId() {
   return `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export async function saveDiaryImage(user, input, scopes = []) {
+export async function saveDiaryImage(user, input, scopes = [], shopScope = null) {
   await readyDiary();
   const date = parseDate(input?.date);
   if (!date) {
@@ -1096,7 +1192,7 @@ export async function saveDiaryImage(user, input, scopes = []) {
     return fail(400, "对不上组织中心的人");
   }
   const shopKey = String(input?.shopId || "").trim();
-  const allowed = shopsFor(me.id, date, bundle.shops, bundle.grants);
+  const allowed = reportShopsFor(me, date, bundle, shopScope);
   if (!allowed.some((shop) => shop.id === shopKey)) {
     return fail(400, "这家店不在你的责权里");
   }
@@ -1115,9 +1211,13 @@ export async function saveDiaryImage(user, input, scopes = []) {
     return fail(400, "截图不能为空，每张最大 3 MB");
   }
   const fieldKey = String(input?.fieldKey || "").slice(0, 64);
-  const [productMetric, position, kind, extra] = fieldKey.split(":");
+  const [productMetric, position, kind, ...extra] = fieldKey.split(":");
   const proofFields = PRODUCT_PROOF_FIELDS.get(productMetric);
-  const isProductProof = proofFields && !extra && /^[1-9]\d{0,5}$/.test(position) && Object.hasOwn(proofFields, kind);
+  const isProductProof = proofFields && extra.length === 0 && /^[1-9]\d{0,5}$/.test(position) &&
+    (Object.hasOwn(proofFields, kind) || ADDED_PROOF_ID.test(kind) ||
+      (TEMPLATE_PROOF_ID.test(kind) && (await productProofTemplate(scopes)).productProofTemplates[productMetric]
+        .some(slot => slot.id === kind)));
+  if (proofFields && position && !isProductProof) return fail(409, "截图项目已更新，请重新打开日报后粘贴");
   const isOrderPaste = productMetric === "订单" && ORDER_PASTE_FIELDS.has(position) && kind === undefined;
   const source = await catalogFor(scopes);
   const isSkuPhoto = productMetric === "通版" && standardPhotoMetrics(source.nodes).has(position) && kind === undefined;
@@ -1164,7 +1264,8 @@ export async function readDiaryImage(id, viewerId, canReadAuthor) {
     const hasImage = (items = []) => items.some((item) => item?.id === image.id);
     const referenced = report?.status === "已提交" &&
       (Object.values(report.proofs || {}).some(hasImage) || Object.values(report.items || {}).some((item) =>
-        hasImage(item.images) || (item.products || []).some((product) => hasImage(Object.values(product)))));
+        hasImage(item.images) || (item.products || []).some((product) =>
+          hasImage(Object.values(product)) || (product.extraProofs || []).some(proof => proof.image?.id === image.id))));
     if (!canReadAuthor(image.personId) || !referenced) return fail(403, "不能查看这张截图");
   }
   if (!image.loaded && dbMode() === "mysql") {

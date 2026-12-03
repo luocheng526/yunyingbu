@@ -24,6 +24,25 @@ function reportingRank(person){
   const rank=ORG_REPORTING_LINE.findIndex(([,post])=>role===post);
   return rank<0?ORG_REPORTING_LINE.length:rank;
 }
+
+function reportingLeaders(person, byId, activeByName) {
+  const ancestors = person.ancestorIds.map(id => byId.get(id));
+  const isManager = candidate => candidate.role === '经理';
+  const isSupervisor = candidate => candidate.role === '主管';
+  const isReserve = candidate => candidate.orgRole === '储备';
+  const assigned = (field, matches) => {
+    const candidate = activeByName.get(person[field]);
+    return candidate && candidate.id !== person.id && matches(candidate) ? candidate : null;
+  };
+  const within = (candidate, leader) => !leader || candidate.ancestorIds.includes(leader.id);
+  const explicitManager = assigned('lineManager', isManager);
+  const supervisor = assigned('supervisor', isSupervisor) ||
+    ancestors.find(candidate => isSupervisor(candidate) && within(candidate, explicitManager));
+  const reserve = assigned('reserve', isReserve) ||
+    ancestors.find(candidate => isReserve(candidate) && within(candidate, supervisor || explicitManager));
+  return { reserve, supervisor, manager: explicitManager || ancestors.find(isManager) };
+}
+
 export async function organizationContext(){
   const [bundle,config]=await Promise.all([loadOrg(),settings()]);
   const listed=await orgPeople(bundle);
@@ -49,21 +68,26 @@ export async function organizationContext(){
     const ancestors=[];let next=byId.get(p.parentId);const seen=new Set([p.id]);
     while(next&&!seen.has(next.id)){seen.add(next.id);ancestors.push(next);next=byId.get(next.parentId);}
     p.ancestorIds=ancestors.map(a=>a.id);p.scopeIds=ancestors.filter(a=>['总监','经理','主管'].includes(a.role)).map(a=>a.id);p.managerIds=ancestors.filter(a=>a.role==='经理').map(a=>a.id);
-    const isLead=a=>ORG_REPORTING_LINE[ranks.get(a.id)]?.[1]==='主管';
-    const lead=isLead(p)?p:ancestors.find(isLead),manager=p.role==='经理'?p:ancestors.find(a=>a.role==='经理');
-    p.supervisorId=lead?.id||'';p.teamLeaderId=lead?.id||manager?.id||'';p.teamKind=lead?'主管团队':manager?'经理直属团队':'部门';
+  }
+  for(const p of people){
+    const lineage=reportingLeaders(p,byId,activeByName);
+    const lead=p.role==='主管'||p.orgRole==='储备'?p:lineage.reserve||lineage.supervisor;
+    const manager=p.role==='经理'?p:lineage.manager;
+    p.supervisorId=(p.role==='主管'?p:lineage.supervisor)?.id||'';
+    p.teamLeaderId=lead?.id||manager?.id||'';
+    p.teamKind=lead?(lead.orgRole==='储备'?'储备团队':'主管团队'):manager?'经理直属团队':'部门';
     p.teamId=p.role==='总监'?'':lead?'team-'+lead.id:manager?'manager-'+manager.id:'department:'+encodeURIComponent(p.board+':'+p.department);
     p.teamName=p.role==='总监'?'公司管理':lead?lead.name+'团队':manager?manager.name+'直属团队':p.department;
   }
-  return {people,active:people.filter(p=>p.status!=='离职'),byId,config,bundle};
+  return {people,active:people.filter(p=>p.status!=='离职'),byId,activeByName,config,bundle};
 }
 export async function access(user){
-  const [{people,active,byId,config,bundle},matched]=await Promise.all([organizationContext(),matchPerson(user)]);
+  const [{people,active,byId,activeByName,config,bundle},matched]=await Promise.all([organizationContext(),matchPerson(user)]);
   const login=String(user?.username||'').trim(),exact=people.filter(p=>p.username===login),candidates=exact.length?exact:people.filter(p=>p.name===login);
   const legacyOwner=['罗成','luocheng'].includes(login)&&matched&&[matched.username,matched.name,matched.employeeNo].some(v=>['罗成','luocheng','XM001'].includes(v));
   const me=candidates.length===1?candidates[0]:legacyOwner?byId.get(String(matched.id)):null;
   if(!me||me.status==='离职')fault('当前账号未关联在职员工，请先核对组织中心',403);
-  const ctx={me,people,active,byId,config,bundle,permissions:permissionsFor(user,"work"),director:me.role==='总监',manager:me.role==='经理',management:['总监','经理','主管'].includes(me.role)};
+  const ctx={me,people,active,byId,activeByName,config,bundle,permissions:permissionsFor(user,"work"),director:me.role==='总监',manager:me.role==='经理',management:['总监','经理','主管'].includes(me.role)};
   ctx.canManageSeniorReportTemplates=ctx.director&&isWorkAdmin({username:login});
   ctx.visiblePeople=active.filter(p=>canSeePerson(ctx,p));ctx.boards=ORG_BOARDS.filter(b=>ctx.director||ctx.visiblePeople.some(p=>p.board===b.code));return ctx;
 }
@@ -76,6 +100,18 @@ export function reportTemplateRoles(ctx){
 }
 export function diarySettingsScopes(person){
   return !person||person.role==='总监' ? [] : [person.id,...(person.ancestorIds||[])];
+}
+export function diaryShopScope(ctx) {
+  const person = ctx.me;
+  if (!['运营', '运营助理'].includes(person.role)) return null;
+  const { reserve, supervisor, manager } = reportingLeaders(person, ctx.byId, ctx.activeByName);
+  const owner = reserve || supervisor || manager;
+  if (!owner) return null;
+  const level = reserve ? 'reserve' : supervisor ? 'supervisor' : 'manager';
+  const members = ctx.active.filter(candidate =>
+    reportingLeaders(candidate, ctx.byId, ctx.activeByName)[level]?.id === owner.id);
+  return { reporterId: person.id, memberIds: [owner.id, ...members.map(candidate => candidate.id)],
+    name: owner.name, role: reserve ? '储备' : owner.role };
 }
 export function diarySettingsOwner(ctx, teamId, right='enter'){
   if(teamId===undefined||teamId==='')return ctx.me;

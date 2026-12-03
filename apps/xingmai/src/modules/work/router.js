@@ -20,7 +20,7 @@ import { dingUserOf, popupTo, saveNotifyWebhook } from "./dingtalk.js";
 import { actTask, listTasks, publishTask, readTaskFile, taskContext, taskCounts } from "./tasks.js";
 import { isImage } from "./rich-content.js";
 import { centerRouter } from './center.js';
-import { access, canSeeShopDiaryAuthor, diaryReportTemplate, diarySettingsScopes } from './center-access.js';
+import { access, canSeeShopDiaryAuthor, diaryReportTemplate, diarySettingsScopes, diaryShopScope } from './center-access.js';
 import { startWorkReminders } from './reminders.js';
 
 export const workRouter = Router();
@@ -179,7 +179,7 @@ workRouter.get(
   wrap(async (req, res) => {
     const ctx = req.query?.format === "combined" ? await access(req.user) : null;
     const [result, template] = await Promise.all([
-      getDiary(req.user, req.query || {}, isWorkAdmin(req.user), diarySettingsScopes(ctx?.me)),
+      getDiary(req.user, req.query || {}, isWorkAdmin(req.user), diarySettingsScopes(ctx?.me), ctx && diaryShopScope(ctx)),
       ctx ? diaryReportTemplate(ctx.me) : null
     ]);
     if (ctx && result.ok) {
@@ -218,7 +218,7 @@ workRouter.post(
       };
     }
     const ctx = input.format === "combined" ? await access(req.user) : null;
-    sendResult(res, await saveDiaryImage(req.user, input, diarySettingsScopes(ctx?.me)));
+    sendResult(res, await saveDiaryImage(req.user, input, diarySettingsScopes(ctx?.me), ctx && diaryShopScope(ctx)));
   })
 );
 

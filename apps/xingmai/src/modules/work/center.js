@@ -3,11 +3,11 @@ import { permissionsFor } from '../people/feature-policy.js';
 import { saveComposerImages, containsComposerImage, DAILY_IMAGE_LIMIT } from './composer-images.js';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
+import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, diaryShopScope, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
 import { visibleTasks } from './tasks.js';
 import { records, record, scopedDiaryRecord, writeRecord, fault, copy, stamp, day, validDay } from './center-db.js';
 import { eligibility } from './center-reporting.js';
-import { diarySummary, getCombinedDiaryFields, prepareDiarySave, saveCombinedDiaryFields } from './diary.js';
+import { diarySummary, getCombinedDiaryFields, prepareDiarySave, saveCombinedDiaryFields, saveProductProofTemplates } from './diary.js';
 import { isWorkAdmin } from './store.js';
 import { reminderStatus } from './reminders.js';
 import { exportWorkCenter } from './center-export.js';
@@ -161,12 +161,13 @@ export async function centerData(user,query={}) {
     ...visibleDaily.filter(r=>r.submittedAt&&(!query.person||r.personId===query.person)).map(r=>({at:r.submittedAt,action:'提交日报',title:r.date+' 日报',actor:r.personName}))].sort((a,b)=>time(b.at)-time(a.at));
   const trend=[];for(let d=new Date(from+'T00:00:00Z');day(d)<=to;d=new Date(d.getTime()+86400000)) {const date=d.toISOString().slice(0,10);trend.push({date,created:tasks.filter(t=>within(t.created_at,date,date)).length,completed:tasks.filter(t=>within(t.completed_at,date,date)).length});}
   const departments=ctx.boards.filter(b=>!query.board||b.code===query.board).map(b=>{const members=people.filter(p=>p.board===b.code),boardTasks=tasks.filter(t=>(t.board||ctx.byId.get(t.assignee)?.board)===b.code);return {id:b.code,name:b.name,members:members.length,metrics:stats(boardTasks,from,to),reported:members.filter(p=>p.required&&['已提交','迟交'].includes(p.reportStatus)).length,should:members.filter(p=>p.required).length};});
-  const managers=ctx.visiblePeople.filter(p=>p.role==='经理').map(p=>{const managedPeople=people.filter(m=>m.id===p.id||m.ancestorIds.includes(p.id)),ownTasks=tasks.filter(t=>t.assignee===p.id||(t.scope_ids?t.scope_ids.includes(p.id):managedPeople.some(m=>m.teamId===t.team_id)));return {id:p.id,name:p.name,members:managedPeople.length,teams:managedPeople.filter(m=>m.role==='主管').length,metrics:stats(ownTasks,from,to),published:tasks.filter(t=>t.publisher===p.id).length,directorPublished:ownTasks.filter(t=>t.publisher_role==='总监').length};});
+  const managers=ctx.visiblePeople.filter(p=>p.role==='经理').map(p=>{const managedPeople=people.filter(m=>m.id===p.id||m.ancestorIds.includes(p.id)),ownTasks=tasks.filter(t=>t.assignee===p.id||(t.scope_ids?t.scope_ids.includes(p.id):managedPeople.some(m=>m.teamId===t.team_id)));return {id:p.id,name:p.name,members:managedPeople.length,teams:managedPeople.filter(m=>m.role==='主管'||m.orgRole==='储备').length,metrics:stats(ownTasks,from,to),published:tasks.filter(t=>t.publisher===p.id).length,directorPublished:ownTasks.filter(t=>t.publisher_role==='总监').length};});
   const options={roles:WORK_ROLES,boards:ctx.boards.map(b=>({id:b.code,name:b.name})),departments:[...new Set(reportPeople.map(p=>p.department).filter(Boolean))],
     people:reportPeople.map(p=>({id:p.id,name:p.name,role:p.role,orgRole:p.orgRole,teamId:p.teamId,teamName:p.teamName,parentId:p.parentId,board:p.board,department:p.department})),
     assignees:ctx.active.filter(p=>canAssign(ctx,p)).map(p=>({id:p.id,name:p.name,role:p.role,teamId:p.teamId,teamName:p.teamName,supervisorId:p.supervisorId,shops:p.visibleShops,reviewerIds:allowedReviewers(ctx,p).map(r=>r.id)})),
     reviewers:reviewerOptions(ctx).map(p=>({id:p.id,name:p.name})),shops:ctx.bundle.shops.filter(s=>s.kind!=='店群'&&(ctx.director||ctx.visiblePeople.some(p=>p.visibleShops.includes(s.name)))).map(s=>({id:String(s.id),name:s.name}))};
   const canManage=canUseWorkSettings(ctx);
+  const canManageProductProofTemplates=canEditProductProofTemplatesFor(ctx);
   const reportFields=diaryTemplate?.reportFields||ctx.config.reportFields;
   const teamTemplateHistory=diaryTemplate?.scopeId===diaryOwner.id
     ? (diaryTemplate.history||[]).map(entry=>({...entry,recordId:DIARY_TEMPLATE_KIND+':'+diaryOwner.id}))
@@ -182,7 +183,7 @@ export async function centerData(user,query={}) {
     reportTemplateSource:diaryTemplate?.scopeId||'',diarySettingsScope:diaryOwner.role==='总监'?'全公司默认':diaryOwner.name+'及下属',
     diarySettingsTeamId:diaryOwner.id===ctx.me.id?'':diaryOwner.id,
     diarySettingsTeams:ctx.director&&canManage?ctx.active.filter(p=>p.role==='经理').map(({id,name})=>({id,name})):[],
-    canManage,legacyAdmin:canManage&&isWorkAdmin(user),canViewManagement:ctx.management&&ctx.permissions.can("management"),canPublish:options.assignees.length>0&&ctx.permissions.can("publish","edit")};
+    canManage,canManageProductProofTemplates,legacyAdmin:canManage&&isWorkAdmin(user),canViewManagement:ctx.management&&ctx.permissions.can("management"),canPublish:options.assignees.length>0&&ctx.permissions.can("publish","edit")};
   const summary=['overview','people','management','statistics','export'].some(f=>policy.can(f));
   if(!summary&&!policy.can('tasks')&&!policy.can('acceptance')&&!policy.can('reports')){result.tasks=[];result.publishedTasks=[];result.alerts=[];result.timeline=[];}
   if(!summary&&!policy.can('reports')){result.dailies=[];result.currentDaily=null;result.draft={tasks:[],work:[]};}
@@ -209,7 +210,7 @@ export async function saveDaily(user,input) {
       ...input.shopDiary,
       date,
       status: submit ? '已提交' : '草稿'
-    }, false, true, diarySettingsScopes(ctx.me));
+    }, false, true, diarySettingsScopes(ctx.me), diaryShopScope(ctx));
     if (!shopChanges.ok) fault(shopChanges.error, shopChanges.statusCode);
   }
   const notes={};for(const [k,v]of Object.entries(input.notes||{}).slice(0,30))notes[clean(k,80)]=clean(v);
@@ -368,21 +369,32 @@ centerRouter.post('/daily',wrap(async req=>({ok:true,record:await saveDaily(req.
 centerRouter.post('/work',wrap(async req=>({ok:true,record:await saveWork(req.user,req.body||{})})));
 centerRouter.post('/issue',wrap(async req=>({ok:true,record:await saveIssue(req.user,req.body||{})})));
 centerRouter.put('/settings',wrap(async req=>({ok:true,record:await saveSettings(req.user,req.body||{})})));
+function canEditProductProofTemplatesFor(ctx) {
+  return (ctx.manager && ['沈子晗','韩梦凯'].includes(ctx.me.name)) ||
+    ((ctx.director || ctx.manager) && canUseWorkSettings(ctx,'edit'));
+}
+
 centerRouter.route('/settings/diary-fields')
   .get(wrap(async (req,res)=>{
     const ctx=await access(req.user);
-    if(!canUseWorkSettings(ctx))fault('组织中心未授予工作设置进入权限',403);
+    const canViewDiaryFields=canUseWorkSettings(ctx);
+    const canEditProductProofTemplates=canEditProductProofTemplatesFor(ctx);
+    if(!canViewDiaryFields&&!canEditProductProofTemplates)fault('组织中心未授予工作设置进入权限',403);
     const owner=diarySettingsOwner(ctx,req.query.diaryTeamId);
     res.set('Cache-Control','private, no-store');
-    return getCombinedDiaryFields(diarySettingsScopes(owner));
+    return {...await getCombinedDiaryFields(diarySettingsScopes(owner)),canViewDiaryFields,canEditProductProofTemplates};
   }))
   .put(wrap(async req=>{
     const ctx=await access(req.user);
-    if(!canUseWorkSettings(ctx,'edit'))fault('组织中心未授予工作设置编辑权限',403);
+    const proofEdit=Object.hasOwn(req.body||{},'productProofTemplates');
+    const canEditProductProofTemplates=canEditProductProofTemplatesFor(ctx);
+    if(proofEdit&&!canEditProductProofTemplates)fault('只有总监和经理可维护所属团队的截图模板',403);
+    if(!proofEdit&&!canUseWorkSettings(ctx,'edit'))fault('组织中心未授予工作设置编辑权限',403);
     const owner=diarySettingsOwner(ctx,req.query.diaryTeamId,'edit');
-    const result=await saveCombinedDiaryFields(req.body,diarySettingsScopes(owner));
+    const scopes=diarySettingsScopes(owner);
+    const result=proofEdit ? await saveProductProofTemplates(req.body,scopes) : await saveCombinedDiaryFields(req.body,scopes);
     if(!result.ok)fault(result.error,result.statusCode);
-    return result;
+    return {...result,canViewDiaryFields:canUseWorkSettings(ctx),canEditProductProofTemplates};
   }));
 centerRouter.post('/notices/read',wrap(async req=>{
   const ctx=await access(req.user);const id=clean(req.body.id,120),old=await record(id);

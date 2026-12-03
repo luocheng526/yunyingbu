@@ -60,7 +60,7 @@
     function actionAllowed(action,id,kind){
       if(isAssistant()&&(action==='publish'||action==='acceptance'||(['tab','taskView'].includes(action)&&id==='acceptance')))return false;
       if(action==='legacy')return can(id==='diarySettings'?'legacyDiary':'legacySettings');
-      if(action==='shopDiarySettings')return can('settings');
+      if(action==='shopDiarySettings'||(action==='tab'&&id==='settings'))return can('settings')||Boolean(data.canManageProductProofTemplates);
       if(action==='diaryAttendanceSettings')return Boolean(data.legacyAdmin)&&can('legacyDiary');
       if(action==='taskAction'){const execution=['start','progress','submit'].includes(kind);if(isAssistant()&&!execution)return false;const f=execution?'execute':['approve','return','review'].includes(kind)?'acceptance':kind==='confirmTeam'?'settings':'publish';return can(f,'edit');}
       if(action==='assistantTasks')return isAssistant()&&can('tasks');
@@ -562,7 +562,7 @@
       ]);
       const managementHeaders=[...teamHeaders,...(!hasExecutionTable?['逾期']:[]),'问题 / 已解决','问题解决率','培养记录','管理日结'];
       return `
-        ${dashboardCard('经理管理范围',table(['经理','管理人数','主管团队','本人发布','总监直派','已验收完成','待验收','逾期'],managers,true))}
+        ${dashboardCard('经理管理范围',table(['经理','管理人数','主管 / 储备团队','本人发布','总监直派','已验收完成','待验收','逾期'],managers,true))}
         ${dashboardCard('团队管理情况',`<p class="wc-dash-table-note">实际发布人和团队归属分别记录，上级直派不会计入下级主动发布。</p>${table(managementHeaders,teamRows,true)}`)}
         ${dashboardCard('管理范围内的问题',issueTable(data.issues),btn('登记问题','newIssue'))}
         ${dashboardCard('管理人员日结',dailyTable(data.dailies.filter(r=>['经理','主管'].includes(r.role))))}
@@ -768,6 +768,9 @@
         data.diarySettingsScope,teamId,view.querySelector('[name="shopDiarySettingsTeam"]'));
     }
     function settingsPage(){
+      if(!data.canManage)return card('店铺日报设置',
+        '<p class="wc-muted">维护自己团队在填报日报时使用的商品截图模板。</p>',
+        btn('打开店铺日报设置','shopDiarySettings'));
       const s=data.settings;
       const sections=[
         ['policy','日报与提醒规则',reportPolicySettings(s)],
@@ -790,7 +793,7 @@
     function name(id){return data.options.people.find(p=>p.id===String(id))?.name||data.options.assignees.find(p=>p.id===String(id))?.name||String(id||'—');}
     function paint({keepDialog=false}={}){
       const tabs=(data.tabs||[])
-        .filter(t=>!hiddenTabs.has(t.tab)&&can(t.id.slice(5))&&(t.tab!=='settings'||data.canManage)&&(!isAssistant()||t.tab!=='acceptance'))
+        .filter(t=>!hiddenTabs.has(t.tab)&&(t.tab==='settings'?data.canManage||data.canManageProductProofTemplates:can(t.id.slice(5)))&&(!isAssistant()||t.tab!=='acceptance'))
         .map(t=>t.tab==='acceptance'?['tasks','任务管理']:t.tab==='tasks'&&isAssistant()?['tasks','我的任务']:[t.tab,t.name])
         .filter(([id],index,rows)=>rows.findIndex(([key])=>key===id)===index);
       if(dashboardAvailable())tabs.unshift(['overview','工作总览']);

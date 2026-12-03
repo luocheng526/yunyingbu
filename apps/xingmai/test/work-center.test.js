@@ -158,6 +158,206 @@ test('unified daily drafts preserve edits to previously submitted shop reports',
   assert.equal((await getDiary(user, { date }, false)).mine[0].items['评价数'].count, 3);
 });
 
+test('operators and assistants report on the stores of their nearest team leader', async () => {
+  const people = new Map();
+  for (const [name, role, reporting] of [
+    ['填报经理甲', '经理', {}],
+    ['填报经理乙', '经理', {}],
+    ['直属储备', '储备', { lineManager: '填报经理甲' }],
+    ['填报主管', '主管', { lineManager: '填报经理甲' }],
+    ['储备组运营', '运营', { reserve: '直属储备' }],
+    ['储备组助理', '助理', { operator: '储备组运营' }],
+    ['主管组运营', '运营', { supervisor: '填报主管' }],
+    ['指定主管组助理', '助理', { operator: '储备组运营', supervisor: '填报主管' }],
+    ['经理直属运营', '运营', { lineManager: '填报经理乙' }],
+    ['经理直属助理', '助理', { operator: '经理直属运营' }]
+  ]) {
+    const result = await createPerson({ name, username: name, role, ...reporting });
+    assert.ok(result.ok, result.error);
+    people.set(name, result.person);
+  }
+  const shops = new Map();
+  for (const [name, owner, endOn] of [
+    ['储备领管店', '直属储备'],
+    ['储备员工店', '储备组运营'],
+    ['主管领管店', '填报主管'],
+    ['主管员工店', '主管组运营'],
+    ['直属经理店', '填报经理乙'],
+    ['直属员工店', '经理直属运营'],
+    ['同经理未进组店', '填报经理甲'],
+    ['过期店', '直属储备', '2000-01-01']
+  ]) {
+    const result = await createShop({ name });
+    assert.ok(result.ok, result.error);
+    const person = people.get(owner);
+    const grant = await createGrant({ personId: person.id, shopId: result.shop.id, role: person.role, endOn });
+    assert.ok(grant.ok, grant.error);
+    shops.set(name, String(result.shop.id));
+  }
+  resetOrgMemo();
+  const date = today();
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { username: decodeURIComponent(req.get('x-test-user')) };
+    next();
+  });
+  app.use('/api/work', workRouter);
+  const server = await new Promise(resolve => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  async function request(username, path, data) {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/work/' + path, {
+      method: data ? 'POST' : 'GET',
+      headers: { 'x-test-user': encodeURIComponent(username), 'Content-Type': 'application/json' },
+      body: data ? JSON.stringify(data) : undefined
+    });
+    return { status: response.status, body: await response.json() };
+  }
+  const diaryPath = 'diary?format=combined&date=' + date;
+  try {
+    for (const [reporters, name, role, expectedShops] of [
+      [['储备组运营', '储备组助理'], '直属储备', '储备', ['储备领管店', '储备员工店']],
+      [['主管组运营', '指定主管组助理'], '填报主管', '主管', ['主管领管店', '主管员工店']],
+      [['经理直属运营', '经理直属助理'], '填报经理乙', '经理', ['直属经理店', '直属员工店']]
+    ]) {
+      for (const reporter of reporters) {
+        const report = await request(reporter, diaryPath);
+        assert.equal(report.status, 200, report.body.error);
+        assert.deepEqual(report.body.shopScope, { name, role });
+        assert.deepEqual(report.body.shops.map(shop => shop.id).sort(), expectedShops.map(name => shops.get(name)).sort());
+      }
+    }
+    const manager = await centerData({ username: '填报经理甲' });
+    const reserveTeamId = 'team-' + people.get('直属储备').id;
+    const reserveTeam = manager.teams.find(team => team.id === reserveTeamId);
+    assert.equal(reserveTeam.kind, '储备团队');
+    assert.equal(reserveTeam.name, '直属储备团队');
+    assert.equal(reserveTeam.members, 3);
+    assert.equal(manager.managers.find(row => row.name === '填报经理甲').teams, 2);
+    for (const username of ['直属储备', '储备组运营', '储备组助理']) {
+      assert.equal((await access({ username })).me.teamId, reserveTeamId);
+    }
+    assert.equal((await access({ username: '指定主管组助理' })).me.teamId, 'team-' + people.get('填报主管').id);
+
+    const username = '储备组助理';
+    const { body: diary } = await request(username, diaryPath);
+    const shopId = shops.get('储备领管店');
+    const otherShopId = shops.get('主管领管店');
+    const imageInput = { date, shopId, format: 'combined', fieldKey: '通版:评价数', mime: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' };
+    assert.equal((await request(username, 'diary/image', { ...imageInput, shopId: otherShopId })).status, 400);
+    const upload = await request(username, 'diary/image', imageInput);
+    assert.equal(upload.status, 200, upload.body.error);
+    const submit = { date, submit: true, shopDiary: {
+      detailFormat: diary.combinedDetailFormat, catalogRevision: diary.catalog.revision, catalogSource: diary.catalogSource,
+      productProofRevision: diary.productProofRevision, productProofSource: diary.productProofSource,
+      reports: [{ shopId: otherShopId, revision: 0, items: {} }], removed: []
+    } };
+    assert.equal((await request(username, 'center/daily', submit)).status, 400);
+    submit.shopDiary.reports[0].shopId = shopId;
+    const submission = await request(username, 'center/daily', submit);
+    assert.equal(submission.status, 200, submission.body.error);
+    assert.equal((await request(username, diaryPath)).body.mine[0].shopId, shopId);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('team product screenshot templates and personal additions stay scoped through submission', async () => {
+  await patchPerson(11,{lineManager:'韩梦凯',managerId:2});
+  resetOrgMemo();
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { username: decodeURIComponent(req.get('x-test-user')) };
+    next();
+  });
+  app.use('/api/work', workRouter);
+  const server = await new Promise(resolve => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  async function request(user, path, input, method = input ? 'PUT' : 'GET') {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/work/' + path, {
+      method,
+      headers: { 'x-test-user': encodeURIComponent(user.username), 'Content-Type': 'application/json' },
+      body: input ? JSON.stringify(input) : undefined
+    });
+    return { status: response.status, body: await response.json() };
+  }
+  const settingsPath = 'center/settings/diary-fields';
+  const templateId = 't-12345678-1234-1234-1234-123456789012';
+  const temporaryId = 'a-12345678-1234-1234-1234-123456789012';
+  const date = today();
+  const diaryPath = 'diary?format=combined&date=' + date;
+  try {
+    const { body: managerSettings } = await request(users.managerB, settingsPath);
+    assert.equal(managerSettings.canEditProductProofTemplates, true);
+    assert.equal((await request(users.manager, settingsPath)).body.canEditProductProofTemplates, true);
+    assert.equal((await request(users.director, settingsPath)).body.canEditProductProofTemplates, true);
+    const update = {
+      productProofRevision: managerSettings.productProofRevision,
+      productProofSource: managerSettings.productProofSource,
+      productProofTemplates: {
+        ...managerSettings.productProofTemplates,
+        上品: [{ id: 'main', title: '团队主图', required: false },
+          { id: templateId, title: '团队验收截图', required: true }]
+      }
+    };
+    assert.equal((await request(users.assistantB, settingsPath, update)).status, 403);
+    const otherManager = (await access(users.manager)).me.id;
+    assert.equal((await request(users.managerB, settingsPath + '?diaryTeamId=' + otherManager, update)).status, 403);
+    assert.equal((await request(users.managerB, settingsPath, update)).status, 200);
+    assert.equal((await request(users.managerB, settingsPath, update)).status, 409);
+
+    const { body: report } = await request(users.assistantB, diaryPath);
+    assert.deepEqual(report.productProofTemplates.上品, update.productProofTemplates.上品);
+    assert.equal((await request(users.assistant, diaryPath)).body.productProofTemplates.上品[0].title, '商品主图');
+
+    const shopId = report.shops[0].id;
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    async function upload(id, position) {
+      const { body: result } = await request(users.assistantB, 'diary/image', {
+        date, shopId, fieldKey: `上品:${position}:${id}`, format: 'combined', mime: 'image/png', data: png
+      }, 'POST');
+      assert.ok(result.ok, result.error);
+      return result.image;
+    }
+    const builtIn = await upload('main', 1);
+    const team = await upload(templateId, 1);
+    const personal = await upload(temporaryId, 1);
+    const otherPlacement = await upload(templateId, 2);
+    const product = { position: 1, sku: '00123', main: builtIn, extraProofs: [
+      { id: templateId, title: '客户端伪造标题', image: otherPlacement },
+      { id: temporaryId, title: '当日补充', image: personal }
+    ] };
+    const input = { date, submit: true, shopDiary: {
+      detailFormat: report.combinedDetailFormat, catalogRevision: report.catalog.revision, catalogSource: report.catalogSource,
+      productProofRevision: report.productProofRevision, productProofSource: report.productProofSource,
+      reports: [{ shopId, revision: 0, items: { 上品: { count: 1, products: [product] } } }], removed: []
+    } };
+    await assert.rejects(() => saveDaily(users.assistantB, input), /团队验收截图/);
+    product.extraProofs[0].image = team;
+    product.extraProofs[1].title = '';
+    await assert.rejects(() => saveDaily(users.assistantB, input), /补充截图标题/);
+    product.extraProofs[1].title = '当日补充';
+    await saveDaily(users.assistantB, input);
+
+    const { body: submitted } = await request(users.assistantB, diaryPath);
+    const [saved] = submitted.mine[0].items.上品.products;
+    assert.equal(saved.main.title, '团队主图');
+    assert.deepEqual(saved.extraProofs.map(proof => proof.title), ['团队验收截图', '当日补充']);
+    assert.equal((await request(users.managerB, 'diary/image?id=' + personal.id)).status, 200);
+    assert.equal((await request(users.manager, 'diary/image?id=' + personal.id)).status, 403);
+    const changed = { ...update, productProofRevision: submitted.productProofRevision, productProofSource: submitted.productProofSource };
+    changed.productProofTemplates.上品 = [{ id: 'main', title: '改版主图', required: true }];
+    assert.equal((await request(users.managerB, settingsPath, changed)).status, 200);
+    assert.deepEqual((await request(users.assistantB, diaryPath)).body.mine[0].items.上品.products[0], saved);
+  } finally {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
 for (const [metricId, label, kinds] of [
   ['上品', '新增商品', ['main', 'display']],
   ['优化', '优化商品', ['basic', 'skuInfo', 'main', 'detail', 'mainVideo', 'materials']]
