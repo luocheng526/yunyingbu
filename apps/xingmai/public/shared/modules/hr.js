@@ -1386,12 +1386,13 @@ function mountClockLayoutStyles() {
     .hr-leave-report [data-tone="sick"], .hr-leave-dialog [data-tone="sick"] { --leave-mark: #18776a; }
     .hr-leave-scroll { max-width: 100%; overflow: auto; border: 1px solid var(--xm-line, #e1e8f3); border-radius: 10px; }
     .hr-leave-matrix {
-      --leave-name-width: 165px; --leave-total-width: 150px;
+      --leave-name-width: 122px; --leave-department-width: 148px; --leave-total-width: 150px;
       --leave-head: color-mix(in srgb, var(--xm-primary, #2f6bff) 4%, var(--xm-card, #fff));
-      width: 100%; min-width: calc(var(--leave-name-width) + var(--leave-total-width) + var(--leave-days) * 29px);
+      width: 100%; min-width: calc(var(--leave-name-width) + var(--leave-department-width) + var(--leave-total-width) + var(--leave-days) * 29px);
       table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums;
     }
     .hr-leave-matrix .hr-leave-name-col { width: var(--leave-name-width); }
+    .hr-leave-matrix .hr-leave-department-col { width: var(--leave-department-width); }
     .hr-leave-matrix .hr-leave-total-col { width: var(--leave-total-width); }
     .hr-leave-matrix th, .hr-leave-matrix td { padding: 0; text-align: center; border-bottom: 1px solid var(--xm-line, #e1e8f3); }
     .hr-leave-matrix thead { color: var(--xm-muted, #536480); background: var(--leave-head); }
@@ -1403,10 +1404,11 @@ function mountClockLayoutStyles() {
     .hr-leave-matrix .hr-leave-day-today { color: var(--xm-primary-deep, #265bb4); box-shadow: inset 0 -2px var(--xm-primary, #2f6bff); }
     .hr-leave-matrix .hr-leave-day strong { display: block; color: var(--xm-ink, #1d2939); font-size: 13px; }
     .hr-leave-matrix .hr-leave-day small { font-size: 10px; font-weight: 400; }
-    .hr-leave-matrix .hr-leave-person, .hr-leave-matrix .hr-leave-total { position: sticky; z-index: 1; text-align: left; padding: 6px 10px; }
-    .hr-leave-matrix thead .hr-leave-person, .hr-leave-matrix thead .hr-leave-total { z-index: 2; background: var(--leave-head); }
+    .hr-leave-matrix :is(.hr-leave-person, .hr-leave-department, .hr-leave-total) { position: sticky; z-index: 1; text-align: left; padding: 6px 10px; }
+    .hr-leave-matrix thead :is(.hr-leave-person, .hr-leave-department, .hr-leave-total) { z-index: 2; background: var(--leave-head); }
     .hr-leave-matrix .hr-leave-person { left: 0; }
-    .hr-leave-matrix .hr-leave-total { left: var(--leave-name-width); border-right: 1px solid var(--xm-line, #e1e8f3); }
+    .hr-leave-matrix .hr-leave-department { left: var(--leave-name-width); overflow-wrap: anywhere; }
+    .hr-leave-matrix .hr-leave-total { left: calc(var(--leave-name-width) + var(--leave-department-width)); border-right: 1px solid var(--xm-line, #e1e8f3); }
     .hr-leave-person strong, .hr-leave-person small, .hr-leave-total strong, .hr-leave-total small { display: block; line-height: 1.35; }
     .hr-leave-person strong { font-size: 13px; }
     .hr-leave-person small, .hr-leave-total small { color: var(--xm-muted, #536480); font-size: 11px; overflow-wrap: anywhere; }
@@ -1432,8 +1434,8 @@ function mountClockLayoutStyles() {
     .hr-leave-dialog li b { color: var(--leave-mark, var(--xm-ink, #1d2939)); }
     .hr-leave-dialog li p { margin: 5px 0 0; font-size: 12px; color: var(--xm-muted, #536480); }
     @container hr-clock-content (max-width: 600px) {
-      .hr-leave-matrix { --leave-name-width: 103px; --leave-total-width: 94px; }
-      .hr-leave-matrix .hr-leave-person, .hr-leave-matrix .hr-leave-total { padding-inline: 6px; }
+      .hr-leave-matrix { --leave-name-width: 86px; --leave-department-width: 100px; --leave-total-width: 94px; }
+      .hr-leave-matrix :is(.hr-leave-person, .hr-leave-department, .hr-leave-total) { padding-inline: 6px; }
       .hr-clock .hr-leave-filters input[type="search"] { flex: 1 1 140px; }
     }
     .hr-clock-pending { display: flex; flex-direction: column; container: hr-clock-pending / inline-size; }
@@ -1924,7 +1926,6 @@ function clockLeaveMatrix(people, month, type) {
   const rows = people.map((person) => {
     const { identity, name, department, jobNumber } = person;
     const entries = type ? person.entries.filter((entry) => entry.type === type) : person.entries;
-    const subtitle = [department, jobNumber].filter(Boolean).join(" · ");
     const cells = days.map(({ date, className }) => {
       const matches = entries.filter((entry) => entry.first <= date && entry.last >= date);
       const markers = clockLeaveTypes(matches).map((kind) => {
@@ -1935,13 +1936,14 @@ function clockLeaveMatrix(people, month, type) {
       }).join("");
       return `<td class="${className.trim()}">${markers ? `<div class="hr-leave-marker-list">${markers}</div>` : ""}</td>`;
     }).join("");
-    return `<tr><th scope="row" class="hr-leave-person"><strong>${a(name)}</strong>${subtitle ? `<small>${a(subtitle)}</small>` : ""}</th>
+    return `<tr><th scope="row" class="hr-leave-person"><strong>${a(name)}</strong>${jobNumber ? `<small>${a(jobNumber)}</small>` : ""}</th>
+      <td class="hr-leave-department">${a(department || "—")}</td>
       <td class="hr-leave-total">${clockLeaveTotals(entries)}</td>${cells}</tr>`;
   }).join("");
   return `<div class="hr-leave-scroll" tabindex="0" role="region" aria-label="月度请假日历">
     <table class="hr-leave-matrix" style="--leave-days:${days.length}">
-      <colgroup><col class="hr-leave-name-col"><col class="hr-leave-total-col"><col span="${days.length}"></colgroup>
-      <thead><tr><th scope="col" class="hr-leave-person">员工</th><th scope="col" class="hr-leave-total">本月合计</th>${headings}</tr></thead>
+      <colgroup><col class="hr-leave-name-col"><col class="hr-leave-department-col"><col class="hr-leave-total-col"><col span="${days.length}"></colgroup>
+      <thead><tr><th scope="col" class="hr-leave-person">员工</th><th scope="col" class="hr-leave-department">所属部门</th><th scope="col" class="hr-leave-total">本月合计</th>${headings}</tr></thead>
       <tbody>${rows}</tbody>
     </table>
   </div>`;
