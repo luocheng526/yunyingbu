@@ -80,7 +80,8 @@ function listFrom(value) {
 function findPlatforms(data) {
   const rows = listFrom(data);
   if (!rows) return null;
-  const mapped = rows.map(row => typeof row === "string" ? row : row?.platform ?? row?.channel ?? row?.code ?? row?.value ?? row?.pluginChannel ?? row?.channelCode);
+  const mapped = rows.filter(row => !row?.disabled).map(row => typeof row === "string" ? row :
+    row?.key ?? row?.platform ?? row?.channel ?? row?.code ?? row?.value ?? row?.pluginChannel ?? row?.channelCode);
   if (rows.length && !mapped.some(value => typeof value === "string")) return null;
   return [...new Set(mapped.filter(code => PLATFORMS.includes(code)))];
 }
@@ -146,7 +147,7 @@ function datasetResult(args, data) {
   if (data === null) return mayStillPublish(args) ? { status: "pending", message: "旧站尚未提供该月报表，服务器会继续复查。" } : { status: "empty" };
   if (args.report === "platforms") {
     const platforms = findPlatforms(data);
-    return platforms === null ? { status: "failed", message: "旧站平台列表格式未核验。" } :
+    return platforms === null ? { status: "failed", message: "旧站平台列表缺少可识别的平台代码。" } :
       { status: platforms.length ? "ready" : "empty", data: platforms };
   }
   const rows = listFrom(data);
@@ -185,6 +186,7 @@ export function createMarketArchiveWorker({
   remember = owner => writeState(OWNER_STATE, owner), jobsPerRun = 12
 } = {}) {
   let holdUntil = 0;
+  const checkedPlatformFormat = new Set();
   return async function run() {
     if (clock() < holdUntil) return;
     await archive.locked(async () => {
@@ -192,6 +194,10 @@ export function createMarketArchiveWorker({
       if (!identity.connected) return;
       const owner = identity.owner;
       await remember(owner);
+      if (!checkedPlatformFormat.has(owner)) {
+        await archive.retryPlatformFormatFailures?.(owner);
+        checkedPlatformFormat.add(owner);
+      }
       await archive.enqueue(owner, VIEWS.map(view => marketArchiveJob({ view, report: "platforms" })));
       for (let i = 0; i < jobsPerRun; i++) {
         const job = await archive.next(owner, clock());

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { createShopDayCollector } from "./shop-day.js";
 import { createFourPageJob } from "./four-page-job.js";
-import { requestShopDayReport, linkStatus, collectionStatus, requestVisibleShops, requestBatchShopDayReport, requestGoodsBackfillReport, requestDailyReport, requestDailyPerformance } from "./collect.js";
+import { requestShopDayReport, linkStatus, collectionStatus, requestVisibleShops, requestBatchShopDayReport, requestGoodsBackfillReport, requestDailyReport, requestDailyPerformance, operatingCollectionPaused, setOperatingCollectionPaused } from "./collect.js";
 import { createArchiveImport } from "./archive-import.js";
 import { createAnnotations } from "./annotations.js";
 import { createSavedOverview } from "./saved-overview.js";
@@ -27,6 +27,9 @@ export function defaultArchiveDirectory() {
 // date range and a selection from the current BI account's verified shops.
 export function createShopDayRouter({ directory = defaultArchiveDirectory(), request = requestShopDayReport, discover = requestVisibleShops, batchRequest = requestBatchShopDayReport, backfillRequest = requestGoodsBackfillReport } = {}) {
   const router = Router();
+  const collectionActions = new Set(["/collect", "/four-pages/start", "/batch/start", "/goods-backfill/plan",
+    "/goods-backfill/start", "/goods-backfill/run-now", "/daily-reports/recheck-november-shops"]);
+  const pausedResult = { ok: false, statusCode: 409, reason: "operating_collection_paused", message: "经营数据采集已暂停。" };
   const collector = createShopDayCollector({ directory, request });
   const job = createFourPageJob({ directory, collector });
   const readers = new Map();
@@ -84,11 +87,11 @@ export function createShopDayRouter({ directory = defaultArchiveDirectory(), req
     request: trackDailyRead(requestDailyPerformance)
   });
   const runDailyGoods = createDailyGoods(goodsBackfill, linkStatus);
-  void goodsBackfill.resume().catch(() => {});
+  void operatingCollectionPaused().then(paused => paused ? null : goodsBackfill.resume()).catch(() => {});
   if (process.env.NODE_ENV === 'production' && !process.env.NODE_TEST_CONTEXT && !process.env.MENGKAI_SMOKE_LIVE) {
-    startDailyGoods(runDailyGoods);
+    startDailyGoods(async () => { if (!await operatingCollectionPaused()) await runDailyGoods(); });
     startDailyReports({ tick: () => daily.tick({ beforeBackfill: shopFinance.tick }) },
-      () => collectionStatus().batchEnabled || goodsBackfill.busy() || batch.busy() || importer.busy() || job.busy() || collector.isBusy());
+      async () => await operatingCollectionPaused() || collectionStatus().batchEnabled || goodsBackfill.busy() || batch.busy() || importer.busy() || job.busy() || collector.isBusy());
   }
   router.use((req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
@@ -104,8 +107,23 @@ export function createShopDayRouter({ directory = defaultArchiveDirectory(), req
     next();
   });
   const route = (method, path, action) => router[method](path, async (req, res) => {
-    try { const result = await action(req); await sendSavedJson(req, res, result); }
+    try {
+      const paused = method === "post" && collectionActions.has(path) && await operatingCollectionPaused();
+      const result = paused ? pausedResult : await action(req);
+      await sendSavedJson(req, res, result);
+    }
     catch { res.status(500).json({ ok: false, reason: "archive_unavailable" }); }
+  });
+  route("get", "/collection-control", async () => ({ ok: true, paused: await operatingCollectionPaused() }));
+  route("post", "/collection-control", async req => {
+    if (Object.keys(req.body ?? {}).length !== 1 || typeof req.body.paused !== "boolean") {
+      return { ok: false, statusCode: 400, reason: "invalid_scope" };
+    }
+    const { paused } = req.body;
+    await setOperatingCollectionPaused(paused);
+    if (paused) { goodsBackfill.stop(); batch.stop(); job.stop(); }
+    else void goodsBackfill.resume().catch(() => {});
+    return { ok: true, paused };
   });
   route("get", "/", async () => { const data = await collector.status(); delete data.directory; return { ...data, archiveMode: "single_shop", runtime: "server", fourPageRun: await job.status() }; });
   route("get", "/four-pages", () => collector.fourPageStatus());
@@ -126,11 +144,15 @@ export function createShopDayRouter({ directory = defaultArchiveDirectory(), req
   });
   route("post", "/collect", async req => job.busy() ? { ok: false, statusCode: 409, reason: "collector_busy" } : collector.collect(req.body));
   route("get", "/batch", async () => ({ ok: true, run: await batch.status() }));
-  route('get', '/goods-backfill', async () => ({ ok: true, run: await goodsBackfill.status() }));
+  route('get', '/goods-backfill', async () => {
+    const [run, paused] = await Promise.all([goodsBackfill.status(), operatingCollectionPaused()]);
+    return { ok: true, paused, run: paused && run?.status === 'running' ? { ...run, status: 'paused', reason: 'operating_collection_paused' } : run };
+  });
   route('get', '/daily-reports', async () => {
     const [result, scopes, financeShopRecovery] = await Promise.all([daily.status(), goodsBackfill.scopes(), shopFinance.status()]);
     const goodsForDate = dailyGoodsCoverage(scopes);
-    return { ...result, financeShopRecovery, days: result.days.map(day => {
+    const paused = await operatingCollectionPaused();
+    return { ...result, paused, financeShopRecovery, days: result.days.map(day => {
       const goods = goodsForDate(day.date);
       return { ...day, goods, complete: day.verified === day.required && goods.verified === goods.required };
     }) };

@@ -67,10 +67,18 @@ test("the requested archive spans 35 whole months and validates report scope", (
 test("discovery on both views creates durable monthly work for permitted scopes", async () => {
   const archive = storage();
   let connected = false, remembered = "";
+  const old = marketArchiveJob({ report:"platforms", view:"marketInsight" });
+  await archive.enqueue("tenant-one", [old]);
+  await archive.save("tenant-one", old, { status:"failed", message:"旧站平台列表格式未核验。" });
+  let repaired = 0;
+  archive.retryPlatformFormatFailures = async owner => {
+    await archive.save(owner, old, { status:"pending", message:"" });
+    repaired++;
+  };
   const calls = [];
   const request = async ({ args }, owner) => {
     calls.push([args,owner]);
-    if (args.report === "platforms") return { status:200, body:{data:["TX"]} };
+    if (args.report === "platforms") return { status:200, body:{data:[{key:"TX",name:"淘系"},{key:"PDD",name:"拼多多",disabled:true}]} };
     if (args.report === "categories") {
       return { status:200, body:{data:args.category === "0" ? [
         { categoryId:"117", name:"分类", isLeaf:true }, { categoryId:"556", isAllPerm:false }
@@ -91,10 +99,12 @@ test("discovery on both views creates durable monthly work for permitted scopes"
   assert.equal(jobs.filter(j => j.report === "ranking" && j.rank === "brand" && j.category === "117").length, 35);
   assert.equal(jobs.filter(j => j.report === "distribution" && j.category === "0" && j.month === j.startMonth).length, 35);
   assert.equal(jobs.some(j => j.category === "556"), false);
+  assert.equal(jobs.some(j => j.platform === "PDD"), false);
   const count = archive.jobs.size;
   await run();
   assert.equal(archive.jobs.size, count);
   assert.equal(calls.filter(([args]) => args.report === "platforms").length, 2);
+  assert.equal(repaired, 1);
 });
 
 test("cap rows discover their original trends and keywords once for the selected month", () => {

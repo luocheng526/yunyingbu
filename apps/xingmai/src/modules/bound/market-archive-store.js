@@ -92,6 +92,13 @@ export function createMarketArchiveStore({ run = query, pool = getPool } = {}) {
       return rows.map(row => ({ view: row.view, month: row.month, report: row.report, status: row.status, total: Number(row.total) }));
     },
 
+    async retryPlatformFormatFailures(owner) {
+      await ready();
+      await run("UPDATE " + TABLE + " SET status='pending',attempts=0,retry_at=0,message=''" +
+        " WHERE owner=? AND report='platforms' AND status='failed' AND message=?",
+        [owner, "旧站平台列表格式未核验。"]);
+    },
+
     async retry(owner) {
       await ready();
       const [result] = await run("UPDATE " + TABLE + " SET status='pending',attempts=0,retry_at=0,message=''" +

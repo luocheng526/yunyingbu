@@ -73,6 +73,16 @@ export function setBoundFetch(next) {
   fetchImpl = next || globalThis.fetch;
 }
 
+const OPERATING_PAUSE_KEY = "operating-data-collection-paused";
+
+export async function operatingCollectionPaused() {
+  return (await readState(OPERATING_PAUSE_KEY, process.env.NODE_ENV === "production")) === true;
+}
+
+export async function setOperatingCollectionPaused(paused) {
+  await writeState(OPERATING_PAUSE_KEY, paused);
+}
+
 export function stopCollectLoop() {
   if (timer) {
     globalThis.clearInterval(timer);
@@ -293,6 +303,7 @@ export async function requestDailyReport({ reportId, dim }, date, page, pageSize
 }
 
 async function requestScopedRead(spec, onRequest = () => {}) {
+  if (!spec.market && await operatingCollectionPaused()) return { blocked: "operating_collection_paused" };
   const parallel = Boolean(spec.ownerHash) && !spec.exclusive;
   const limit = parallel ? spec.parallelLimit === GOODS_BACKFILL_CONCURRENCY ? GOODS_BACKFILL_CONCURRENCY : 2 : 1;
   if (scopedReadBusy || batchReads >= limit) return { blocked: "collector_busy" };
@@ -1247,6 +1258,7 @@ async function runReport(current, unit) {
 }
 
 export async function tick() {
+  if (await operatingCollectionPaused()) return { ok: true, running: false, reason: "operating_collection_paused" };
   const collection = collectionStatus();
   if (!collection.batchEnabled) {
     return { ok: true, skipped: true, reason: "batch_disabled", collection };
