@@ -1395,6 +1395,8 @@ html[data-theme=dark] .work-page .work-summary-panel {
   height:auto;
   padding:10px 12px;
   font-size:.875rem;
+  text-align:center;
+  vertical-align:middle;
   white-space:normal;
   overflow-wrap:anywhere;
   line-height:1.4;
