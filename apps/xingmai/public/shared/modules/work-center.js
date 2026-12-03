@@ -315,7 +315,7 @@
         return `<li><button type="button" data-action="${pending?'person':'daily'}" data-id="${esc(row.id)}">
           <span class="wc-avatar" aria-hidden="true">${esc(personName.slice(-2))}</span>
           <span><strong>${esc(personName)}</strong><small>${esc(row.teamName||'')}</small></span>
-          ${status(pending?'未提交':row.late?'迟交':'已提交')}
+          ${status(pending?'未提交':'已提交')}
         </button></li>`;
       }).join('')}</ul>`;
       return scrollable?`<div>${list}${rows.length>2?`<p class="wc-overview-daily-count">共 ${rows.length} 人</p>`:''}</div>`:list;
