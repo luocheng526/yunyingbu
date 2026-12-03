@@ -91,7 +91,12 @@ export async function access(user){
   ctx.canManageSeniorReportTemplates=ctx.director&&isWorkAdmin({username:login});
   ctx.visiblePeople=active.filter(p=>canSeePerson(ctx,p));ctx.boards=ORG_BOARDS.filter(b=>ctx.director||ctx.visiblePeople.some(p=>p.board===b.code));return ctx;
 }
-export function canSeePerson(ctx,p){return Boolean(p)&&(ctx.director||p.id===ctx.me.id||(ctx.management&&p.ancestorIds.includes(ctx.me.id)));}
+function inReserveTeam(ctx, teamId) {
+  return ctx.me.orgRole === '储备' && Boolean(teamId) && teamId === ctx.me.teamId;
+}
+export function canSeePerson(ctx,p){
+  return Boolean(p)&&(ctx.director||p.id===ctx.me.id||inReserveTeam(ctx,p.teamId)||(ctx.management&&p.ancestorIds.includes(ctx.me.id)));
+}
 export function canUseWorkSettings(ctx,right='enter'){
   return (ctx.director||ctx.permissions.configured)&&ctx.permissions.can('settings',right);
 }
@@ -126,9 +131,8 @@ export function diaryReportTemplate(person){
 }
 export function canSeeShopDiaryAuthor(ctx,person){
   if(!person)return false;
-  if(person.id===ctx.me.id||ctx.director)return true;
-  if(ctx.me.role==='运营')return person.role==='运营助理'&&person.parentId===ctx.me.id;
-  return (ctx.management||ctx.me.orgRole==='储备')&&person.ancestorIds.includes(ctx.me.id);
+  if(ctx.me.role==='运营'&&person.role==='运营助理'&&person.parentId===ctx.me.id)return true;
+  return canSeePerson(ctx,person);
 }
 export function isDirectAssistant(ctx,person){
   return ctx.me.role==='运营'&&person?.role==='运营助理'&&person.status!=='离职'&&person.parentId===ctx.me.id;
@@ -145,8 +149,8 @@ export function managedRecord(ctx,row){
   const team=row.team_id??row.teamId;if(ctx.me.role==='主管')return team===ctx.me.teamId&&Boolean(team);
   return Boolean(team)&&ctx.visiblePeople.some(p=>p.teamId===team);
 }
-export function recordVisible(ctx,row){return row.personId===ctx.me.id||managedRecord(ctx,row);}
-export function taskVisible(ctx,t){return [t.publisher,t.assignee,t.reviewer,...(t.collaborators||[])].includes(ctx.me.id)||managedRecord(ctx,t);}
+export function recordVisible(ctx,row){return row.personId===ctx.me.id||managedRecord(ctx,row)||inReserveTeam(ctx,row.teamId);}
+export function taskVisible(ctx,t){return [t.publisher,t.assignee,t.reviewer,...(t.collaborators||[])].includes(ctx.me.id)||managedRecord(ctx,t)||inReserveTeam(ctx,t.team_id);}
 export function canEditTask(ctx,t){return ctx.director||t.publisher===ctx.me.id||(ctx.manager&&managedRecord(ctx,t)&&['主管','运营','助理','运营助理','员工'].includes(t.publisher_role));}
 export function canReviewTask(ctx,t){return ctx.director||(ctx.manager&&managedRecord(ctx,t));}
 export function allowedReviewers(ctx,target){

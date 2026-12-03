@@ -801,7 +801,8 @@
       if(!tabs.some(([id])=>id===tab))tab=tabs[0]?.[0]||'';
       if(tab==='tasks'&&(isAssistant()&&(taskView==='acceptance'||mode==='published')||!can(taskView==='acceptance'?'acceptance':'tasks'))){taskView=can('tasks')?'list':'acceptance';mode='all';page=1;}
       const tabsMarkup=tabs.map(([id,label])=>`<button data-action="tab" data-id="${id}" class="${tab===id?'active':''}" aria-current="${tab===id?'page':'false'}">${label}${tabBadgeLabels[id]?`<span class="wc-nav-count" data-wc-tab-count="${id}" hidden></span>`:''}</button>`).join('');
-      const actions=`<div class="wc-actions wc-page-actions">${badge(data.me.name+' · '+data.me.role,'blue')}${btn('消息 '+(data.notices.filter(n=>!n.readAt).length+data.alerts.length),'notifications')}${btn('登记工作','newWork',isAssistant()?'primary':'')}${isAssistant()?'':data.canPublish?btn('发布任务','publish','primary'):btn('写日报','writeDaily','primary')}</div>`;
+      const roleLabel=data.me.orgRole==='储备'?'储备':data.me.role;
+      const actions=`<div class="wc-actions wc-page-actions">${badge(data.me.name+' · '+roleLabel,'blue')}${btn('消息 '+(data.notices.filter(n=>!n.readAt).length+data.alerts.length),'notifications')}${btn('登记工作','newWork',isAssistant()?'primary':'')}${isAssistant()?'':data.canPublish?btn('发布任务','publish','primary'):btn('写日报','writeDaily','primary')}</div>`;
       const navigation=`<div class="wc-navigation-row"><nav class="wc-nav" aria-label="工作中心导航">${tabsMarkup}</nav>${actions}</div>`;
       const body=!tab?empty('尚未开放工作功能','请在组织中心配置工作中心的功能与操作权限。')
         :tab==='overview'?overview(navigation):tab==='tasks'?tasks():tab==='reports'?reports():settingsPage();

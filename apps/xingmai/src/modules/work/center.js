@@ -41,7 +41,7 @@ function visibleRecord(ctx,r) {
   return recordVisible(ctx,r);
 }
 function dailyForViewer(ctx,report) {
-  if(visibleRecord(ctx,report))return report;
+  if(report.personId===ctx.me.id||managedRecord(ctx,report))return report;
   if(!report.submittedAt||!ctx.permissions.can('reports'))return null;
   const author=ctx.byId.get(report.personId);
   const canRead=isDirectAssistant(ctx,author)||(ctx.me.orgRole==='储备'&&canSeeShopDiaryAuthor(ctx,author));
@@ -178,7 +178,7 @@ export async function centerData(user,query={}) {
   ].sort((a,b)=>a.at.localeCompare(b.at))}):{
     reportFields:{[ctx.me.role]:reportFields[ctx.me.role]},deadline:ctx.config.deadline,reviewHours:ctx.config.reviewHours
   };
-  const result={ok:true,from,to,today,me:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role,teamId:ctx.me.teamId},counts,badges,teams,departments,managers,people,tasks,publishedTasks,timeline,trend,alerts,works:visibleWork,issues:visibleIssues,dailies:visibleDaily,draft,currentDaily,notices:notices.filter(n=>n.personId===ctx.me.id),options,
+  const result={ok:true,from,to,today,me:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role,orgRole:ctx.me.orgRole,teamId:ctx.me.teamId},counts,badges,teams,departments,managers,people,tasks,publishedTasks,timeline,trend,alerts,works:visibleWork,issues:visibleIssues,dailies:visibleDaily,draft,currentDaily,notices:notices.filter(n=>n.personId===ctx.me.id),options,
     permissions:Object.fromEntries(WORK_FEATURES.map(f=>[f.id,Object.fromEntries(["see","enter","edit"].map(right=>[right,f.id==='work.settings'?canUseWorkSettings(ctx,right):ctx.permissions.can(f.id.slice(5),right)]))])),tabs:WORK_FEATURES.filter(f=>f.tab).map(({id,name,tab})=>({id,name,tab})),
     settings:settingsView,reportTemplateRoles:canManage?reportTemplateRoles(ctx):[],reportTemplateRevision:diaryTemplate?.templateRevision??(ctx.config.revision||0),
     reportTemplateSource:diaryTemplate?.scopeId||'',diarySettingsScope:diaryOwner.role==='总监'?'全公司默认':diaryOwner.name+'及下属',
