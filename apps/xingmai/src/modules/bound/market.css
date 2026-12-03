@@ -77,3 +77,5 @@ html[data-theme="dark"] .bound-market { --bm-surface: var(--xm-card, #191e28); -
 .bound-market .bm-keywords li { border:1px solid var(--bm-line); border-radius:100px; padding:5px 9px; }
 .bound-market .bm-keywords small { color:var(--bm-muted); padding-left:3px; }
 .bound-market .bm-card-actions a, .bound-market td > a { color: var(--bm-accent); }
+.bound-market .bm-archive { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 20px; color:var(--bm-muted); border-bottom:1px solid var(--bm-line); font-size:12px; }
+.bound-market .bm-archive button { padding:4px 8px; }

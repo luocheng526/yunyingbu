@@ -11,12 +11,13 @@ const rankingFields = {
 const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const list = value => Array.isArray(value) ? value : [];
-const inMonth = date => date.toISOString().slice(0, 7);
+const ARCHIVE_FROM = "2024-01";
+const ARCHIVE_TO = "2026-11";
 
 function offsetMonth(month, offset) {
   const date = new Date(month + "-01T12:00:00Z");
   date.setUTCMonth(date.getUTCMonth() + offset);
-  return inMonth(date);
+  return date.toISOString().slice(0, 7);
 }
 
 function display(value, column = "") {
@@ -89,13 +90,14 @@ function button(action, text, attrs = "") {
 }
 
 export function mountMarket(root, { openConnection } = {}) {
-  const defaultMonth = offsetMonth(inMonth(new Date()), -1);
+  const defaultMonth = ARCHIVE_TO;
   let view = "marketInsight", platform = "TX", platforms = ["TX"], path = [], levels = [];
   let month = defaultMonth, duration = "12", metric = "gmv", rank = "", data = null, error = "", connection = false;
   let page = 1, pageSize = 25, search = "", filterKey = "", min = "", max = "", sort = null;
   let columns = [], selections = null, draft = null, detail = null, trend = null, busy = false, live = true, activeRequest;
   let run = 0;
   let keywordRequest;
+  let coverage = null, coverageMessage = "";
 
   if (!document.getElementById("bound-market-css")) {
     const style = document.createElement("link");
@@ -114,8 +116,18 @@ export function mountMarket(root, { openConnection } = {}) {
     const query = new URLSearchParams({ report, ...scope(), ...params });
     const response = await fetch("/api/bound/market/report?" + query, { signal, cache: "no-store" });
     const content = await response.json();
-    if (!response.ok) throw Object.assign(Error(content.error || "读取报告失败，请重试。"), { connection: content.connection });
+    if (!response.ok || response.status === 202) throw Object.assign(Error(content.error || "读取报告失败，请重试。"), { connection: content.connection });
+    if (report === "cap" && monthPattern.test(content.month)) month = content.month;
     return content.data;
+  }
+
+  async function readCoverage() {
+    try {
+      const response = await fetch("/api/bound/market/archive-status", { cache: "no-store" });
+      if (!response.ok) return;
+      coverage = await response.json();
+      if (live && !detail && !draft && (!root.contains(document.activeElement) || document.activeElement?.dataset?.market === "refresh-archive")) paint();
+    } catch { /* Report viewing is independent of the archive status query. */ }
   }
 
   function start() {
@@ -137,10 +149,12 @@ export function mountMarket(root, { openConnection } = {}) {
     paint();
     try {
       if (resetScope) {
+        levels = [];
+        path = [];
         const enabled = await request("platforms", {}, job.signal);
         if (!job.current()) return;
         platforms = platformOptions(enabled);
-        if (!platforms.length) platforms = ["TX"];
+        if (!platforms.length) { error = "当前连接的边界账号没有可归档的市场平台。"; return; }
         if (!platforms.includes(platform)) platform = platforms[0];
         const roots = await request("categories", { category: "0" }, job.signal);
         if (!job.current()) return;
@@ -245,9 +259,7 @@ export function mountMarket(root, { openConnection } = {}) {
       word: row.ssc ?? row.keyword ?? row.searchWord ?? row.word ?? row.gjc ?? row.name,
       score: measure(row.ssrq ?? row.score)
     })).filter(row => row.word).sort((a,b) => (b.score ?? 0) - (a.score ?? 0)).slice(0,50);
-    return '<dialog aria-label="关键词云" data-market-dialog><h2>关键词云 · ' + esc(detail.name) + '</h2><div class="bm-controls">' +
-      '<label>周期<select data-market="keyword-period">' + options({day7:"7天",day30:"30天",day:"日",month:"月"}, detail.period) + '</select></label>' +
-      '<label>截止日期<input type="date" data-market="keyword-date" value="' + esc(detail.date) + '"></label></div>' +
+    return '<dialog aria-label="关键词云" data-market-dialog><h2>关键词云 · ' + esc(detail.name) + '</h2><p>统计月份 ' + esc(detail.month) + '</p>' +
       (detail.loading ? '<p role="status">正在读取关键词…</p>' : detail.error ? '<p role="alert">' + esc(detail.error) + '</p>' :
       words.length ? '<ul class="bm-keywords">' + words.map(row => '<li>' + esc(row.word) + (row.score === null ? "" : '<small> ' + esc(display(row.score)) + '</small>') + '</li>').join("") + '</ul>' : '<p>该类目和期间暂无关键词。</p>') +
       '<div class="bm-dialog-actions">' + button("close-trend","关闭") + '</div></dialog>';
@@ -293,6 +305,18 @@ export function mountMarket(root, { openConnection } = {}) {
       button("next","下一页",page >= lastPage ? " disabled" : "") + '</div>';
   }
 
+  function archiveSummary() {
+    const records = list(coverage?.coverage).filter(row => row.view === view && row.month === month);
+    const count = status => records.filter(row => status.includes(row.status)).reduce((sum, row) => sum + row.total, 0);
+    const saved = count(["ready", "empty"]), total = count(["ready", "empty", "pending", "failed", "unavailable"]);
+    const missing = count(["failed", "unavailable"]);
+    return '<div class="bm-archive"><span>本库归档 · 2024-01 至 2026-11' +
+      (coverage ? ' · 本月 ' + (total ? saved + '/' + total + ' 项已核验' : '尚未建立采集清单') +
+        (missing ? ' · ' + missing + ' 项不可用或待重试' : '') : '') +
+      '</span>' + button("refresh-archive", "刷新进度") + (count(["failed"]) && coverage?.connected ? button("retry-archive", "重试失败项") : "") +
+      (coverageMessage ? '<span role="status">' + esc(coverageMessage) + '</span>' : "") + '</div>';
+  }
+
   function paint() {
     if (!live) return;
     const current = root.querySelector("dialog[open]");
@@ -304,8 +328,8 @@ export function mountMarket(root, { openConnection } = {}) {
       Object.entries(RANKS).map(([key,label]) => button("rank-" + key,label,' aria-pressed="' + (key === rank) + '"')).join("") + '</div>' : "";
     root.innerHTML = '<header class="bm-head"><h1>边界市场分析</h1><div class="bm-segment" aria-label="市场报告">' + Object.entries(VIEWS).map(([key,name]) => tab(key,name)).join("") + '</div></header>' +
       '<section class="bm-panel"><div class="bm-controls"><label>平台<select data-market="platform">' + options(Object.fromEntries(platforms.map(key => [key,PLATFORMS[key]])),platform) + '</select></label>' +
-      selectors + (distribution() ? '<label>统计周期<select data-market="duration">' + options({1:"单月",3:"最近3个月",6:"最近半年",12:"最近1年"},duration) + '</select></label>' : '') +
-      '<label>截至月份<input type="month" data-market="month" value="' + esc(month) + '" max="' + inMonth(new Date()) + '"></label>' + rankTabs + '</div>' +
+      selectors + (distribution() ? '<label>统计周期<select data-market="duration">' + options(Object.entries({1:"单月",3:"最近3个月",6:"最近半年",12:"最近1年"}).filter(([key]) => offsetMonth(month, 1 - Number(key)) >= ARCHIVE_FROM),duration) + '</select></label>' : '') +
+      '<label>截至月份<input type="month" data-market="month" value="' + esc(month) + '" min="' + ARCHIVE_FROM + '" max="' + ARCHIVE_TO + '"></label>' + rankTabs + '</div>' + archiveSummary() +
       (busy ? '<p class="bm-empty" role="status">正在读取边界 BI 数据…</p>' : error ? '<div class="bm-empty" role="alert"><p>' + esc(error) + '</p>' +
       (connection ? button("connect","连接旧站") : "") + button("retry","重试") + '</div>' : cap() && !selected() ? '<p class="bm-empty">请选择类目。</p>' :
         distribution() ? showDistribution() : renderTable()) + '</section>' + configDialog() + trendDialog();
@@ -338,7 +362,7 @@ export function mountMarket(root, { openConnection } = {}) {
     trend = null;
     paint();
     try {
-      const result = await request("keywords", { category:record.category, date:record.date, period:record.period }, signal);
+      const result = await request("keywords", { category:record.category, month:record.month, period:"month" }, signal);
       if (!signal.aborted && detail === record) trend = result;
     } catch (failure) {
       if (!signal.aborted && detail === record) record.error = failure.message;
@@ -360,8 +384,15 @@ export function mountMarket(root, { openConnection } = {}) {
       load({ resetScope:true, refreshMonth:true });
     } else if (action === "connect") {
       openConnection?.();
-    } else if (action === "retry") {
+    } else if (action === "retry" || action === "refresh-archive") {
       load({ resetScope: !levels.length, refreshMonth: !levels.length });
+      readCoverage();
+    } else if (action === "retry-archive") {
+      fetch("/api/bound/market/archive-retry", { method:"POST", headers:{"Content-Type":"application/json"}, body:"{}" })
+        .then(async response => {
+          const result = await response.json();
+          coverageMessage = response.ok ? "已重新排队 " + result.queued + " 项。" : result.error;
+        }).catch(() => { coverageMessage = "暂时无法重试归档。"; }).finally(() => { paint(); readCoverage(); });
     } else if (action === "metric-gmv" || action === "metric-buyers") {
       metric = action === "metric-gmv" ? "gmv" : "buyerCount"; paint();
     } else if (action === "drill" || action === "rank") {
@@ -390,9 +421,7 @@ export function mountMarket(root, { openConnection } = {}) {
       const row = tableRows()[Number(node.dataset.index)];
       const item = row && category(row, row.secondName);
       if (!item) return;
-      const end = new Date();
-      end.setUTCDate(end.getUTCDate() - 1);
-      detail = { kind:"keywords", name:rowTitle(row,rank,true), category:item.id, date:end.toISOString().slice(0,10), period:"day30" };
+      detail = { kind:"keywords", name:rowTitle(row,rank,true), category:item.id, month };
       loadKeywords();
     } else if (action === "close-trend") {
       keywordRequest?.abort(); detail = null; paint();
@@ -403,13 +432,14 @@ export function mountMarket(root, { openConnection } = {}) {
     const node = event.target, action = node.dataset.market;
     if (action === "category") selectCategory(node.value, Number(node.dataset.level));
     else if (action === "platform") { platform = node.value; rank = ""; load({ resetScope:true, refreshMonth:true }); }
-    else if (action === "month" && monthPattern.test(node.value)) { month = node.value; page = 1; load(); }
+    else if (action === "month" && monthPattern.test(node.value) && node.value >= ARCHIVE_FROM && node.value <= ARCHIVE_TO) {
+      month = node.value;
+      if (offsetMonth(month, 1 - Number(duration)) < ARCHIVE_FROM) duration = "1";
+      page = 1; load();
+    }
     else if (action === "duration") { duration = node.value; load(); }
     else if (action === "page-size") { pageSize = Number(node.value); page = 1; paint(); }
     else if (action === "page-number") { page = Math.max(1,Math.min(Number(node.max),Math.floor(Number(node.value) || 1))); paint(); }
-    else if ((action === "keyword-date" || action === "keyword-period") && detail?.kind === "keywords" && node.value) {
-      detail[action === "keyword-date" ? "date" : "period"] = node.value; loadKeywords();
-    }
     else if (action === "trend-metric" && detail) { detail.metric = node.value; paint(); }
     else if (action === "column" && draft) {
       draft = node.checked ? [...draft,node.value] : draft.filter(key=>key!==node.value);
@@ -437,6 +467,7 @@ export function mountMarket(root, { openConnection } = {}) {
   root.addEventListener("submit",onSubmit);
   root.addEventListener("cancel",onCancel,true);
   load({ resetScope:true, refreshMonth:true });
+  readCoverage();
   return () => {
     live = false;
     activeRequest?.abort();

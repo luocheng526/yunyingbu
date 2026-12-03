@@ -2,7 +2,6 @@ import { once } from "node:events";
 import express from "express";
 import { boundRouter } from "../src/modules/bound/router.js";
 import { resetBoundStore, setBoundFetch } from "../src/modules/bound/store.js";
-import { writeState } from "../src/modules/bound/persist.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCipheriv } from "node:crypto";
@@ -56,37 +55,24 @@ test("only authenticated report responses are decoded, and empty data is preserv
 });
 
 
-test("the embedded market router only uses the existing vendor session for a signed-in administrator", async () => {
+test("the embedded market router protects local archive reads without contacting the vendor", async () => {
   resetBoundStore();
-  const calls = [];
-  await writeState("session", { phase: "logged_in", deviceId:"test", cookies:{ sid:"test" } });
-  setBoundFetch(async (url, request) => {
-    calls.push({ url:String(url), request });
-    return Response.json({ code:0, data:{ columnInfo:[], columnData:[] } });
-  });
+  setBoundFetch(async () => assert.fail("browsing must not contact the vendor"));
   const app = express();
-  app.use((req, _res, next) => {
-    const username = req.get("x-actor");
-    if (username) req.user = { username };
-    next();
-  });
-  app.use("/api/bound", boundRouter);
-  const server = app.listen(0,"127.0.0.1");
+  app.use((req,_res,next)=>{ if(req.get("x-actor")) req.user={username:req.get("x-actor")};next(); });
+  app.use("/api/bound",boundRouter);
+  const server=app.listen(0,"127.0.0.1");
   await once(server,"listening");
-  const market = "http://127.0.0.1:" + server.address().port + "/api/bound/market/";
+  const market="http://127.0.0.1:"+server.address().port+"/api/bound/market/";
   try {
-    const report = market + "report?report=cap&category=50013886&month=2026-10";
-    assert.equal((await fetch(report)).status, 401);
-    assert.equal((await fetch(report,{headers:{"x-actor":"employee"}})).status, 403);
-    assert.equal(calls.length,0);
-    const namedAdmin = await fetch(report, { headers:{"x-actor":"luocheng"} });
-    assert.equal(namedAdmin.status,200);
-    assert.deepEqual(await namedAdmin.json(), {data:{columnInfo:[],columnData:[]}});
-    assert.equal(calls.length,1);
-    assert.match(calls[0].url,/^https:\/\/biplugs\.ecbis\.cn\/prod\/marketcap\/getCateListByCategoryId$/);
-    assert.equal(calls[0].request.headers["access-code"],"gzt_scdp");
-    assert.equal(calls[0].request.headers.Cookie,"sid=test");
-    assert.equal(calls[0].request.redirect,"error");
+    const report=market+"report?report=cap&category=50013886&month=2026-10";
+    assert.equal((await fetch(report)).status,401);
+    assert.equal((await fetch(report,{headers:{"x-actor":"employee"}})).status,403);
+    const namedAdmin=await fetch(report,{headers:{"x-actor":"luocheng"}});
+    assert.equal(namedAdmin.status,409);
+    assert.equal((await namedAdmin.json()).connection,true);
+    const status=await fetch(market+"archive-status",{headers:{"x-actor":"luocheng"}});
+    assert.deepEqual(await status.json(), {from:"2024-01",to:"2026-11",months:35,connected:false,storage:"mysql",coverage:[]});
     assert.match((await fetch(market+"client.js")).headers.get("content-type"),/javascript/);
     assert.match((await fetch(market+"style.css")).headers.get("content-type"),/text\/css/);
   } finally {

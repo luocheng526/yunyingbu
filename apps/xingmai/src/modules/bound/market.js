@@ -89,6 +89,7 @@ export async function readMarketReport(query, request, signal) {
     if (result.blocked === "server_login_required") {
       return reply(409, { error: "请先在「连接旧站」登录边界账号，再重试。", connection: true });
     }
+    if (result.blocked === "upstream_cooldown") return { ...reply(429, { error: "边界 BI 请求频繁，请稍后重试。" }), retryAfterMs: result.retryAfterMs };
     if (result.blocked) return reply(503, { error: "边界数据连接暂忙，请稍后重试。" });
     const { httpStatus, payload } = result;
     if (httpStatus === 429) return reply(429, { error: "边界 BI 请求频繁，请稍后重试。" });

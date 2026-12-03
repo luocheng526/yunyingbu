@@ -3,8 +3,7 @@ import { fileURLToPath } from "node:url";
 import { isHrDesk } from "../home/nav-items.js";
 import { runSingleProbe, singleProbeStatus } from "./probe.js";
 import { createShopDayRouter } from "./shop-day-router.js";
-import { requestMarketReport } from "./collect.js";
-import { readMarketReport } from "./market.js";
+import { marketArchiveStatus, readArchivedMarket, retryMarketArchive, startMarketArchive } from "./market-archive.js";
 import {
   catalogBody,
   coverageBody,
@@ -25,6 +24,7 @@ import {
 } from "./store.js";
 
 export const boundRouter = Router();
+startMarketArchive();
 
 function denyHr(req, res) {
   if (!isHrDesk(req.user)) {
@@ -90,10 +90,29 @@ boundRouter.get("/market/style.css", (_req, res) => {
 boundRouter.get("/market/report", async (req, res) => {
   if (!requireAdmin(req, res)) return;
   res.setHeader("Cache-Control", "private, no-store");
-  const controller = new AbortController();
-  res.once("close", () => controller.abort());
-  const { status, body } = await readMarketReport(req.query, requestMarketReport, controller.signal);
-  if (!controller.signal.aborted) res.status(status).json(body);
+  const { status, body } = await readArchivedMarket(req.query);
+  res.status(status).json(body);
+});
+
+boundRouter.get("/market/archive-status", async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(await marketArchiveStatus());
+});
+
+boundRouter.post("/market/archive-retry", async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  let sameOrigin = true;
+  try {
+    const origin = req.get("origin");
+    if (origin) sameOrigin = new URL(origin).host === req.get("host");
+  } catch { sameOrigin = false; }
+  if (!req.is("application/json") || req.get("sec-fetch-site") === "cross-site" || !sameOrigin) {
+    return res.status(403).json({ error: "请从本站提交重试。" });
+  }
+  const queued = await retryMarketArchive();
+  if (queued === null) return res.status(409).json({ error: "请先在「连接旧站」登录边界账号。" });
+  res.json({ queued });
 });
 
 boundRouter.use("/shop-day", (req, res, next) => {
