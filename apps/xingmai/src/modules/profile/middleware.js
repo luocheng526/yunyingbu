@@ -71,6 +71,8 @@ const TAB_ICON_ICO = Buffer.from(
 export const APP_MODULES = {
   "/home": "home",
   "/bound": "bound",
+  "/bound/overview": "bound",
+  "/bound/market": "bound",
   "/data": "data",
   "/data/overview": "data",
   "/data/shops": "data",
@@ -111,6 +113,8 @@ export const APP_MODULES = {
 const SHELL_TITLES = {
   "/home": "首页",
   "/bound": "边界数据中心",
+  "/bound/overview": "经营数据",
+  "/bound/market": "边界市场分析",
   "/data": "星脉数据中心",
   "/data/overview": "数据总揽",
   "/data/shops": "店铺数据",

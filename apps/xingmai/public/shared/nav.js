@@ -142,6 +142,8 @@
   const MODULES = {
     "/home": "home",
     "/bound": "bound",
+    "/bound/overview": "bound",
+    "/bound/market": "bound",
     "/data": "data",
     "/data/overview": "data",
     "/data/shops": "data",
@@ -179,6 +181,10 @@
     "/me": "me",
     "/notices": "notices"
   };
+  const BOUND_CHILDREN = [
+    { href: "/bound/overview", label: "经营数据" },
+    { href: "/bound/market", label: "边界市场分析" }
+  ];
   const DATA_CHILDREN = [
     { href: "/data/overview", label: "渠道总览" },
     { href: "/data/shops", label: "渠道详情" },
@@ -208,7 +214,7 @@
   ];
   const items = [
     { href: "/home", label: "首页" },
-    { href: "/bound", label: "边界数据中心" },
+    { href: "/bound", label: "边界数据中心", children: BOUND_CHILDREN },
     { href: "/data", label: "星脉数据中心", children: DATA_CHILDREN },
     { href: "/shen", label: "沈子晗运营中心", children: SHEN_CHILDREN },
     { href: "/han", label: "韩梦凯运营中心", children: HAN_CHILDREN },
@@ -223,7 +229,7 @@
     { href: "/hr", label: "智能人事" },
     { href: "/me", label: "个人中心" }
   ];
-  const labels = items.concat(DATA_CHILDREN, SHEN_CHILDREN, HAN_CHILDREN, ACADEMY_PAGES, [
+  const labels = items.concat(BOUND_CHILDREN, DATA_CHILDREN, SHEN_CHILDREN, HAN_CHILDREN, ACADEMY_PAGES, [
     { href: "/notices", label: "公告中心" }
   ]);
 
@@ -1220,6 +1226,7 @@
     }, 240);
   }
   const PARENT_HOME = {
+    "/bound": "/bound/overview",
     "/data": "/data/overview",
     "/data/paid": "/home",
     "/shen": "/shen/product",

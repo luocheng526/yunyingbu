@@ -1,5 +1,10 @@
 export const NAV_VERSION = "v0.4.30";
 
+const BOUND_CHILDREN = [
+  { href: "/bound/overview", label: "经营数据" },
+  { href: "/bound/market", label: "边界市场分析" }
+];
+
 export const DATA_CHILDREN = [
   { href: "/data/overview", label: "渠道总览" },
   { href: "/data/shops", label: "渠道详情" },
@@ -470,7 +475,10 @@ function footItemsFor(user) {
 
 function mainItemsFor(user) {
   if (user?.siteAcl?.configured) return NAV_MAIN.filter(item => user.siteAcl.paths?.[item.href]?.see).map(item => ({ ...item,
-    ...(item.children ? { children: item.children.filter(child => user.siteAcl.paths?.[child.href]?.see) } : {}) }));
+    ...(item.children ? { children: item.children.filter(child => {
+      const access = user.siteAcl.paths?.[child.href];
+      return access?.see ?? (item.href === "/bound" && user.siteAcl.paths?.[item.href]?.see);
+    }) } : {}) }));
   if (isHrDesk(user)) {
     return [{ href: "/hr", label: "智能人事" }];
   }
@@ -490,7 +498,7 @@ export const PEOPLE_CHILDREN = [];
 
 export const NAV_MAIN = [
   { href: "/home", label: "首页" },
-  { href: "/bound", label: "边界数据中心" },
+  { href: "/bound", label: "边界数据中心", children: BOUND_CHILDREN },
   { href: "/data", label: "星脉数据中心", children: DATA_CHILDREN },
   { href: "/shen", label: "沈子晗运营中心", children: SHEN_CHILDREN },
   { href: "/han", label: "韩梦凯运营中心", children: HAN_CHILDREN },

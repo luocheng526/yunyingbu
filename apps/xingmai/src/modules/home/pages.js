@@ -134,6 +134,15 @@ export function registerPageRoutes(app) {
       res.redirect(302, "/home");
       return;
     }
+    if ((method === "GET" || method === "HEAD") && path === "/bound") {
+      const query = new URLSearchParams(String(req.originalUrl || "").split("?")[1]);
+      const market = query.get("view") === "market" && !query.has("probeDate");
+      if (market) query.delete("view");
+      const dest = market ? "/bound/market" : "/bound/overview";
+      const suffix = query.toString();
+      res.redirect(302, suffix ? dest + "?" + suffix : dest);
+      return;
+    }
     if ((method === "GET" || method === "HEAD") && path === "/data") {
       res.redirect(302, "/data/overview");
       return;
