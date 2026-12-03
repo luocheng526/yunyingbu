@@ -2387,7 +2387,7 @@ function recruitDateLabel(day, options) {
 
 function recruitMarkup(today) {
   return `
-    <section class="hr-recruit">
+    <section class="hr-recruit" data-motion-recruitment>
       <header class="hr-recruit-head">
         <h2>招聘管理</h2>
         <label class="hr-recruit-date hr-recruit-month-picker">统计月份
@@ -2676,6 +2676,7 @@ function stopRecruitAnimation(mark) {
 
 function playRecruitAnimation(mark) {
   stopRecruitAnimation(mark);
+  if (window.XmChartMotion?.recruitment) return;
   if (recruitReduceMotion?.matches || !mark.animate || mark.hidden || mark.textContent === "—") return;
   const { frames, duration, easing = "linear" } = recruitChartMotion[mark.dataset.recruitMotion];
   const animation = mark.animate(frames, { duration, easing, fill: "backwards" });
@@ -2942,6 +2943,7 @@ async function refreshRecruitMonthly(panel, state) {
   const currentMonth = r().slice(0, 7);
   const month = picker.value || currentMonth;
   picker.value = month;
+  summary.dataset.motionMonth = month;
   const ticket = Number(summary.dataset.ticket || 0) + 1;
   summary.dataset.ticket = String(ticket);
   const current = () => state.alive && panel.isConnected && summary.dataset.ticket === String(ticket);
