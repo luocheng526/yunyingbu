@@ -1352,7 +1352,8 @@
   return '<button type="button" class="wc-daily-proof" data-preview-image="' + esc(image.id) +
    '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
    '<span class="wc-daily-thumbnail" aria-hidden="true">' +
-   '<img data-daily-thumbnail="' + esc(diaryImageUrl(image.id)) + '" loading="lazy" decoding="async" alt="">' +
+   '<img data-daily-thumbnail="' + esc(diaryImageUrl(image.id)) + '" width="156" height="88" ' +
+   'style="max-width:100%;max-height:88px;object-fit:contain" loading="lazy" decoding="async" alt="">' +
    '<span class="wc-daily-thumbnail-status">加载中</span></span>' +
    (caption ? '<span class="wc-daily-proof-caption">' + esc(caption) + '</span>' : '') + '</button>';
  }
@@ -3224,8 +3225,12 @@
   permissionVersion: 'catalog-2',
   mount: function(root) {
     var stopped=false, cleanup=null;
-    if (!document.getElementById('work-center-css')) {
-      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261203-daily-history';document.head.appendChild(css);
+    var cssPath='/shared/modules/work-center.css?v=daily-thumbnail-sizing';
+    var css=document.getElementById('work-center-css');
+    if (!css) {
+      css=document.createElement('link');css.id='work-center-css';css.rel='stylesheet';css.href=cssPath;document.head.appendChild(css);
+    } else if (css.getAttribute('href')!==cssPath) {
+      css.href=cssPath;
     }
     function run(){
       function mount(){if(!stopped){window.XmWorkRich.style();cleanup=window.XmWorkCenter.mount(root);}}
