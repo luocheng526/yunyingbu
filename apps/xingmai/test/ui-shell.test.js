@@ -77,8 +77,9 @@ test("shared shell assets are public", async () => {
   assert.doesNotMatch(jsText, /xm-menu-label">项目/);
   assert.match(jsText, /退出登录/);
   assert.match(jsText, /v0\.4\.18/);
-  assert.match(jsText, /数据总揽/);
-  assert.match(jsText, /店铺数据/);
+  assert.match(jsText, /渠道总览/);
+  assert.match(jsText, /渠道详情/);
+  assert.match(jsText, /商品总览/);
   assert.match(jsText, /选品中心/);
   assert.match(jsText, /商品成长/);
   assert.match(jsText, /任务管理/);
@@ -186,7 +187,7 @@ test("home page html is the xingmai sider template", async () => {
   assert.match(html, /培训考试/);
   assert.match(html, /运营手册/);
   assert.match(html, /甄选智能体/);
-  assert.match(html, /数据总揽/);
+  assert.match(html, /渠道总览/);
   assert.match(html, /店铺数据/);
   assert.match(html, /选品中心/);
   assert.match(html, /商品成长/);
