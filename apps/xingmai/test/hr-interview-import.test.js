@@ -29,7 +29,7 @@ test("面试批量导入校验整批、跳过重复并沿用待入职流程", as
     { sourceRow: 5, candidateName: "测试甲", phone: "00000000001", position: "运营助理", attendance: "已到访",
       result: "待入职", expectedJoin: "2026-11-30", notificationResult: "11/30入职" },
     { sourceRow: 6, candidateName: "测试乙", phone: "00000000002", position: "运营助理", attendance: "已到访",
-      result: "待定", note: "pass（示例说明）" }
+      result: "未通过", note: "示例说明" }
   ];
   assert.equal((await call("/interviews/import", { day, rows }, false)).status, 401);
   const invalid = await call("/interviews/import", { day, rows: [rows[0], { ...rows[1], expectedJoin: "2026-11-31" }] });
@@ -47,11 +47,12 @@ test("面试批量导入校验整批、跳过重复并沿用待入职流程", as
   assert.equal(results.reduce((sum, row) => sum + row.pending, 0), 1);
   const { interviews } = await (await call("/interviews")).json();
   assert.ok(interviews.every((row) => row.interviewAt === day));
-  const undecided = interviews.find((row) => row.candidateName === "测试乙");
-  assert.equal(undecided.note, rows[1].note);
+  const failed = interviews.find((row) => row.candidateName === "测试乙");
+  assert.equal(failed.result, "未通过");
+  assert.equal(failed.note, rows[1].note);
   assert.equal((await (await call("/recruits")).json()).recruits[0].detail, rows[0].notificationResult);
 
-  const edited = await call("/interviews/" + undecided.id, { interviewAt: day + " 14:30" }, true, "PUT");
+  const edited = await call("/interviews/" + failed.id, { interviewAt: day + " 14:30" }, true, "PUT");
   assert.equal(edited.status, 200);
   assert.equal((await edited.json()).interview.interviewAt, day + " 14:30");
 });

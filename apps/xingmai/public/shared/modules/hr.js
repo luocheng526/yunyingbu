@@ -3270,9 +3270,12 @@ function parseRecruitImportSheet({ name, rows, date1904 }) {
     if (Object.keys(row).length === 1 || /^(合计|小计|总计)$/.test(row.candidateName)) return [];
     const original = row.result || "";
     const [status] = staffImportLabel(original).split("(");
-    const result = recruitImportResults.get(status);
+    const isPass = status.toLowerCase() === "pass";
+    const result = isPass ? "未通过" : recruitImportResults.get(status);
+    const explanation = isPass ? original.match(/[（(]([\s\S]*)[）)]$/)?.[1].trim() :
+      original !== result ? original : "";
     if (!result && original) undecided++;
-    if (original && original !== result) row.note = [original, row.note].filter(Boolean).join("\n");
+    if (explanation) row.note = [explanation, row.note].filter(Boolean).join("\n");
     row.result = result || "待定";
     row.attendance ||= row.result === "未到场" ? "未到访" : "已到访";
     return [row];
