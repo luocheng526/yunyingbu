@@ -2,49 +2,68 @@ import { Router } from "express";
 import { getOverview } from "./overview.js";
 import { startErpDayJobs, summarizeDays } from "./erp-days.js";
 import { createDataOperations } from "./operations.js";
+import { biArchiveStatus, biArchiveStore, startBiArchiveScheduler } from "./bi-archive.js";
+import { createBiArchiveReader } from "./bi-archive-reader.js";
 
 export const dataRouter = Router();
 
-export function attachDataReports(router, operations = createDataOperations()) {
-  function report(action, overrides = {}) {
+export function attachDataReports(router, operations = createDataOperations(), archivedOperations = operations) {
+  function report(action, overrides = {}, local = false) {
     return async (req, res) => {
       res.set("Cache-Control", "private, no-store");
       try {
         const input = req.method === "POST" ? req.body : req.query;
-        res.json(await operations[action](req.user, { ...input, ...overrides }));
+        const service = local ? archivedOperations : operations;
+        const data = await service[action](req.user, { ...input, ...overrides });
+        res.json(local && service !== operations ? { ...data, source: "mysql-bi-archive" } : data);
       } catch (error) {
         const status = error.dataStatus || 502;
         res.status(status).json({
           ok: false,
-          error: error.dataStatus ? error.message : "星脉 ERP 暂时无法读取，请稍后重试"
+          error: error.dataStatus ? error.message : local ? "报表数据库暂时无法读取，请稍后重试" : "星脉 ERP 暂时无法读取，请稍后重试"
         });
       }
     };
   }
 
+  const archived = action => report(action, {}, true);
   router.get("/overview/report", report("shops"));
-  router.get("/overview/options", report("options"));
-  router.get("/overview/realtime", report("realtime"));
+  router.get("/overview/options", archived("options"));
+  router.get("/overview/realtime", archived("realtime"));
   router.get("/overview/categories", report("categories"));
-  router.get("/overview/groups", report("groups"));
+  router.get("/overview/groups", archived("groups"));
   router.get("/overview/hot-goods", report("goods", { page: 1, pageSize: 10 }));
   router.get("/shops/report", report("shops"));
   router.get("/shops/options", report("options"));
   router.get("/goods/report", report("goods"));
   router.get("/goods/options", report("options"));
-  router.get("/overview/channel", report("channel"));
-  router.get("/shops/detail", report("detail"));
-  router.get("/goods/catalog", report("catalog"));
-  router.post("/goods/catalog", report("catalog"));
-  router.get("/goods/category-tree", report("categoryOptions"));
-  router.get("/goods/cards", report("goodsCards"));
-  router.get("/bi/history", report("biHistory"));
-  router.get("/bi/compare", report("biCompare"));
-  router.get("/bi/categories", report("biCategories"));
-  router.get("/bi/brands", report("biBrands"));
+  router.get("/overview/channel", archived("channel"));
+  router.get("/shops/detail", archived("detail"));
+  router.get("/goods/catalog", archived("catalog"));
+  router.post("/goods/catalog", archived("catalog"));
+  router.get("/goods/category-tree", archived("categoryOptions"));
+  router.get("/goods/cards", archived("goodsCards"));
+  router.get("/bi/history", archived("biHistory"));
+  router.get("/bi/compare", archived("biCompare"));
+  router.get("/bi/categories", archived("biCategories"));
+  router.get("/bi/brands", archived("biBrands"));
 }
 
-attachDataReports(dataRouter);
+const biArchive = createBiArchiveReader({ store: biArchiveStore });
+attachDataReports(dataRouter, createDataOperations(), createDataOperations({ loadErp: async () => biArchive }));
+startBiArchiveScheduler();
+
+dataRouter.get("/bi/archive-status", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!req.user?.username) return res.status(401).json({ ok: false, error: "请先登录" });
+  try {
+    const status = await biArchiveStatus();
+    // Completion flags contain no data from shops outside the caller's scope.
+    res.json(status);
+  } catch {
+    res.status(503).json({ ok: false, error: "报表数据库暂时无法读取，请稍后重试" });
+  }
+});
 
 function kickJobs() {
   startErpDayJobs();

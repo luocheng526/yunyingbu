@@ -1,5 +1,6 @@
 (function () {
-  const assetVersion = "bi-workflows-1";
+  const assetVersion = "bi-workflows-2";
+  const firstArchiveDay = "2026-10-01";
   const numberFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
   const moneyFormat = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" });
   const percentFormat = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
@@ -83,7 +84,7 @@
       "月": end.slice(0, 8) + "01",
       "年": end.slice(0, 4) + "-01-01"
     };
-    return { from: from[range], to: end };
+    return { from: from[range] < firstArchiveDay ? firstArchiveDay : from[range], to: end };
   }
 
   async function request(path, params, signal) {
@@ -180,7 +181,7 @@
       '</strong></div><div><span>昨天支付金额</span><strong>' + format(live.yesterdayPayAmount, "money") +
       '</strong></div></div><div class="xr-legend"><span>今天</span><span>昨天</span></div>' + chart(live) +
       '<p class="xr-note">读取于 ' + escape(timeFormat.format(new Date(live.updatedAt))) +
-      ' · 星脉 ERP 实时接口返回 ' + live.shopsWithData + " / " + live.shopsInScope + " 家店铺。曲线按接口返回的小时金额累计。</p>";
+      ' · 数据库快照覆盖 ' + live.shopsWithData + " / " + live.shopsInScope + " 家店铺。</p>";
   }
 
 
@@ -250,7 +251,7 @@
     const cells = Array.from({ length: before }, () => "<span></span>");
     for (let n = 1; n <= last; n += 1) {
       const day = month.slice(0, 8) + String(n).padStart(2, "0");
-      cells.push(button(n, 'data-day="' + day + '" aria-label="' + day + '"' + (day > max ? " disabled" : ""),
+      cells.push(button(n, 'data-day="' + day + '" aria-label="' + day + '"' + (day < firstArchiveDay || day > max ? " disabled" : ""),
         day >= start && day <= (end || start)));
     }
     return '<div><h3>' + month.slice(0, 4) + " 年 " + Number(month.slice(5, 7)) +
@@ -333,8 +334,8 @@
       $("[data-period]").textContent = (overview ? "统计时间 " : "支付时间 ") + s.from + (s.from === s.to ? "" : " 至 " + s.to);
       $("[data-ranges]").innerHTML = ranges.slice(0, -1).map(range =>
         button(range, 'data-range="' + range + '"', s.range === range)).join("") +
-        button("‹", 'data-step="-1" aria-label="上一周期"') +
-        button("›", 'data-step="1" aria-label="下一周期"' + (s.to >= today ? " disabled" : "")) +
+        button("‹", 'data-step="-1" aria-label="上一周期"' + (s.from <= firstArchiveDay ? " disabled" : "")) +
+        button("›", 'data-step="1" aria-label="下一周期"' + (s.to >= yesterday ? " disabled" : "")) +
         button("自定义", 'data-date', s.range === "自定义");
       const shop = $('[data-pick-shops="detail"]');
       if (shop) shop.textContent = s.shops.find(row => row.erpShopId === s.shopIds[0])?.shopName || "选择店铺";
@@ -444,7 +445,8 @@
         }))
       }));
       return '<section class="xr-panel"><div class="xr-toolbar"><h2>业绩对比</h2><span>对比年份</span>' + selects + '</div>' +
-        (series?.length ? chartControls() + bars(series, s.chart) : feedback("data")) + "</section>";
+        (data ? '<p class="xr-note">展示已归档月份，历史从 2026 年 10 月 1 日开始。</p>' : "") +
+        (data?.series?.some(rows => rows.length) ? chartControls() + bars(series, s.chart) : feedback("data", "所选年份暂无已归档数据")) + "</section>";
     }
 
     function content() {
@@ -590,8 +592,10 @@
 
     function paintDates() {
       const { month, start } = dialog;
-      $("[data-calendars]").innerHTML = calendar(month, start, "", today) +
-        calendar(monthOf(month, 1), start, "", today);
+      $("[data-calendars]").innerHTML = calendar(month, start, "", yesterday) +
+        calendar(monthOf(month, 1), start, "", yesterday);
+      $('[data-month="-1"]').disabled = month <= monthOf(firstArchiveDay);
+      $('[data-month="1"]').disabled = month >= monthOf(yesterday);
       $("[data-date-hint]").textContent = start ? "已选 " + start + "，请选择结束日期" : "请选择开始日期";
     }
 
@@ -616,8 +620,9 @@
       if (s.range === "自定义") {
         const length = (Date.parse(s.to) - Date.parse(s.from)) / 86_400_000 + 1;
         const end = shiftDay(s.to, length * step);
-        if (end > today) return;
-        s.from = shiftDay(s.from, length * step);
+        const start = shiftDay(s.from, length * step);
+        if (end > yesterday || start < firstArchiveDay) return;
+        s.from = start;
         s.to = end;
         s.page = 1;
         paintControls();
@@ -627,7 +632,7 @@
       const offset = { "日": 1, "7天": 7, "30天": 30, "周": 7 }[s.range];
       const end = offset ? shiftDay(s.anchor, offset * step) :
         shiftDay(monthOf(s.anchor, (s.range === "年" ? 12 : 1) * step + 1), -1);
-      setRange(s.range, end > today ? today : end);
+      setRange(s.range, end > yesterday ? yesterday : end < firstArchiveDay ? firstArchiveDay : end);
     }
 
     function paintShopResults() {

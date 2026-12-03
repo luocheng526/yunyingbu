@@ -629,6 +629,11 @@ export function createDataOperations({
 
     async realtime(user, query) {
       const { erp, shops } = await context(user, query.erpShopId);
+      if (shops.size && erp.realtimeSnapshot) {
+        const { data, savedAt } = await erp.realtimeSnapshot();
+        const records = data.filter(row => shops.has(shopKey(row.shopId)));
+        return { ok: true, live: { ...comparison(records, new Date(savedAt)), shopsWithData: records.length, shopsInScope: shops.size } };
+      }
       const records = shops.size ? await realtimeRows(erp, shops) : [];
       return { ok: true, source: SOURCE, live: { ...comparison(records, now()), shopsWithData: records.length, shopsInScope: shops.size } };
     },

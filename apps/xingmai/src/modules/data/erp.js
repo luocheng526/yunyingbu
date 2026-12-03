@@ -94,7 +94,8 @@ async function loginErp() {
         "Content-Type": "application/json",
         Accept: "application/json"
       },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password }),
+      signal: AbortSignal.timeout(30_000)
     });
   } catch (err) {
     throw asError(`星脉 ERP 登录连不上：${err.message}`, 502);
@@ -172,7 +173,8 @@ export async function erpPost(path, body, options = {}) {
         Accept: "application/json",
         Authorization: `Bearer ${token}`
       },
-      body: JSON.stringify(body || {})
+      body: JSON.stringify(body || {}),
+      signal: options.signal
     });
   } catch (err) {
     throw asError(`星脉 ERP 连不上：${err.message}`, 502);
@@ -181,7 +183,7 @@ export async function erpPost(path, body, options = {}) {
   if (isUnauthorized(res, payload) && !retried) {
     session = { token: "", expiresAt: 0 };
     skipForcedToken = true;
-    return erpPost(path, body, { retried: true });
+    return erpPost(path, body, { ...options, retried: true });
   }
   const code = Number(payload?.code);
   if (code !== 200 && code !== 0) {
@@ -329,7 +331,7 @@ export async function listErpShopOptions() {
   };
 }
 
-export async function listErpShopMeta() {
+export async function listErpShopMeta(options) {
   const now = Date.now();
   if (shopMetaCache.ids.length && now - shopMetaCache.at < SHOP_ID_TTL_MS) {
     return shopMetaCache;
@@ -339,7 +341,7 @@ export async function listErpShopMeta() {
   let pageNum = 1;
   let totalPages = 1;
   do {
-    const data = await erpPost("/product/jd/shopInfo/page", { pageNum, pageSize: 50 });
+    const data = await erpPost("/product/jd/shopInfo/page", { pageNum, pageSize: 50 }, options);
     for (const row of data?.records || []) {
       const mapped = publicShop(row);
       if (!mapped?.id) {
