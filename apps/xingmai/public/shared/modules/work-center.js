@@ -1117,23 +1117,104 @@
       search();
     }
 
+    function bindDailyProofNavigation(viewer,button,readImage) {
+      const group=button.closest('.wc-daily-row-panel,.wc-daily-shop-notes');
+      const images=group?[...group.querySelectorAll('[data-preview-image]')]:[button];
+      const title=viewer.querySelector('.wt-viewer-bar strong');
+      const image=viewer.querySelector('img');
+      const label=entry=>entry.getAttribute('aria-label')?.replace(/^查看\s*/,'')||image.alt;
+      title.textContent=label(button);
+      viewer.addEventListener('close',()=>button.focus({preventScroll:true}),{once:true});
+      if(images.length<2)return;
+      let index=images.indexOf(button),loading=false;
+      viewer.insertAdjacentHTML('beforeend',`<div class="wc-daily-gallery">
+        <button type="button" class="wc-btn" data-proof-previous>上一张</button>
+        <span role="status" data-proof-position></span>
+        <button type="button" class="wc-btn" data-proof-next>下一张</button>
+      </div>`);
+      const previous=viewer.querySelector('[data-proof-previous]'),next=viewer.querySelector('[data-proof-next]');
+      const position=viewer.querySelector('[data-proof-position]');
+      function refreshButtons(message='') {
+        previous.disabled=loading||index===0;
+        next.disabled=loading||index===images.length-1;
+        position.textContent=message||`${index+1} / ${images.length}`;
+      }
+      async function move(step) {
+        const target=index+step;
+        if(loading||target<0||target>=images.length)return;
+        loading=true;
+        refreshButtons('正在读取截图…');
+        let error='';
+        try {
+          const entry=images[target];
+          const proof=await readImage(entry);
+          if(!viewer.open)return;
+          image.alt=proof.name||'截图';
+          image.src='data:'+proof.mime+';base64,'+proof.data;
+          title.textContent=label(entry);
+          index=target;
+        } catch(failure) {
+          error=failure.message;
+        } finally {
+          loading=false;
+          refreshButtons(error);
+        }
+      }
+      previous.onclick=()=>move(-1);
+      next.onclick=()=>move(1);
+      viewer.addEventListener('keydown',event=>{
+        if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+        if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+        event.preventDefault();
+        move(event.key==='ArrowLeft'?-1:1);
+      });
+      refreshButtons();
+    }
+
+    function loadDailyThumbnails(host) {
+      const images=[...host.querySelectorAll('[data-daily-thumbnail]')];
+      const load=image=>{
+        image.addEventListener('load',()=>image.parentElement.classList.add('is-loaded'),{once:true});
+        image.addEventListener('error',()=>{
+          image.parentElement.querySelector('.wc-daily-thumbnail-status').textContent='点击查看';
+        },{once:true});
+        image.src=image.dataset.dailyThumbnail;
+      };
+      if(!window.IntersectionObserver){
+        images.forEach(load);
+        return;
+      }
+      const viewer=host.closest('dialog');
+      const observer=new IntersectionObserver(entries=>{
+        for(const {isIntersecting,target} of entries){
+          if(isIntersecting){observer.unobserve(target);load(target);}
+        }
+      },{root:viewer,rootMargin:'60px 0px'});
+      images.forEach(image=>observer.observe(image));
+      viewer?.addEventListener('close',()=>observer.disconnect(),{once:true});
+    }
+
     async function loadDailyShops(host,daily) {
       const params=new URLSearchParams({from:daily.date,to:daily.date,personId:daily.personId});
       try {
         const summary=await api('diary/summary?'+params);
         if(!host.isConnected)return;
         const rows=summary.rows.filter(row=>row.day===daily.date&&String(row.personId)===String(daily.personId));
-        host.innerHTML=rows.length?`<h3>当日已交店铺日报</h3>${rows.map(row=>window.XmWorkLegacy.dailyShopReport(row,summary.metrics)).join('')}`:
+        host.innerHTML=rows.length?`<div class="wc-daily-shop-section-head"><h3>当日已交店铺日报</h3><span>${rows.length} 家店</span></div>${rows.map((row,index)=>window.XmWorkLegacy.dailyShopReport(row,summary.metrics,index===0)).join('')}`:
           '<p class="wc-muted">当天暂无可查看的已交店铺日报。</p>';
+        loadDailyThumbnails(host);
+        const readImage=button=>api('diary/image?id='+encodeURIComponent(button.dataset.previewImage));
         host.addEventListener('click',async event=>{
           const button=event.target.closest('[data-preview-image]');
           if(!button||button.disabled)return;
           button.disabled=true;
           button.parentElement.querySelector('[data-diary-image-error]')?.remove();
           try {
-            const [image]=await Promise.all([api('diary/image?id='+encodeURIComponent(button.dataset.previewImage)),
-              window.XmWorkLegacy.loadShopDiaryUi()]);
-            if(host.isConnected&&dialog?.open)window.XmWorkRich.preview(dialog,'data:'+image.mime+';base64,'+image.data,image.name||'截图');
+            const [image]=await Promise.all([readImage(button),window.XmWorkLegacy.loadShopDiaryUi()]);
+            if(!host.isConnected||!dialog?.open||dialog.querySelector('.wt-image-viewer[open]'))return;
+            window.XmWorkRich.preview(dialog,'data:'+image.mime+';base64,'+image.data,image.name||'截图');
+            const viewer=dialog.querySelector('.wt-image-viewer[open]');
+            if(viewer)bindDailyProofNavigation(viewer,button,readImage);
           } catch(error) {
             if(host.isConnected) {
               const message=document.createElement('span');

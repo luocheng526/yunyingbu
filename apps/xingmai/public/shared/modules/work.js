@@ -1348,13 +1348,44 @@
   return fields.filter(metric => !compact || hasContent(report.items?.[metric.id]));
  }
 
- function dailyProofButton(image, label, inline = false) {
-  return '<button type="button" class="' + (inline ? 'wc-daily-row-action' : 'wc-daily-proof') +
-   '" data-preview-image="' + esc(image.id) + '" aria-label="' + esc(label) + '">' +
-   esc(inline ? "查看截图" : image.name && !/^image\.[a-z]+$/i.test(image.name) ? image.name : label) + '</button>';
+ function dailyProofButton(image, label, caption = "") {
+  return '<button type="button" class="wc-daily-proof" data-preview-image="' + esc(image.id) +
+   '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
+   '<span class="wc-daily-thumbnail" aria-hidden="true">' +
+   '<img data-daily-thumbnail="' + esc(diaryImageUrl(image.id)) + '" loading="lazy" decoding="async" alt="">' +
+   '<span class="wc-daily-thumbnail-status">加载中</span></span>' +
+   (caption ? '<span class="wc-daily-proof-caption">' + esc(caption) + '</span>' : '') + '</button>';
  }
 
- function dailyShopReport(report, metrics) {
+ function dailyProductCell(proofs, code, showNames) {
+  if (!proofs.length) return '<span class="wc-daily-evidence-empty" aria-label="未上传">—</span>';
+  return proofs.map((image, index) => {
+   const label = "查看 " + code + " 的 " + image.name + (proofs.length > 1 ? " " + (index + 1) : "");
+   return dailyProofButton(image, label, showNames ? image.name : "");
+  }).join("");
+ }
+
+ function dailyProductTable(products, productProofs) {
+  const columns = [...new Set(productProofs.flatMap(proofs => proofs.map(image => image.name)))];
+  if (!columns.length) return '<ul class="wc-daily-codes">' +
+   products.map(product => '<li>' + esc(product.sku || "商品 " + product.position) + '</li>').join("") + '</ul>';
+  const grouped = columns.length > 4;
+  const primary = grouped ? columns.slice(0, 3) : columns;
+  const headers = primary.map(label => '<th scope="col">' + esc(label) + '</th>').join("") +
+   (grouped ? '<th scope="col">其他截图</th>' : '');
+  const rows = products.map((product, index) => {
+   const code = product.sku || "商品 " + product.position;
+   const proofs = productProofs[index];
+   const cells = primary.map(label => '<td>' + dailyProductCell(proofs.filter(image => image.name === label), code, false) + '</td>');
+   if (grouped) cells.push('<td>' + dailyProductCell(proofs.filter(image => !primary.includes(image.name)), code, true) + '</td>');
+   return '<tr><th scope="row">' + esc(code) + '</th>' + cells.join("") + '</tr>';
+  });
+  return '<div class="wc-daily-evidence-wrap"><table class="wc-daily-evidence-table" aria-label="商品截图">' +
+   '<thead><tr><th scope="col">商品 SKU</th>' + headers + '</tr></thead><tbody>' + rows.join("") + '</tbody></table></div>';
+ }
+
+ function dailyShopReport(report, metrics, expandProducts = false) {
+  let openedProducts = false;
   const rows = shopReportFields(report, metrics, true).map(metric => {
    const item = report.items[metric.id];
    const label = metricLabel(metric);
@@ -1364,45 +1395,40 @@
    const photoCount = images.length + productProofs.reduce((total, proofs) => total + proofs.length, 0);
    const codes = summaryCodes(item).split("、").filter(Boolean);
    const note = itemDetailText(item);
-   const count = metric.notesOnly || item.count == null ? "—" : Number(item.count);
-   const showDetails = photoCount > 1 || codes.length > 1 || Boolean(note);
-   const cells = '<span class="wc-daily-row-label">' + esc(label) + '</span>' +
-    '<span class="wc-daily-row-count" aria-label="数量 ' + esc(count) + '">' + esc(count) + '</span>' +
-    '<span class="wc-daily-row-code' + (codes.length ? '' : ' is-empty') + '">' +
-    esc(codes[0] || "—") + (codes.length > 1 ? ' <small>+' + (codes.length - 1) + '</small>' : '') + '</span>';
-   if (!showDetails) {
-    const image = images[0] || productProofs.flat()[0];
-    return '<div class="wc-daily-row">' + cells +
-     (image ? '<span class="wc-daily-row-control">' + dailyProofButton(image, "查看" + label + "截图", true) + '</span>' : '') + '</div>';
-   }
-   const itemProofs = images.map((image, index) => dailyProofButton(image, "截图 " + (index + 1))).join("");
-   const productGroups = products.map((product, index) => {
-    const proofs = productProofs[index];
-    if (!proofs.length && codes.length <= 1) return "";
-    return '<div class="wc-daily-proof-group">' + (products.length > 1 ?
-     '<b>' + esc(product.sku || "商品 " + product.position) + '</b>' : '') +
-     proofs.map(image => dailyProofButton(image, image.name || "截图")).join("") + '</div>';
-   }).join("");
+   const count = metric.notesOnly || item.count == null ? "" : Number(item.count);
+   const showDetails = products.length > 0 || photoCount > 0 || codes.length > 1 || Boolean(note);
+   const facts = [codes.length > 1 ? codes.length + (products.length ? " 个 SKU" : " 个商品编号") : codes[0],
+    showDetails && photoCount ? photoCount + " 张截图" : ""].filter(Boolean);
+   const cells = '<span class="wc-daily-row-content"><strong>' + esc(metric.name) + '</strong>' +
+    (facts.length ? '<small>' + esc(facts.join(" · ")) + '</small>' : '') + '</span>' +
+    '<span class="wc-daily-row-count">' + (count === "" ? '—' :
+     '<strong>' + esc(count) + '</strong>' + (metric.unit ? '<small>' + esc(metric.unit) + '</small>' : '')) + '</span>';
+   if (!showDetails) return '<div class="wc-daily-row">' + cells + '</div>';
+   const itemProofs = images.map((image, index) => dailyProofButton(image, "查看" + label + "截图 " + (index + 1))).join("");
    const moreCodes = codes.length > 1 && !products.length ?
-    '<p class="wc-text">' + esc(codes.join("、")) + '</p>' : '';
-   return '<details class="wc-daily-row-details"><summary class="wc-daily-row">' + cells +
+    '<ul class="wc-daily-codes">' + codes.map(code => '<li>' + esc(code) + '</li>').join("") + '</ul>' : '';
+   const open = expandProducts && !openedProducts && products.length >= 1 && products.length <= 8;
+   openedProducts ||= open;
+   return '<details class="wc-daily-row-details"' + (open ? ' open' : '') + '><summary class="wc-daily-row">' + cells +
     '<span class="wc-daily-row-control"><span class="wc-daily-row-action">' +
-    (photoCount ? '截图 ' + photoCount : '查看明细') + '<span class="wc-daily-chevron" aria-hidden="true"></span></span></span></summary>' +
+    '<span class="wc-daily-expand">展开明细</span><span class="wc-daily-collapse">收起明细</span>' +
+    '<span class="wc-daily-chevron" aria-hidden="true"></span></span></span></summary>' +
     '<div class="wc-daily-row-panel">' + (note ? '<p class="wc-text">' + esc(note) + '</p>' : '') +
     moreCodes + (itemProofs ? '<div class="wc-daily-proof-group">' + itemProofs + '</div>' : '') +
-    productGroups + '</div></details>';
+    (products.length ? dailyProductTable(products, productProofs) : '') + '</div></details>';
   });
   const extras = (report.extra || []).map(choiceName).join("、");
   const proofs = Object.entries(report.proofs || {}).filter(([, images]) => images?.length);
-  return '<section class="wc-daily-shop"><h4>' + esc(report.shopName) + '</h4>' +
+  return '<section class="wc-daily-shop"><header class="wc-daily-shop-head"><h4>' + esc(report.shopName) + '</h4>' +
+   (rows.length ? '<span>' + rows.length + ' 项工作</span>' : '') + '</header>' +
    (rows.length ? '<div class="wc-daily-row wc-daily-row-head" aria-hidden="true">' +
-    '<span>工作内容</span><span>数量</span><span>SKU / SPU</span><span>明细</span></div>' + rows.join("") :
+    '<span>工作内容</span><span>数量</span><span>明细</span></div>' + rows.join("") :
     (!extras && !report.notes && !proofs.length ? '<p class="wc-muted wc-daily-shop-empty">暂无填报明细</p>' : '')) +
    (extras || report.notes || proofs.length ? '<div class="wc-daily-shop-notes">' +
     (extras ? '<p>其他工作 · ' + esc(extras) + '</p>' : '') +
     (report.notes ? '<p class="wc-text">备注 · ' + esc(report.notes) + '</p>' : '') +
     proofs.map(([label, images]) => '<div class="wc-daily-proof-group"><b>' + esc(label) + '</b>' +
-     images.map((image, index) => dailyProofButton(image, "截图 " + (index + 1))).join("") + '</div>').join("") +
+     images.map((image, index) => dailyProofButton(image, "查看" + label + "截图 " + (index + 1))).join("") + '</div>').join("") +
     '</div>' : '') + '</section>';
  }
 
