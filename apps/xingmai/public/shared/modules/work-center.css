@@ -1694,6 +1694,32 @@ html[data-theme=dark] .work-page .work-summary-panel {
   overflow-wrap: anywhere;
   border-top: 1px solid var(--wc-line);
 }
+.wc-daily-product-evidence {
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--wc-line);
+  border-radius: 8px;
+  background: var(--xm-ui-surface, #fff);
+}
+.wc-daily-product-evidence > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  margin-bottom: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.wc-daily-product-evidence > header span { color: var(--wc-muted); font-size: 12px; }
+.wc-daily-product-evidence > header strong { font-variant-numeric: tabular-nums; }
+.wc-daily-proof-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  --wc-daily-thumbnail-height: 144px;
+}
+.wc-daily-proof-grid .wc-daily-proof { width: 100%; min-width: 0; }
+.wc-daily-proof-grid .wc-daily-proof-caption { padding: 5px 6px; color: var(--wc-ink); }
 .wc-daily-evidence-empty { color: var(--wc-muted); }
 .wc-daily-detail .wt-viewer-bar strong { overflow-wrap: anywhere; }
 .wc-daily-gallery {
@@ -1750,6 +1776,12 @@ html[data-theme=dark] .work-page .work-summary-panel {
   .wc-daily-evidence-table th:first-child { width: 34%; padding-inline-start: 6px; font-size: 11px; }
   .wc-daily-evidence-table thead th { font-size: 10px; line-height: 1.3; }
   .wc-daily-thumbnail-status, .wc-daily-proof-caption { font-size: 10px; }
+  .wc-daily-product-evidence { padding: 8px; }
+  .wc-daily-proof-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    --wc-daily-thumbnail-height: 88px;
+  }
 }
 
 .wc-daily-history-entry {

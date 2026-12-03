@@ -1353,7 +1353,7 @@
    '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
    '<span class="wc-daily-thumbnail" aria-hidden="true">' +
    '<img data-daily-thumbnail="' + esc(diaryImageUrl(image.id)) + '" width="156" height="88" ' +
-   'style="max-width:100%;max-height:88px;object-fit:contain" loading="lazy" decoding="async" alt="">' +
+   'style="max-width:100%;max-height:var(--wc-daily-thumbnail-height,88px);object-fit:contain" loading="lazy" decoding="async" alt="">' +
    '<span class="wc-daily-thumbnail-status">加载中</span></span>' +
    (caption ? '<span class="wc-daily-proof-caption">' + esc(caption) + '</span>' : '') + '</button>';
  }
@@ -1366,19 +1366,26 @@
   }).join("");
  }
 
+ function dailyProductGallery(products, productProofs) {
+  return products.map((product, index) => {
+   const code = product.sku || "商品 " + product.position;
+   const proofs = productProofs[index];
+   return '<section class="wc-daily-product-evidence"><header><span>商品 SKU</span><strong>' + esc(code) + '</strong></header>' +
+    (proofs.length ? '<div class="wc-daily-proof-grid">' + dailyProductCell(proofs, code, true) + '</div>' :
+     '<p class="wc-muted">暂无截图</p>') + '</section>';
+  }).join("");
+ }
+
  function dailyProductTable(products, productProofs) {
   const columns = [...new Set(productProofs.flatMap(proofs => proofs.map(image => image.name)))];
   if (!columns.length) return '<ul class="wc-daily-codes">' +
    products.map(product => '<li>' + esc(product.sku || "商品 " + product.position) + '</li>').join("") + '</ul>';
-  const grouped = columns.length > 4;
-  const primary = grouped ? columns.slice(0, 3) : columns;
-  const headers = primary.map(label => '<th scope="col">' + esc(label) + '</th>').join("") +
-   (grouped ? '<th scope="col">其他截图</th>' : '');
+  if (columns.length > 4) return dailyProductGallery(products, productProofs);
+  const headers = columns.map(label => '<th scope="col">' + esc(label) + '</th>').join("");
   const rows = products.map((product, index) => {
    const code = product.sku || "商品 " + product.position;
    const proofs = productProofs[index];
-   const cells = primary.map(label => '<td>' + dailyProductCell(proofs.filter(image => image.name === label), code, false) + '</td>');
-   if (grouped) cells.push('<td>' + dailyProductCell(proofs.filter(image => !primary.includes(image.name)), code, true) + '</td>');
+   const cells = columns.map(label => '<td>' + dailyProductCell(proofs.filter(image => image.name === label), code, false) + '</td>');
    return '<tr><th scope="row">' + esc(code) + '</th>' + cells.join("") + '</tr>';
   });
   return '<div class="wc-daily-evidence-wrap"><table class="wc-daily-evidence-table" aria-label="商品截图">' +
@@ -3225,7 +3232,7 @@
   permissionVersion: 'catalog-2',
   mount: function(root) {
     var stopped=false, cleanup=null;
-    var cssPath='/shared/modules/work-center.css?v=daily-thumbnail-sizing';
+    var cssPath='/shared/modules/work-center.css?v=daily-proof-grid';
     var css=document.getElementById('work-center-css');
     if (!css) {
       css=document.createElement('link');css.id='work-center-css';css.rel='stylesheet';css.href=cssPath;document.head.appendChild(css);
