@@ -5,7 +5,8 @@ import { patchExpiredShopLogin, patchLive2OfflineRelogin } from "../src/modules/
 
 const homeJs = readFileSync(new URL("../public/shared/modules/home.js", import.meta.url), "utf8");
 
-test("live2 distinguishes a background login retry from verification that needs a user", () => {
+test("live2 exposes the shop login picker and manual recovery during a background retry", () => {
+  assert.match(homeJs, /closest\("\[data-connect-live2\]"\)[^\n]*\) \{\s*openConnectJingmai\(\);/);
   const section = (first, next) => homeJs.slice(homeJs.indexOf(`  function ${first}(`), homeJs.indexOf(`  function ${next}(`));
   const render = new Function("liveScope", "feeMonitorOf", "liveLinkOf", "escapeHtml",
     section("live2NeedsManualLogin", "live2FilterHtml") + section("liveShopCellHtml", "liveShopRowHtml") +
@@ -16,8 +17,8 @@ test("live2 distinguishes a background login retry from verification that needs 
     loginNeedsHuman: false, offlineReason: "暂未就绪，冷却后自动重试" };
   const verification = { ...retry, shop: "验证店铺", loginNeedsHuman: true,
     offlineReason: "京东要求完成登录验证，请在服务器登录窗口处理" };
-  assert.match(liveShopCellHtml({ key: "liveOn" }, retry), />自动重登<\/td>/);
-  assert.doesNotMatch(liveShopCellHtml({ key: "liveOn" }, retry), /data-live-login/);
+  assert.match(liveShopCellHtml({ key: "liveOn" }, retry), />自动重登<\/span>/);
+  assert.match(liveShopCellHtml({ key: "liveOn" }, retry), /data-live-login="自动店铺">重新登录<\/button>/);
   assert.match(liveShopCellHtml({ key: "liveOn" }, verification), /data-live-login="验证店铺"[^>]*>完成验证<\/button>/);
   assert.match(live2NeedHtml([], { live2Pack: { records: [retry, verification] } }), /1 家需要重新登录/);
   assert.equal(live2NeedHtml([retry]), "");

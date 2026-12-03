@@ -2640,7 +2640,7 @@
       '<span class="xm-hm-live-at">更新时间 ' + escapeHtml(updatedAt || "—") + "</span>" +
       live2NeedHtml(allShops, state) +
       '<button type="button" class="xm-hm-live-heads" data-live-heads>表头设置</button>' +
-      '<button type="button" class="xm-hm-live-refresh" data-connect-live2 title="用组织中心账号登录京麦和京准通">连接京麦</button>' +
+      '<button type="button" class="xm-hm-live-refresh" data-connect-live2 title="选择需要重新登录京麦的店铺">连接京麦</button>' +
       '<button type="button" class="xm-hm-live-refresh" data-refresh-live2>刷新</button></div></div>'
     );
   }
@@ -3217,8 +3217,9 @@
         var reason = row && row.offlineReason ? String(row.offlineReason) : "";
         if (typeof liveScope !== "undefined" && liveScope === "live2" && row && row.loginExpired === true) {
           if (!live2NeedsManualLogin(row)) {
-            return '<td class="xm-hm-num is-fee-warm" title="' +
-              escapeHtml(reason || "后台会自动重试登录") + '">自动重登</td>';
+            return '<td class="xm-hm-num is-fee-warm"><span class="xm-hm-login-cell"><span title="' +
+              escapeHtml(reason || "后台会自动重试登录") + '">自动重登</span><button type="button" class="xm-hm-login-link is-relogin" data-live-login="' +
+              escapeHtml(shop) + '">重新登录</button></span></td>';
           }
           var verification = row.loginNeedsHuman === true && reason.indexOf("京东要求完成登录验证") === 0;
           return (
@@ -3359,7 +3360,6 @@
       ".xm-hm-tip.is-on{display:block}" +
       ".xm-hm-body{position:relative;display:flex;flex-direction:column;gap:12px;overflow:visible}" +
       ".xm-hm.is-live .xm-hm-kpis-shell,.xm-hm.is-live2 .xm-hm-kpis-shell,.xm-hm.is-board .xm-hm-kpis-shell,.xm-hm.is-team .xm-hm-kpis-shell,.xm-hm.is-overview .xm-hm-kpis-shell,.xm-hm.is-week .xm-hm-kpis-shell,.xm-hm.is-live .xm-hm-set,.xm-hm.is-live2 .xm-hm-set,.xm-hm.is-board .xm-hm-set,.xm-hm.is-live .xm-hm-ranges,.xm-hm.is-live2 .xm-hm-ranges,.xm-hm.is-week .xm-hm-ranges{display:none}" +
-      ".xm-hm-live-refresh[data-connect-live2]{opacity:.55}" +
       ".xm-hm-live[hidden],.xm-hm-board[hidden],.xm-hm-teams[hidden],.xm-hm-week[hidden]{display:none}" +
       ".xm-hm-week-dialog{box-sizing:border-box;width:min(1180px,94vw);max-height:90vh;padding:0;border:1px solid #dbe3ef;border-radius:16px;background:var(--xm-card,#fff);color:var(--xm-text,#16253d);box-shadow:0 20px 80px #12233c40;font:14px 'Microsoft YaHei',sans-serif}.xm-hm-week-dialog[open]{display:flex;flex-direction:column;overflow:hidden}.xm-hm-week-dialog [hidden]{display:none!important}.xm-hm-week-dialog::backdrop{background:#132c4b66}.xm-hm-week-dialog *{box-sizing:border-box}.xm-hm-week-dialog>header{flex-shrink:0;position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:20px 26px;border-bottom:1px solid #e3e9f2;background:var(--xm-card,#fff)}.xm-hm-week-dialog h2{margin:5px 0 0;font-size:21px}.xm-hm-week-dialog small{color:#64748b;font-size:12px}.xm-hm-week-dialog [data-dialog-content]{padding:24px;overflow:auto;min-height:0}.xm-hm-week-dialog button,.xm-hm-week-dialog a{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #2673df;background:#2673df;color:white;border-radius:7px;padding:9px 14px;cursor:pointer;text-decoration:none;font-size:13px}.xm-hm-week-dialog button:disabled{opacity:.55;cursor:wait}.xm-hm-week-dialog button.is-secondary,.xm-hm-week-dialog a{background:var(--xm-card,#fff);color:#2673df;border-color:#c7d8ed}.xm-hm-week-dialog [data-dialog-close]{font-size:25px;border:0;background:transparent;color:#64748b;padding:0 6px}.xm-hm-week-dialog label{display:flex;flex-direction:column;gap:7px;font-size:13px;font-weight:500}.xm-hm-week-dialog input{font:inherit;width:100%;min-width:0;padding:10px;border:1px solid #ced9e6;border-radius:7px;color:inherit;background:var(--xm-card,#fff)}.xm-hm-week-dialog p{line-height:1.6;color:#63738b;font-size:13px}.xm-hm-week-account{background:#edf5ff;border:1px solid #d3e6ff;border-radius:10px;padding:18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;color:#16253d}.xm-hm-week-account>div{flex:1;min-width:240px}.xm-hm-week-account p{margin:6px 0}.xm-hm-week-account [hidden]{display:none}.xm-hm-week-account-label{max-width:500px;margin:20px 0}.xm-hm-week-config-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.xm-hm-week-config-grid>section{padding:20px;border:1px solid #dbe3ef;border-radius:10px;min-width:0}.xm-hm-week-config-grid h3{margin:0 0 18px}.xm-hm-week-config-grid label{margin-bottom:16px}.xm-hm-week-config-grid details{border-top:1px solid #e3e9f2;padding-top:14px}.xm-hm-week-config-grid summary{cursor:pointer;color:#2673df}.xm-hm-week-range-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}.xm-hm-week-dialog .xm-hm-week-check{display:flex;flex-direction:row;align-items:flex-start;font-size:12px;line-height:1.6;font-weight:400}.xm-hm-week-check input{width:16px;height:16px;flex:none}.xm-hm-week-notice{padding:12px 15px;background:#eef7f2;border-radius:7px;color:#236341!important}.xm-hm-week-notice.is-error{background:#fff1ef;color:#b63222!important}.xm-hm-week-dialog footer{display:flex;gap:12px;justify-content:flex-end;margin-top:18px}.xm-hm-week-history-filter{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:20px}.xm-hm-week-history-filter p{flex:1;min-width:200px;margin:0 0 5px}.xm-hm-week-history-list{display:flex;flex-direction:column;gap:12px}.xm-hm-week-history-list article{display:flex;justify-content:space-between;align-items:center;gap:16px;border:1px solid #dbe3ef;padding:18px;border-radius:10px;flex-wrap:wrap}.xm-hm-week-history-list p{margin:8px 0}.xm-hm-week-history-actions{display:flex;gap:8px;flex-wrap:wrap}.xm-hm-week-status{font-size:12px;background:#fff4dc;color:#925d0a;padding:4px 8px;border-radius:5px}.xm-hm-week-status.is-sent{background:#e6f5ec;color:#237647}.xm-hm-week-empty{text-align:center;padding:65px 20px;border:1px dashed #ccd8e7;border-radius:12px;background:#f8fafc;color:#16253d}.xm-hm-week-empty b{font-size:18px}.xm-hm-week-history-preview{overflow:auto;max-height:55vh;border:1px solid #dbe3ef;border-radius:8px;padding:12px}.xm-hm-week-history-preview img{max-width:none;width:1900px;height:auto}.xm-hm-week-history-preview .xm-hm-week-bar{display:none}.xm-hm-week-history-preview .xm-hm-week-head{position:static}.xm-hm-week-history-preview .xm-hm-week-team{margin-bottom:20px}@media(max-width:720px){.xm-hm-week-config-grid{grid-template-columns:1fr}.xm-hm-week-dialog [data-dialog-content]{padding:16px}.xm-hm-week-dialog>header{padding:16px}}" +
       ".xm-hm-week-ding-tabs{display:flex;gap:10px;margin:20px 0;flex-wrap:wrap}.xm-hm-week-ding-tabs button[aria-selected=false]{background:var(--xm-card,#fff);color:#426080;border-color:#d3deeb}.xm-hm-week-dialog select,.xm-hm-week-dialog textarea{font:inherit;width:100%;min-width:0;padding:10px;border:1px solid #ced9e6;border-radius:7px;color:inherit;background:var(--xm-card,#fff)}.xm-hm-week-dialog textarea{resize:vertical}.xm-hm-week-dialog [data-ding-panel]>.xm-hm-week-config-grid{max-width:960px}.xm-hm-week-dialog [data-ding-manual],.xm-hm-week-dialog [data-ding-reuse]{grid-column:1/-1}.xm-hm-week-dialog [data-ding-panel] label{min-width:0}.xm-hm-week-form-actions{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0 12px}.xm-hm-week-ding-choices{display:flex;flex-direction:column;gap:12px;margin:24px 0}.xm-hm-week-ding-choices label{flex-direction:row;align-items:flex-start;padding:16px;border:1px solid #d3deeb;border-radius:10px}.xm-hm-week-ding-choices input{width:18px;flex:none;margin-top:3px}.xm-hm-week-ding-choices small{display:block;line-height:1.7;margin-top:6px;overflow-wrap:anywhere}.xm-hm-week-ding-choices label:has(input:checked){background:#edf5ff;border-color:#2673df}@media(max-width:720px){.xm-hm-week-ding-tabs{gap:6px}.xm-hm-week-ding-tabs button{flex:1;min-width:85px;padding:9px 7px}}" +
@@ -7043,8 +7043,8 @@
           watchLive2();
           return;
         }
-        if (event.target.closest("[data-connect-live2]")) {
-          startLive2();
+        if (event.target.closest("[data-connect-live2]") || event.target.closest("[data-connect-jingmai]")) {
+          openConnectJingmai();
           return;
         }
         if (event.target.closest("[data-refresh-live]")) {
@@ -7052,14 +7052,6 @@
             return;
           }
           refreshLive();
-          return;
-        }
-        if (event.target.closest("[data-connect-jingmai]")) {
-          if (state.view === "live2") {
-            startLive2();
-            return;
-          }
-          openConnectJingmai();
           return;
         }
         if (event.target.closest("[data-show-teams]")) {
