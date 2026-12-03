@@ -158,7 +158,10 @@ function productIdentity(row, dimension, fallbackShop = "") {
   const product = id(row.productId ?? row.spuId);
   const sku = id(row.skuId);
   const shop = id(row.shopId ?? fallbackShop);
-  return shop && product && (dimension !== "sku" || sku) ? [shop, product, dimension === "sku" ? sku : ""].join("/") : "";
+  // The ERP's SKU detail also includes explicit SPU rows for amounts without an assigned SKU.
+  return shop && product && (dimension !== "sku" || sku || row.dimension === "spu")
+    ? [shop, product, dimension === "sku" ? sku : ""].join("/")
+    : "";
 }
 
 function requirements(shopIds) {
@@ -167,11 +170,12 @@ function requirements(shopIds) {
 }
 
 export function createBiArchiveWorker({
-  store, loadErp = () => import("./erp.js"), clock = () => new Date(), yieldMs = 200, jobsPerRun = 40
+  store, loadErp = () => import("./erp.js"), clock = () => new Date(),
+  yieldMs = 125, concurrency = 4, jobsPerRun = 96
 } = {}) {
   let active;
   const failures = new Map();
-  let nextErp;
+  let nextErp = 0;
 
   function run() {
     if (!active) active = store.locked(work).finally(() => { active = null; });
@@ -183,13 +187,23 @@ export function createBiArchiveWorker({
     const days = archiveDays(today, shanghaiHour(now));
     const inventory = keyed(await store.inventory());
     const erp = await loadErp();
-    let left = jobsPerRun;
     const collected = [];
 
     async function pull(path, payload) {
-      if (nextErp > Date.now()) await new Promise(resolve => setTimeout(resolve, nextErp - Date.now()));
-      try { return await erp.erpPost(path, payload, { signal: AbortSignal.timeout(90_000) }); }
-      finally { nextErp = Date.now() + yieldMs; }
+      for (let attempt = 0; ; attempt += 1) {
+        // Space request starts across workers, while allowing previous responses to resolve in parallel.
+        while (nextErp > performance.now()) {
+          await new Promise(resolve => setTimeout(resolve, nextErp - performance.now()));
+        }
+        nextErp = performance.now() + yieldMs;
+        try {
+          return await erp.erpPost(path, payload, { signal: AbortSignal.timeout(90_000) });
+        } catch (error) {
+          if (error.statusCode !== 429) throw error;
+          nextErp = Math.max(nextErp, performance.now() + 5000);
+          if (attempt > 0) throw error;
+        }
+      }
     }
 
     function due(day, key, expiry = 0) {
@@ -198,12 +212,10 @@ export function createBiArchiveWorker({
         !(failures.get(day + "/" + key) > now.getTime());
     }
 
-    async function save(day, key, fn) {
-      if (left <= 0) return false;
-      left -= 1;
+    async function save(day, key, fetchData) {
       const keyName = day + "/" + key;
       try {
-        const { data, rows } = await fn();
+        const { data, rows } = await fetchData();
         const savedAt = clock().getTime();
         await store.save(day, key, data, rows, savedAt);
         inventory.set(keyName, { day, key, rows, savedAt });
@@ -211,14 +223,31 @@ export function createBiArchiveWorker({
         collected.push(keyName);
         return true;
       } catch (error) {
-        failures.set(keyName, now.getTime() + RETRY_MS);
+        failures.set(keyName, clock().getTime() + RETRY_MS);
         console.warn("[xingmai-bi] 待重试", keyName, error?.dataStatus ? error.message : error?.statusCode || error?.code || "采集失败");
         return false;
       }
     }
 
-    async function saveArray(day, key, fn) {
-      return save(day, key, async () => { const data = array(await fn()); return { data, rows: data.length }; });
+    function job(day, key, fetchData, expiry = 0) {
+      return due(day, key, expiry) ? { day, key, fetchData } : null;
+    }
+
+    function arrayJob(day, key, fn, expiry) {
+      return job(day, key, async () => {
+        const data = array(await fn());
+        return { data, rows: data.length };
+      }, expiry);
+    }
+
+    async function drain(jobs) {
+      let index = 0;
+      await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
+        while (index < jobs.length) {
+          const { day, key, fetchData } = jobs[index++];
+          await save(day, key, fetchData);
+        }
+      }));
     }
 
     if (due(BI_META_DAY, "directory", 24 * 60 * 60_000)) {
@@ -235,8 +264,6 @@ export function createBiArchiveWorker({
     const shopIds = Object.values(directory.names)
       .sort((a, b) => a.shopName.localeCompare(b.shopName, "zh")).map(shop => shop.id);
     const defaultShop = shopIds[0];
-    if (due(BI_META_DAY, "live", META_REFRESH_MS)) await saveArray(BI_META_DAY, "live", () => pull(BI_PATHS.live, {}));
-    if (due(BI_META_DAY, "groups", 24 * 60 * 60_000)) await saveArray(BI_META_DAY, "groups", () => pull(BI_PATHS.groups, {}));
 
     function scope(day, shops) {
       return { startDate: day, endDate: day, shopIds: shops.map(token) };
@@ -284,8 +311,8 @@ export function createBiArchiveWorker({
         return { ...firstPage, total: records.length, records, list: undefined };
       }
     }
-    async function pages(day, key, path, params, identity) {
-      await save(day, key, async () => {
+    function pages(day, key, path, params, identity) {
+      return job(day, key, async () => {
         const data = await capture(path, params, identity);
         if (path === BI_PATHS.catalog) {
           const scopeIds = new Set(params.shopIds.map(id));
@@ -296,87 +323,116 @@ export function createBiArchiveWorker({
       });
     }
 
-    const newest = days.at(-1);
-    async function collectCore(day) {
-      const base = scope(day, shopIds);
-      if (due(day, "channel")) await save(day, "channel", async () => {
-        const result = await pull(BI_PATHS.channel, { ...base, dimension: "shop", onlyHasData: true });
+    function channelJob(day) {
+      return job(day, "channel", async () => {
+        const result = await pull(BI_PATHS.channel, { ...scope(day, shopIds), dimension: "shop", onlyHasData: true });
         const list = rowsOf(result, "list");
         if (list.some(row => !directory.names[id(row.shopId)])) throw archiveError("店铺范围与 ERP 目录不一致", 502);
         return { data: { ...result, list, shopIds }, rows: list.length };
       });
-      for (const includeZero of [false, true]) {
-        for (const dimension of DIMENSIONS) {
-          const key = "catalog:" + dimension + (includeZero ? "" : ":active");
-          if (due(day, key)) await pages(day, key, BI_PATHS.catalog,
-            { ...base, dimension, includeZero, orderBy: "salesAmount", orderDirection: "desc" },
-            row => productIdentity(row, dimension));
-        }
-      }
-      const range = { startTime: day + " 00:00:00", endTime: day + " 23:59:59", thirdCategoryIds: [], shopIds: shopIds.map(token) };
-      if (due(day, "history")) await saveArray(day, "history", () => pull(BI_PATHS.history,
-        { type: 0, startDate: range.startTime, endDate: range.endTime, shopIds: range.shopIds }));
-      if (due(day, "categories")) await saveArray(day, "categories", () => pull(BI_PATHS.categories, range));
-      if (due(day, "brands")) await pages(day, "brands", BI_PATHS.brands, { ...range, orderBy: "payAmount", asc: false },
+    }
+
+    function taxonomyScope(day, ids) {
+      return { startTime: day + " 00:00:00", endTime: day + " 23:59:59", thirdCategoryIds: [], shopIds: ids.map(token) };
+    }
+
+    function brandsJob(day, key, range) {
+      return pages(day, key, BI_PATHS.brands, { ...range, orderBy: "payAmount", asc: false },
         row => id(row.brandId ?? row.brandName));
     }
 
-    async function collectCards(shop) {
+    function coreJobs(day) {
+      const jobs = [channelJob(day)];
+      const base = scope(day, shopIds);
+      for (const includeZero of [false, true]) {
+        for (const dimension of DIMENSIONS) {
+          const key = "catalog:" + dimension + (includeZero ? "" : ":active");
+          jobs.push(pages(day, key, BI_PATHS.catalog,
+            { ...base, dimension, includeZero, orderBy: "salesAmount", orderDirection: "desc" },
+            row => productIdentity(row, dimension)));
+        }
+      }
+      const range = taxonomyScope(day, shopIds);
+      jobs.push(
+        arrayJob(day, "history", () => pull(BI_PATHS.history,
+          { type: 0, startDate: range.startTime, endDate: range.endTime, shopIds: range.shopIds })),
+        arrayJob(day, "categories", () => pull(BI_PATHS.categories, range)),
+        brandsJob(day, "brands", range)
+      );
+      return jobs.filter(Boolean);
+    }
+
+    function cardsJob(shop) {
       const key = "cards:" + (shop ?? "all");
-      if (due(BI_META_DAY, key, 24 * 60 * 60_000)) await save(BI_META_DAY, key, async () => {
+      return job(BI_META_DAY, key, async () => {
         const scopeIds = shop ? [shop] : shopIds;
         const records = array(await pull(BI_PATHS.cards, { shopIds: scopeIds.map(token) }));
         return { data: { shopIds: scopeIds, records }, rows: records.length };
-      });
+      }, 24 * 60 * 60_000);
     }
 
-    async function collectDetails(day, reserve = 0) {
-      if (inventory.has(day + "/complete") || !inventory.has(day + "/channel")) return;
+    async function detailPlan(day) {
+      if (inventory.has(day + "/complete") || !inventory.has(day + "/channel")) return null;
       const channel = (await store.read(day, "channel"))?.data;
-      if (!channel) return;
+      if (!channel) return null;
       const ids = dataShopIds(channel);
       if (ids.includes(defaultShop)) {
         ids.splice(ids.indexOf(defaultShop), 1);
         ids.unshift(defaultShop);
       }
+      const jobs = [];
       for (const shop of ids) {
-        if (left <= reserve) break;
         for (const dimension of DIMENSIONS) {
           const key = "detail:" + shop + ":" + dimension;
-          if (due(day, key)) await pages(day, key, BI_PATHS.detail,
+          jobs.push(pages(day, key, BI_PATHS.detail,
             { ...scope(day, [shop]), shopIds: undefined, shopId: token(shop), dimension, orderBy: "salesAmount", orderDirection: "desc" },
-            row => productIdentity(row, dimension, shop));
+            row => productIdentity(row, dimension, shop)));
         }
-        const range = { startTime: day + " 00:00:00", endTime: day + " 23:59:59", thirdCategoryIds: [], shopIds: [token(shop)] };
-        if (due(day, "categories:" + shop)) await saveArray(day, "categories:" + shop, () => pull(BI_PATHS.categories, range));
-        if (due(day, "brands:" + shop)) await pages(day, "brands:" + shop, BI_PATHS.brands,
-          { ...range, orderBy: "payAmount", asc: false }, row => id(row.brandId ?? row.brandName));
+        const range = taxonomyScope(day, [shop]);
+        jobs.push(arrayJob(day, "categories:" + shop, () => pull(BI_PATHS.categories, range)), brandsJob(day, "brands:" + shop, range));
       }
+      return { day, ids, jobs: jobs.filter(Boolean) };
+    }
+
+    async function markComplete({ day, ids }) {
       if (requirements(ids).every(key => inventory.has(day + "/" + key))) {
-        await store.save(day, "complete", { shopCount: ids.length }, ids.length, now.getTime());
+        await store.save(day, "complete", { shopCount: ids.length }, ids.length, clock().getTime());
       }
     }
-    await collectCards(null);
-    if (defaultShop) await collectCards(defaultShop);
+
+    const newest = days.at(-1);
+    const metadata = [
+      arrayJob(BI_META_DAY, "live", () => pull(BI_PATHS.live, {}), META_REFRESH_MS),
+      cardsJob(null),
+      defaultShop && cardsJob(defaultShop),
+      arrayJob(BI_META_DAY, "groups", () => pull(BI_PATHS.groups, {}), 24 * 60 * 60_000)
+    ].filter(Boolean);
     if (newest) {
-      await collectCore(newest);
-      await collectDetails(newest, Math.max(0, left - 12));
+      await drain([channelJob(newest)].filter(Boolean));
+      const plan = await detailPlan(newest);
+      await drain([...coreJobs(newest), ...metadata, ...(plan?.jobs ?? [])]);
+      if (plan) await markComplete(plan);
+    } else {
+      await drain(metadata);
     }
     const older = days.slice(0, -1).reverse();
+    const backlog = [...shopIds.filter(shop => shop !== defaultShop).map(cardsJob).filter(Boolean), ...older.flatMap(coreJobs)];
+    const firstBatch = backlog.slice(0, jobsPerRun);
+    await drain(firstBatch);
+    if (backlog.length > jobsPerRun) return { collected, more: true };
+
+    const plans = [], details = [];
+    const remaining = jobsPerRun - firstBatch.length;
     for (const day of older) {
-      if (left <= 0) break;
-      if (REQUIRED.some(key => due(day, key))) await collectCore(day);
+      const plan = await detailPlan(day);
+      if (!plan) continue;
+      plans.push(plan);
+      details.push(...plan.jobs);
+      if (details.length > remaining) break;
     }
-    // Single-shop cards refresh independently of the selected reporting date.
-    for (const shop of shopIds) {
-      if (left <= 0) break;
-      await collectCards(shop);
-    }
-    for (const day of older) {
-      if (left <= 0) break;
-      await collectDetails(day);
-    }
-    return { collected };
+    await drain(details.slice(0, remaining));
+    for (const plan of plans) await markComplete(plan);
+    return { collected, more: details.length > remaining };
   }
 
   return { run, failures };
@@ -388,12 +444,20 @@ let timer;
 
 export function startBiArchiveScheduler() {
   if (timer || process.env.NODE_TEST_CONTEXT || process.env.XM_BI_ARCHIVE_JOBS === "0") return;
-  const tick = () => worker.run().catch(error =>
-    console.warn("[xingmai-bi] 归档稍后重试", error?.dataStatus || error?.code || "数据库或 ERP 暂不可用"));
-  timer = setInterval(tick, 60_000);
-  timer.unref();
+  async function tick() {
+    let delay = 60_000;
+    try {
+      if ((await worker.run()).more) delay = 250;
+    } catch (error) {
+      console.warn("[xingmai-bi] 归档稍后重试", error?.dataStatus || error?.code || "数据库或 ERP 暂不可用");
+    } finally {
+      timer = setTimeout(tick, delay);
+      timer.unref();
+    }
+  }
   // The host initializes the MySQL pool after importing its routes.
-  setTimeout(tick, 4000).unref();
+  timer = setTimeout(tick, 4000);
+  timer.unref();
 }
 
 export async function biArchiveStatus(now = new Date()) {

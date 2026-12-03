@@ -179,6 +179,7 @@ export async function erpPost(path, body, options = {}) {
   } catch (err) {
     throw asError(`星脉 ERP 连不上：${err.message}`, 502);
   }
+  if (res.status === 429) throw asError("星脉 ERP 请求过于频繁", 429);
   const payload = await readJson(res);
   if (isUnauthorized(res, payload) && !retried) {
     session = { token: "", expiresAt: 0 };
@@ -186,6 +187,7 @@ export async function erpPost(path, body, options = {}) {
     return erpPost(path, body, { ...options, retried: true });
   }
   const code = Number(payload?.code);
+  if (code === 429) throw asError("星脉 ERP 请求过于频繁", 429);
   if (code !== 200 && code !== 0) {
     throw asError(payload?.message || `星脉 ERP 失败（${code || res.status}）`, res.status === 401 ? 401 : 502);
   }

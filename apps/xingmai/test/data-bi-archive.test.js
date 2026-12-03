@@ -96,6 +96,46 @@ test("worker persists all datasets and restarting does not request completed day
   assert.equal(calls.slice(count).some(([, p]) => (p.startTime ?? p.startDate)?.startsWith(oct2)), false);
 });
 
+test("a run completes yesterday with bounded concurrency even with a small backfill batch", async () => {
+  const { store, erp, options } = fixture();
+  const manyShops = Object.fromEntries(Array.from({ length: 15 }, (_, i) => {
+    const id = String(i + 1);
+    return [id, { id, shopName: "店铺 " + id }];
+  }));
+  let inFlight = 0, peak = 0;
+  const source = {
+    listErpShopMeta: async () => ({ names: manyShops }),
+    async erpPost(...args) {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      try {
+        await new Promise(resolve => setTimeout(resolve, 1));
+        const [path, params] = args;
+        const response = await erp.erpPost(...args);
+        if (path === BI_PATHS.detail && params.shopId === 1 && params.dimension === "sku") {
+          const unassigned = { ...response.records[0], skuId: null, dimension: "spu" };
+          return { ...response, records: [...response.records, unassigned], total: response.total + 1 };
+        }
+        return response;
+      } finally {
+        inFlight -= 1;
+      }
+    }
+  };
+  const worker = createBiArchiveWorker({ ...options, loadErp: async () => source, concurrency: 3, jobsPerRun: 1 });
+  const first = await worker.run();
+  assert.equal(peak, 3);
+  assert.equal((await store.read(oct2, "complete")).data.shopCount, 15);
+  const detail = (await store.read(oct2, "detail:1:sku")).data.records;
+  assert.deepEqual(detail.map(row => row.skuId), [100, null]);
+  assert.equal(await store.read(oct1, "complete"), undefined);
+  assert.equal(first.more, true);
+  const snapshots = (await store.inventory()).filter(row => row.day === oct2).length;
+  const second = await worker.run();
+  assert.equal(second.collected.some(key => key.startsWith(oct2)), false);
+  assert.equal((await store.inventory()).filter(row => row.day === oct2).length, snapshots);
+});
+
 test("archived channel, detail and product queries use scoped snapshots with sorting and filters", async () => {
   const { store, calls, options } = fixture();
   await createBiArchiveWorker(options).run();
