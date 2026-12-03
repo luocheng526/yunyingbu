@@ -1494,7 +1494,7 @@
       var buttons = mod.pages.map(function (page) {
         return '<button type="button" data-act="page" data-page="' + esc(page.id) + '" class="' + (page.id === state.page ? "is-on" : "") + '">' + esc(page.label) + "</button>";
       }).join("");
-      if (mod.id === "goods") {
+      if (mod.id === "goods" && (window.location?.pathname?.replace(/\/+$/, "") || "/bound") === "/bound") {
         buttons += '<button type="button" data-act="page" data-page="marketAnalysis" class="' + (state.page === "marketAnalysis" ? "is-on" : "") + '">边界市场分析</button>';
       }
       if (mod.id === "mine" && state.admin) {
@@ -2497,25 +2497,32 @@
     marketDispose = null;
   }
 
-  function paintMarket(root) {
-    if (root.querySelector(".bound-market")) return;
-    root.innerHTML = '<div class="bd-app xm-ui-scope"><nav class="bd-side" aria-label="边界数据中心">' + renderNav() + '</nav>' +
-      '<section class="bd-main bound-market" aria-label="边界市场分析"><p role="status">正在打开边界市场分析…</p></section></div>';
-    var section = root.querySelector(".bound-market");
-    var token = active;
+  var marketPanel = '<section class="bd-main bound-market" aria-label="边界市场分析"><p role="status">正在打开边界市场分析…</p></section>';
+
+  function mountMarketPanel(section, openConnection) {
+    var mounted = true;
+    var dispose;
     marketImport ||= import("/api/bound/market/client.js");
     marketImport.then(function (module) {
-      if (token !== active || state.page !== "marketAnalysis" || !root.contains(section)) return;
-      marketDispose = module.mountMarket(section, {
-        openConnection: function () {
-          state.page = "link";
-          load(root, token);
-          paint(root);
-        }
-      });
+      if (mounted) dispose = module.mountMarket(section, { openConnection: openConnection });
     }).catch(function () {
       marketImport = null;
-      if (root.contains(section)) section.textContent = "边界市场分析暂时无法打开，请刷新页面重试。";
+      if (mounted) section.textContent = "边界市场分析暂时无法打开，请刷新页面重试。";
+    });
+    return function () {
+      mounted = false;
+      if (dispose) dispose();
+    };
+  }
+
+  function paintMarket(root) {
+    if (root.querySelector(".bound-market")) return;
+    root.innerHTML = '<div class="bd-app xm-ui-scope"><nav class="bd-side" aria-label="边界数据中心">' + renderNav() + '</nav>' + marketPanel + '</div>';
+    var token = active;
+    marketDispose = mountMarketPanel(root.querySelector(".bound-market"), function () {
+      state.page = "link";
+      load(root, token);
+      paint(root);
     });
   }
 
@@ -3227,7 +3234,7 @@
       // Existing links still open the connection page after the test panel was retired.
       var boundQuery = new URLSearchParams(window.location && window.location.search || '');
       if (boundQuery.has('probeDate')) state.page = 'link';
-      if (boundQuery.get('view') === 'market') state.page = 'marketAnalysis';
+      if (!boundQuery.has('probeDate') && boundQuery.get('view') === 'market') state.page = 'marketAnalysis';
       ensureStyle();
       if (root.classList) {
         root.classList.add("xm-ui-scope");
@@ -3263,6 +3270,22 @@
       if (root) {
         root.innerHTML = "";
       }
+    }
+  };
+
+  window.XmModules["/bound/overview"] = window.XmModules["/bound"];
+  window.XmModules["/bound/market"] = {
+    mount: function (root) {
+      ensureStyle();
+      root.classList.add("xm-ui-scope");
+      root.innerHTML = marketPanel;
+      var close = mountMarketPanel(root.querySelector(".bound-market"), function () {
+        window.location.assign("/bound/overview?probeDate");
+      });
+      return function () {
+        close();
+        root.replaceChildren();
+      };
     }
   };
 })();
