@@ -1332,28 +1332,22 @@
   })?.focus({ preventScroll: true });
  }
 
- function renderSummaryDialog(rows, metrics) {
-  var dialog = state.summaryDialog;
-  if (!dialog) return "";
-  if (dialog.type === "metric") return renderMetricReview(dialog);
-  var report = rows[dialog.index];
-  if (!report) {
-   return "";
+ function shopReportBody(report, metrics, compact) {
+  function hasContent(item) {
+   return item && (Number(item.count) || itemDetailText(item) || summaryCodes(item) || item.images?.length || item.products?.length);
   }
-  var title = "日报详情";
-  var body =
-   "<p>" +
-   esc(report.day) +
-   "　" +
-   esc(report.personName) +
-   "　" +
-   esc(report.shopName) +
-   "</p>" +
-   summaryTable(
+  var fields = metrics.slice();
+  var known = new Set(metrics.map(metric => metric.id));
+  var notesOnly = ["预警单", "处置记录", "信息违规"];
+  var otherIds = compact ? Object.keys(report.items || {}) : notesOnly;
+  for (var id of otherIds) {
+   if (!known.has(id) && hasContent(report.items?.[id])) {
+    fields.push({ id: id, name: id, notesOnly: notesOnly.includes(id) });
+   }
+  }
+  return summaryTable(
     ["工作内容", "数量", "SKU / SPU", "明细"],
-    metrics.concat(["预警单", "处置记录", "信息违规"].filter(function (id) {
-     return itemDetailText(report.items?.[id]) || report.items?.[id]?.images?.length;
-    }).map(function (id) { return { id: id, name: id, notesOnly: true }; }))
+    fields.filter(metric => !compact || hasContent(report.items?.[metric.id]))
      .map(function (metric) {
       var item = (report.items && report.items[metric.id]) || {};
       return (
@@ -1372,7 +1366,28 @@
    ) +
    ((report.extra || []).length ? "<p>其他工作　" + esc(report.extra.map(choiceName).join("、")) + "</p>" : "") +
    (report.notes ? "<p>备注　" + esc(report.notes) + "</p>" : "") +
-   imageButtons((report.proofs && report.proofs["备注"]) || []);
+   Object.entries(report.proofs || {}).filter(([,images]) => images?.length).map(([label,images]) =>
+    "<p>" + esc(label) + "　" + imageButtons(images) + "</p>").join("");
+ }
+
+ function renderSummaryDialog(rows, metrics) {
+  var dialog = state.summaryDialog;
+  if (!dialog) return "";
+  if (dialog.type === "metric") return renderMetricReview(dialog);
+  var report = rows[dialog.index];
+  if (!report) {
+   return "";
+  }
+  var title = "日报详情";
+  var body =
+   "<p>" +
+   esc(report.day) +
+   "　" +
+   esc(report.personName) +
+   "　" +
+   esc(report.shopName) +
+   "</p>" +
+   shopReportBody(report, metrics, false);
   return (
    '<div class="work-modal"><div class="work-dialog" role="dialog">' +
    uiCard(title, body + uiButton("关闭", "data-summary-close", { variant: "secondary" })) +
@@ -3029,6 +3044,7 @@
     if (root.isConnected) oops(root)(error);
    });
   },
+  shopReportBody: shopReportBody,
   mountSummary: function (root, summary, sku) {
    state.summary = summary;
    state.summaryDialog = null;
@@ -3120,7 +3136,7 @@
     if(window.XmWorkCenter?.permissionVersion==='catalog-2')run();
     else {
       root.innerHTML='<div style="padding:32px">正在打开工作中心…</div>';
-      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=20261203-product-proof-templates';script.onload=run;
+      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=20261203-daily-shop-detail';script.onload=run;
       script.onerror=function(){if(!stopped)root.innerHTML='<div style="padding:32px">工作中心加载失败，请刷新页面重试。</div>';};
       document.head.appendChild(script);
     }

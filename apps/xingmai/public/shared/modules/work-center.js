@@ -1032,7 +1032,50 @@
         drafts[date] = Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]));
       });
     }
-    function dailyDetail(id){const r=dailyCache.get(id)||data.dailies.find(x=>x.id===id);if(!r)return;const report=v=>`<p class="wc-muted">${esc(v.personName)} · ${esc(v.date)} · ${esc(v.teamName)} · 版本 ${v.revision||r.revision}</p>${table(['关联任务','提交时状态','进度'],(v.snapshot?.tasks||[]).map(t=>[link(t.title,'task',t.id),status(t.status),t.progress+'%']))}${teamSnapshot(v.snapshot?.team)}${(v.snapshot?.work||[]).length?card('自主工作快照',workTable(v.snapshot.work)):''}${Object.entries(v.notes||{}).map(([k,text])=>`<h3 style="margin-top:16px">${esc(k)}</h3><p class="wc-text">${esc(text||'—')}</p>${imageCards(v.composerImages,r.id,k)}`).join('')}`;modal('工作日报',report(r)+(r.history?.length?`<details><summary>历史版本（${r.history.length}）</summary>${r.history.slice().reverse().map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));}
+    function dailyDetail(id) {
+      const daily=dailyCache.get(id)||data.dailies.find(row=>row.id===id);
+      if(!daily)return;
+      function report(version,shops='') {
+        const notes=Object.entries(version.notes||{}).filter(([label,text])=>
+          String(text||'').trim()||version.composerImages?.some(image=>image.field===label));
+        const tasks=version.snapshot?.tasks||[],work=version.snapshot?.work||[];
+        return `<p class="wc-muted">${esc(version.personName)} · ${esc(version.date)} · ${esc(version.teamName)} · 版本 ${esc(version.revision||daily.revision)}</p>
+          ${shops}
+          ${notes.map(([label,text])=>`<h3>${esc(label)}</h3><p class="wc-text">${esc(text)}</p>${imageCards(version.composerImages,daily.id,label)}`).join('')}
+          ${tasks.length?table(['关联任务','提交时状态','进度'],tasks.map(t=>[link(t.title,'task',t.id),status(t.status),t.progress+'%'])):''}
+          ${teamSnapshot(version.snapshot?.team)}${work.length?card('自主工作快照',workTable(work)):''}
+          ${!notes.length&&!tasks.length&&!work.length&&!version.snapshot?.team?'<p class="wc-muted">本版没有填写工作补充或关联任务。</p>':''}`;
+      }
+      const shops=daily.submittedAt&&can('reports')?'<section data-daily-shops aria-live="polite">正在读取店铺日报…</section>':'';
+      const history=(daily.history||[]).slice().reverse();
+      modal('工作日报',report(daily,shops)+(history.length?`<details><summary>历史版本（${history.length}）</summary>${history.map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));
+      if(shops)loadDailyShops(dialog.querySelector('[data-daily-shops]'),daily);
+    }
+
+    async function loadDailyShops(host,daily) {
+      const params=new URLSearchParams({from:daily.date,to:daily.date,personId:daily.personId});
+      try {
+        const [summary]=await Promise.all([api('diary/summary?'+params),window.XmWorkLegacy.loadShopDiaryUi()]);
+        if(!host.isConnected)return;
+        const rows=summary.rows.filter(row=>row.day===daily.date&&String(row.personId)===String(daily.personId));
+        host.innerHTML=rows.length?card('当日已交店铺日报',rows.map(row=>
+          `<h3>${esc(row.shopName)}</h3>${window.XmWorkLegacy.shopReportBody(row,summary.metrics,true)}`).join('')):
+          '<p class="wc-muted">当天暂无可查看的已交店铺日报。</p>';
+        host.addEventListener('click',async event=>{
+          const button=event.target.closest('[data-preview-image]');
+          if(!button||button.disabled)return;
+          button.disabled=true;
+          try {
+            const image=await api('diary/image?id='+encodeURIComponent(button.dataset.previewImage));
+            if(host.isConnected&&dialog?.open)window.XmWorkRich.preview(dialog,'data:'+image.mime+';base64,'+image.data,image.name||'截图');
+          } catch(error) {
+            if(host.isConnected)notify(error.message,true);
+          } finally {button.disabled=false;}
+        });
+      } catch(error) {
+        if(host.isConnected)host.textContent='店铺日报读取失败：'+error.message;
+      }
+    }
     function newWork(existing=null){const w=existing||{};modal(existing?'编辑自主工作':'登记自主工作',`<form data-form="work" data-id="${esc(w.id||crypto.randomUUID())}" data-revision="${w.revision||0}" class="wc-form">${field('工作事项 *','title','text',w.title||'',true,'required maxlength="200"')}${field('工作日期','date','date',w.date||filters.to,false,`max="${data.today}" required`)}${select('关联店铺','shopId',data.options.shops,w.shopId||'','不关联店铺')}${select('工作类型','category',['自主工作','员工培养','问题排查','其他'],w.category||'自主工作',null)}${field('实际完成时间（手动记录）','completedAt','datetime-local',w.completedAt||'')}${field('执行内容','content','textarea',w.content||'',true)}${field('工作成果','result','textarea',w.result||'',true)}${formEnd('保存工作记录')}`);hydrateImages(dialog.querySelector('form'),w);}
     function newIssue(taskId=''){modal('反馈问题',`<form data-form="issue" data-task="${esc(taskId)}" class="wc-form">${field('问题标题 *','title','text','',true,'required')}${field('问题描述','description','textarea','',true)}${field('影响范围','impact','textarea')}${field('已尝试措施','attempts','textarea')}${field('需要谁协助 / 协助事项','assistance','textarea','',true)}${select('处理级别','escalated',[{id:'false',name:'团队内处理'},{id:'true',name:'紧急，需要上级协调'}],'false',null)}${formEnd('提交问题')}`);}
     function issueDetail(id){const r=data.issues.find(i=>i.id===id);if(!r)return;modal(r.title,`<p>${esc(r.personName)} · ${esc(r.teamName)} ${status(r.status)}</p>${[['问题描述',r.description,'description'],['影响范围',r.impact,'impact'],['已尝试措施',r.attempts,'attempts'],['需要协助',r.assistance,'assistance']].map(([k,v,field])=>`<h3 style="margin-top:14px">${k}</h3><p class="wc-text">${esc(v||'—')}</p>${imageCards(r.composerImages,r.id,field)}`).join('')}<form data-form="resolveIssue" data-id="${r.id}" data-revision="${r.revision}" class="wc-form" style="margin-top:18px">${field('处理措施 *','resolution','textarea',r.resolution||'',true,'required')}${select('处理结果','status',['处理中','已解决'],r.status==='已解决'?'已解决':'处理中',null)}${formEnd('保存处理结果')}</form><div class="wc-timeline">${(r.history||[]).map(e=>`<div class="wc-event"><small>${esc(when(e.at))} · ${esc(name(e.actor))}</small><p>${esc(e.resolution)}</p>${imageCards(e.composerImages,r.id)}</div>`).join('')}</div>`);hydrateImages(dialog.querySelector('form'),r);}
