@@ -193,7 +193,13 @@
       </form>`;
     }
     function teamTable(){return table(['管理团队 / 部门','成员','任务 / 子任务','到期完成','待验收','逾期','日报提交率'],data.teams.map(t=>[link(t.name,'team',t.id),t.members,`${t.metrics.roots} / ${t.metrics.children}`,`${t.metrics.completed} / ${t.metrics.due} ${progress(t.metrics.completionRate||0,percent(t.metrics.completionRate))}`,status(String(t.metrics.pending)),t.metrics.overdue?badge(t.metrics.overdue,'red'):'0',percent(t.reportRate)]));}
-    function peopleTable(rows=data.people){return table(['员工','所属团队 / 店铺','任务','已完成','待验收','逾期','日报','操作'],rows.map(p=>[personCell(p),`<div>${esc(p.teamName)}</div><div class="wc-small">${esc(p.boardName)} · ${esc(p.department)}</div><div class="wc-small" title="${esc(p.visibleShops.join('、'))}">${esc(p.visibleShops.slice(0,2).join('、')||'暂未关联店铺')}${p.visibleShops.length>2?' 等'+p.visibleShops.length+'家':''}</div>`,p.received,p.metrics.completedEvents,p.metrics.pending,p.metrics.overdue?badge(p.metrics.overdue,'red'):'0',status(p.reportStatus),link('查看工作','person',p.id)]));}
+    function peopleTable({showLate=true}={}){
+      return table(['员工','所属团队 / 店铺','任务','已完成','待验收','逾期','日报','操作'],data.people.map(p=>{
+        const reportStatus=!showLate&&p.reportStatus==='迟交'?'已提交':p.reportStatus;
+        return [personCell(p),`<div>${esc(p.teamName)}</div><div class="wc-small">${esc(p.boardName)} · ${esc(p.department)}</div><div class="wc-small" title="${esc(p.visibleShops.join('、'))}">${esc(p.visibleShops.slice(0,2).join('、')||'暂未关联店铺')}${p.visibleShops.length>2?' 等'+p.visibleShops.length+'家':''}</div>`,
+          p.received,p.metrics.completedEvents,p.metrics.pending,p.metrics.overdue?badge(p.metrics.overdue,'red'):'0',status(reportStatus),link('查看工作','person',p.id)];
+      }));
+    }
     function alerts(all=false,limit=3) {
       if(!data.alerts.length)return empty('暂无异常提醒');
       const rows=data.alerts.map(a=>{
@@ -402,7 +408,7 @@
       let label='无需提交',tone='',detail=person?.reportReason||'所选日期没有日报要求';
       let action=btn('写日报','writeDaily');
       if(daily?.submittedAt){
-        label=daily.late?'已补交':'已提交';tone=daily.late?'orange':'green';
+        label='已提交';tone='green';
         detail='提交于 '+when(daily.submittedAt);
         action=btn('查看日报','daily','',`data-id="${esc(daily.id)}"`);
       }else if(daily||required){
@@ -588,7 +594,7 @@
         return assistantDaily()+summary+compactCard('个人汇报明细',rows+legacy,navigation,'wc-work-sheet');
       }
       const current=data.currentDaily,c=data.counts;
-      const state=current?.submittedAt?(current.late?'迟交':'已提交'):'未提交';
+      const state=current?.submittedAt?'已提交':'未提交';
       const personal=compactCard('我的日报',`
         <div class="wc-report-facts"><span>工作日期 <b>${esc(filters.to)}</b></span><span>关联任务 <b>${data.draft.tasks.length} 项</b></span><span>自主工作 <b>${data.draft.work.length} 项</b></span></div>
         <p class="wc-small">经理和主管日报包含管理范围日结；提交时保存当时的任务快照，修改保留版本。</p>
@@ -599,7 +605,7 @@
           `<div><span>${label}</span><strong>${count??0}</strong></div>`).join('')}</div>
         <div class="wc-report-meter">${progress(c.reportRate,'提交率 '+percent(c.reportRate))}</div>`,
         overviewIcon('daily'),'wc-work-sheet wc-report-progress');
-      const rows=selected==='submission'?peopleTable():selected==='daily'?dailyTable(data.dailies):workTable(data.works);
+      const rows=selected==='submission'?peopleTable({showLate:false}):selected==='daily'?dailyTable(data.dailies):workTable(data.works);
       const legacy=selected==='records'?reportLegacyActions():'';
       return `<div class="wc-report-summary">${personal}${submission}</div>${summary}
         ${compactCard('汇报明细',rows+legacy,navigation,'wc-work-sheet')}`;
