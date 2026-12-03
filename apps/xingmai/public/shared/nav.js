@@ -1,6 +1,11 @@
 /* xm-fast-shell 0.1.113 0.1.772-bound 0.1.772-meeting 0.1.772-scroll 0.1.772-navhot 0.1.772-tabs 0.1.772-menulite 0.1.772-tab2 0.1.772-orgscroll 0.1.772-notice 0.1.773-tabkeep 0.1.774-tabcap 0.1.775-dutylive 0.1.776-homehit 0.1.777-parentgo 0.1.778-nochild 0.1.779-watermark 0.1.780-marklite 0.1.781-markwho 0.1.782-lightskin 0.1.783-navbold 0.1.784-homeloop 0.1.785-mever 0.1.787-acadleaf v0.4.18 — 个人中心脚本不进浏览器缓存 */
 (function () {
-  const ASSET_VER = "0.1.787-acadleaf";
+  const ASSET_VER = "20261124-permission-catalog-2";
+  const chartMotion = document.createElement("script");
+  chartMotion.src = "/shared/chart-motion.js?v=20261128-chart-motion-3";
+  chartMotion.async = true;
+  chartMotion.fetchPriority = "high";
+  document.head.appendChild(chartMotion);
   // Called by confirmed save handlers only; reads, pending jobs and errors do
   // not trigger this feedback. Keep it outside module DOM that may be repainted.
   (function installSaveFeedback() {
@@ -34,8 +39,8 @@
     const maps = {
       people: [".org-tab[data-pane]", "data-pane", {stores:"people.stores",members:"people.members",rights:"people.rights",acl:"people.acl",logs:"people.logs",notices:"people.notices"}],
       home: ["button[data-view]", "data-view", {company:"home.company",overview:"home.workbench",week:"home.week",live2:"home.realtime"}],
-      hr: [".hr-tab[data-tab]", "data-tab", {attendance:"hr.attendance",overtime:"hr.overtime",recruit:"hr.recruit",staff:"hr.staff",clock:"hr.attendance",pay:"hr.staff",train:"hr.staff",org:"hr.staff"}],
-      work: ['[data-action="tab"]', "data-id", {overview:"work.today",people:"work.duty",tasks:"work.today",reports:"work.today",supervisors:"work.summary",acceptance:"work.duty",statistics:"work.summary",settings:"work.settings"}],
+      hr: ['.hr-tab[data-tab]', 'data-tab', Object.fromEntries(((window.__xmBootUser || {}).siteAcl?.catalog?.find(m => m.id === "hr")?.features || []).filter(f => f.tab).map(f => [f.tab, f.id]))],
+      work: ['[data-action="tab"]', "data-id", Object.fromEntries(((window.__xmBootUser || {}).siteAcl?.catalog?.find(m => m.id === "work")?.features || []).filter(f => f.tab).map(f => [f.tab, f.id]))],
       feedback: ["[data-xm-ui-tab]", "data-xm-ui-tab", {all:"feedback.open",review:"feedback.open",doing:"feedback.doing",accept:"feedback.doing",closed:"feedback.closed",mine:"feedback.open",rejected:"feedback.reject"}],
       notices: ["[data-tab]", "data-tab", {all:"notices.all",hr:"notices.hr",promotion:"notices.promotion",board:"notices.board",values:"notices.values",daily:"notices.daily"}],
       stores: ["[data-page]", "data-page", {reviews:"shopkeep.reviews",violations:"shopkeep.violations",shipping:"shopkeep.shipping",inventory:"shopkeep.stock"}]
@@ -75,6 +80,18 @@
             }
           });
         });
+      }
+      if (prefix === 'meeting') {
+        const sections={ranks:'rank',intros:'people',levels:'levels',goals:'goals',stars:'stars'}, kpis={hours:'hours',rank:'rank',profit:'profit',new:'people',star:'stars'};
+        root.querySelectorAll('[data-list],[data-kpi],[data-delta],[data-paste],button[id^="meet-"]').forEach(node=>{
+          const section=node.dataset.list||node.dataset.paste||node.id?.match(/^meet-(?:add|del|pick|batch|apply)-([a-z]+)/)?.[1];
+          const feature=sections[section]||kpis[node.dataset.kpi||node.dataset.delta];
+          if(feature&&!featureAllowed('meeting.'+feature,'edit')){node.disabled=true;node.title='组织中心未授予修改权限';}
+        });
+      }
+      if (prefix === 'hr') {
+        const edits={'[data-org-move]':'hr.org','[data-staff-field],[data-staff-status],[data-staff-pick],[data-staff-open],[data-staff-file]':'hr.staff','[data-recruit],[data-onboard]':'hr.recruit'};
+        Object.entries(edits).forEach(([selector,feature])=>root.querySelectorAll(selector).forEach(node=>{if(!featureAllowed(feature,'edit')){node.disabled=true;node.title='组织中心未授予修改权限';}}));
       }
       const controls = {
         home: {'[data-over-open="team"]':"home.workbench",'[data-over-open="chief"]':"home.lead",'[data-over-open="board"]':"home.board",'[data-refresh-teams]':"home.team"},
@@ -1556,6 +1573,7 @@
     revealTabBar();
     pinHomeTab();
     ensureMeHardReload();
+    window.XmChartMotion?.activate(active);
     return active;
   }
 
@@ -1851,7 +1869,7 @@
 
   function moduleReady(href) {
     const mod = window.XmModules && window.XmModules[href];
-    return !!(mod && typeof mod.mount === "function");
+    return !!(mod && typeof mod.mount === "function" && (!["/work","/people"].includes(href) || mod.permissionVersion === "catalog-2"));
   }
 
   function scriptHasFinished(el) {
