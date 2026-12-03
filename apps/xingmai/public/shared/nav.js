@@ -2,7 +2,7 @@
 (function () {
   const ASSET_VER = "20261124-permission-catalog-2";
   const chartMotion = document.createElement("script");
-  chartMotion.src = "/shared/chart-motion.js?v=20261203-dashboard-data-motion";
+  chartMotion.src = "/shared/chart-motion.js?v=20261203-dashboard-motion-coverage";
   chartMotion.async = true;
   chartMotion.fetchPriority = "high";
   document.head.appendChild(chartMotion);

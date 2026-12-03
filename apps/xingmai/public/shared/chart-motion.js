@@ -5,9 +5,14 @@
   const curve = "cubic-bezier(.32,.08,.55,1)";
   const metricSelector = [
     ".xm-hm-kpis .xm-hm-value", ".xm-hm-team-kpis .xm-hm-value",
-    ".xm-hm-live-cards .xm-hm-value", ".xm-hm-index-num",
-    ".wc-dash-kpis .wc-dash-metric > strong", ".wc-kpi > .value", ".hr-dashboard .xm-ui-stat-card__value",
-    ".ch-metrics .ch-card > .value", ".bd-kpi > b", ".org-hero-kpi .value", ".fb-kpi b"
+    ".xm-hm-live-cards .xm-hm-value", ".xm-hm-index-num", ".xm-hm-over-card > strong", ".xm-hm-week-kpis b",
+    ".xm-hl-value", ".xm-paid .xm-ui-stat-grid .xm-ui-stat-card__value", ".han-paid .kpi-card > .value",
+    ".wc-dashboard .wc-dash-metric > strong", ".wc-assistant-metric strong", ".wc-donut strong", ".wc-kpi > .value",
+    ".hr-dashboard .xm-ui-stat-card__value", ".hr-dashboard-recruit-kpis b", ".hr-clock .hr-home-kpi-main > b",
+    ".hr-effort-stat strong", "[data-motion-recruitment] [data-recruit-motion='value']",
+    ".xr-kpi > strong", ".xr-live-values strong", ".ch-metrics .ch-card > .value", ".bd-kpi > b",
+    ".org-hero-kpi .value", ".rights-watch-kpi .value", ".fb-kpi b",
+    ".stores-workbench [data-kpi] .xm-ui-stat-card__value"
   ].join(", ");
   const fadeIn = [{ opacity: 0 }, { opacity: 1 }];
   const metricDuration = pace.countDelay + pace.metric;
@@ -22,14 +27,17 @@
     ["line", ".wc-trend-graph > svg", ".wc-overview-chart-area, .wc-overview-chart-line"],
     ["line", ".hr-chart-plot > svg, svg.hr-line", "polygon[points], polyline[points], circle"],
     ["line", ".bd-block > svg[viewBox='0 0 800 220'], .bd-operating-trend > svg", "path[stroke-width], circle"],
-    ["line", "canvas.competition-chart"],
+    ["line", ".xr-chart > svg", ".xr-today[d]:not([d='']), .xr-yesterday[d]:not([d=''])"],
+    ["line", "canvas.competition-chart, [data-motion-recruitment] canvas[data-recruit-motion='trend']"],
     ["column", ".wc-trend-graph > svg", ".wc-dash-bar[height]:not([height='0'])"],
     ["bar", ".fb-category-list", ".fb-bar > i"],
     ["bar", ".bd-bars", ".bd-bar > i"],
     ["bar", ".hr-dashboard-ranks", ".hr-rank-track > i"],
     ["bar", ".wc-rank-bar, .hr-dashboard-meter", "i"],
     ["stackedBar", ".hr-demographic-bar"],
+    ["stackedBar", ".hr-effort-list", ".hr-effort-score-track"],
     ["ring", ".wc-donut"],
+    ["ringLayer", "[data-motion-recruitment] [data-recruit-motion='ring']"],
     ["svgRing", "svg.hr-donut", "circle[stroke-dasharray]"],
     ["svgRing", "svg.org-donut", "path[d]"]
   ];
@@ -43,7 +51,12 @@
     ["[data-act='page'].is-on[data-page]", "page"],
     ["[data-act='tab'].is-on[data-tab]", "tab"],
     ["[data-act='shop-view'].is-on[data-view]", "view"],
-    ["[data-act='view'].is-on[data-view]", "view"]
+    ["[data-act='view'].is-on[data-view]", "view"],
+    ["[data-motion-recruitment] [data-motion-month]", "motionMonth"]
+  ];
+  const trendControls = [
+    ["[data-action='chartMode'][aria-pressed='true']", "mode", ".wc-trend-graph > svg"],
+    ["[data-recruit-trend-mode][aria-pressed='true']", "recruitTrendMode", "canvas[data-recruit-motion='trend']"]
   ];
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -91,6 +104,7 @@
   }
 
   const counters = new Set();
+  const counterWrites = new WeakMap();
   let counterFrame = 0;
 
   function readMetric(plot) {
@@ -99,24 +113,37 @@
     const parts = text?.data.match(/^(\s*[¥￥$]?\s*[+−-]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,8}))?(\s*(?:[%％]|[万亿元人单件条个天家笔项次]|万元|亿元|小时|分钟|人次)?\s*)$/);
     if (!parts) return null;
     const [, prefix, integer, fraction = "", suffix] = parts;
-    const target = Number((integer + "." + fraction).replaceAll(",", ""));
+    const hoursAndMinutes = plot.nextElementSibling?.textContent.trim() === "时.分";
+    if (hoursAndMinutes && (fraction.length !== 2 || Number(fraction) >= 60)) return null;
+    const digits = integer.replaceAll(",", "");
+    const target = hoursAndMinutes ? Number(digits) * 60 + Number(fraction) : Number(digits + "." + fraction);
     if (target > Number.MAX_SAFE_INTEGER) return null;
-    return { text, original: text.data, target, prefix, integer, fraction, suffix };
+    return { text, original: text.data, target, prefix, integer, fraction, suffix, hoursAndMinutes };
+  }
+
+  function writeCounterText(text, value) {
+    if (text.data === value) return;
+    counterWrites.set(text, value);
+    text.data = value;
   }
 
   function updateCounter(counter) {
-    const { text, original, target, format, prefix, suffix, animation, countStart } = counter;
+    const { text, original, target, format, prefix, suffix, animation, countStart, hoursAndMinutes } = counter;
     if (text.data !== counter.rendered) return false;
     if (!root?.contains(text)) {
-      text.data = original;
+      writeCounterText(text, original);
       return false;
     }
     const progress = Math.max(0, Math.min(1, (animation.currentTime - countStart) / pace.metric));
     const eased = 1 - (1 - progress) ** 3;
-    const number = format.format(target * eased);
+    const amount = target * eased;
+    const minutes = Math.round(amount);
+    const number = hoursAndMinutes
+      ? format.format(Math.floor(minutes / 60)) + "." + String(minutes % 60).padStart(2, "0")
+      : format.format(amount);
     const sign = /[1-9]/.test(number) ? prefix : prefix.replace(/[+−-]/, "");
     const value = progress === 1 ? original : sign + number + suffix;
-    if (value !== text.data) text.data = value;
+    writeCounterText(text, value);
     counter.rendered = value;
     return progress < 1;
   }
@@ -137,7 +164,7 @@
     }
     const animation = animate(playback, plot, metricFrames, metricDuration, elapsed, delay, "linear");
     if (!animation) return;
-    const precision = metric.fraction.length;
+    const precision = metric.hoursAndMinutes ? 0 : metric.fraction.length;
     const format = new Intl.NumberFormat("en-US", {
       useGrouping: metric.integer.includes(","),
       minimumFractionDigits: precision,
@@ -174,7 +201,8 @@
   function play(group, now, previous) {
     const elapsed = previous ? previous.counter?.animation.currentTime ?? now - previous.startedAt : 0;
     const delay = previous?.delay ?? group.delay;
-    const playback = { ...group, delay, startedAt: previous?.startedAt ?? now, effects: new Set() };
+    const hasNumber = previous?.hasNumber || group.metric?.target > 0;
+    const playback = { ...group, delay, hasNumber, startedAt: previous?.startedAt ?? now, effects: new Set() };
     const { type, plot, marks } = group;
     const line = type === "line" ? lineFrames(plot, marks) : null;
     if (type === "line" && !line) return;
@@ -186,6 +214,10 @@
     }
     if (type === "ring") {
       playWorkRing(playback, plot, elapsed, delay);
+      return;
+    }
+    if (type === "ringLayer") {
+      animate(playback, plot, workRingSweep, pace.ring, elapsed, delay, "linear");
       return;
     }
     if (type === "line" && plot.matches(".hr-chart-plot > svg")) {
@@ -211,7 +243,7 @@
     if (!playback) return;
     const counter = playback.counter;
     if (counter && counters.delete(counter) && counter.text.data === counter.rendered) {
-      counter.text.data = counter.original;
+      writeCounterText(counter.text, counter.original);
     }
     for (const animation of playback.effects) animation.cancel();
     playback.effects.clear();
@@ -219,7 +251,7 @@
 
   let root = null;
   let subpage = "";
-  let trendMode = "";
+  const trendModes = new Map();
   let scheduled = false;
   const played = new Map();
   const pending = new Map();
@@ -229,6 +261,7 @@
     pending.clear();
     for (const playback of played.values()) stop(playback);
     played.clear();
+    trendModes.clear();
     if (counterFrame) cancelAnimationFrame(counterFrame);
     counterFrame = 0;
   }
@@ -244,9 +277,19 @@
     return previous?.marks.length === marks.length && previous.marks.every((mark, index) => mark === marks[index]);
   }
 
+  function hasFirstValue(previous, metric) {
+    return previous?.metric && !previous.hasNumber && metric?.target > 0;
+  }
+
   function show(batch, now) {
     for (const group of batch) {
       const earlier = played.get(group.key);
+      if (hasFirstValue(earlier, group.metric)) {
+        // Some dashboards render zero while the first response is pending.
+        stop(earlier);
+        play(group, now);
+        continue;
+      }
       if (sameMarks(earlier, group.marks)) continue;
       play(group, now, earlier);
     }
@@ -272,15 +315,18 @@
       subpage = selection;
       resetPlayback();
     }
-    const mode = root.querySelector("[data-action='chartMode'][aria-pressed='true']")?.dataset.mode || "";
-    if (mode && trendMode && mode !== trendMode) {
+    for (const [selector, attribute, plotSelector] of trendControls) {
+      const mode = root.querySelector(selector)?.dataset[attribute] || "";
+      if (!mode) continue;
+      const previousMode = trendModes.get(selector);
+      trendModes.set(selector, mode);
+      if (!previousMode || previousMode === mode) continue;
       for (const [key, item] of played) {
-        if (!item.plot.matches(".wc-trend-graph > svg")) continue;
+        if (!item.plot.matches(plotSelector)) continue;
         stop(item);
         played.delete(key);
       }
     }
-    trendMode = mode;
     const next = new Map();
     const metricPlots = [];
     const chartPlots = new Set();
@@ -301,7 +347,7 @@
         if (metric) metricPlots.push(plot);
         else chartPlots.add(plot);
         const earlier = played.get(key);
-        if (sameMarks(earlier, marks)) return;
+        if (sameMarks(earlier, marks) && !hasFirstValue(earlier, metric)) return;
         if (!next.has(plot)) next.set(plot, []);
         next.get(plot).push({ key, type, plot, marks, metric });
       });
@@ -342,10 +388,13 @@
 
   const updates = new MutationObserver(records => {
     if (records.some(record => {
+      if (record.type === "characterData") {
+        return record.target.parentElement?.matches(metricSelector) && counterWrites.get(record.target) !== record.target.data;
+      }
       const attr = record.attributeName;
       if (attr === "class") return record.target.matches("[data-view], [data-act='page'], [data-act='tab'], .org-tab");
       if (attr === "style") return record.target.matches(".wc-donut, .fb-bar > i, .bd-bar > i, .hr-rank-track > i, .wc-rank-bar > i, .hr-dashboard-meter > i");
-      if (attr === "aria-pressed") return record.target.matches("[data-action='chartMode']");
+      if (attr === "aria-pressed") return record.target.matches("[data-action='chartMode'], [data-recruit-trend-mode]");
       return true;
     })) schedule();
   });
@@ -355,17 +404,16 @@
     updates.disconnect();
     resetPlayback();
     subpage = "";
-    trendMode = "";
     root = nextRoot;
     if (!root || reducedMotion.matches) return;
     updates.observe(root, {
-      subtree: true, childList: true, attributes: true,
-      attributeFilter: ["class", "aria-current", "aria-selected", "aria-pressed", "hidden", "style", "d", "points", "height"]
+      subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ["class", "aria-current", "aria-selected", "aria-pressed", "hidden", "style", "d", "points", "height", "data-motion-month"]
     });
     schedule();
   }
 
-  window.XmChartMotion = { activate };
+  window.XmChartMotion = { activate, recruitment: true };
   activate(document.getElementById("xm-content"));
   reducedMotion.addEventListener("change", () => activate(root, true));
   window.addEventListener("pageshow", event => {
