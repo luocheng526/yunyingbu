@@ -122,6 +122,7 @@
   return fetch(path, {
    method: init.method || "GET",
    credentials: "same-origin",
+   signal: init.signal,
    headers: headers,
    body: init.body ? JSON.stringify(init.body) : undefined
   }).then(function (res) {
@@ -430,7 +431,8 @@
  function quantityField(node, current) {
   var count = Number(current.count) > 0 ? String(current.count) : "";
   return (
-   '<label class="work-metric-num"><input data-diary-count type="number" min="0" max="100000" step="1" placeholder="0" value="' +
+   '<label class="work-metric-num"><input data-diary-count type="number" min="0" max="100000" step="1" aria-label="' +
+   esc(node.name) + '数量" placeholder="0" value="' +
    esc(count) +
    '">' +
    (node.unit ? "<small>" + esc(node.unit) + "</small>" : "") +
@@ -515,12 +517,18 @@
  function productImageField(metricId, image, position, kind) {
   var label = productImageLabels[metricId][kind];
   var url = image ? diaryImageUrl(image.id) : "";
-  return '<span class="work-listed-label">' + label + '</span><div class="work-listed-media">' +
-   (image ? '<a href="' + esc(url) + '" target="_blank" rel="noopener" aria-label="查看第 ' + position + ' 个商品的' + label +
-    '"><img alt="' + esc(image.name || label) + '" src="' + esc(url) + '" loading="lazy"></a>' : '') +
-   '<textarea class="work-listed-paste" data-listing-paste="' + kind + '" rows="1" aria-label="第 ' + position +
-   ' 个商品的' + label + '" placeholder="' + (image ? 'Ctrl+V 更换图片' : 'Ctrl+V 粘贴图片') + '"></textarea>' +
-   (image ? uiButton("移除", 'data-remove-listing-image="' + kind + '" aria-label="移除第 ' + position + ' 个商品的' + label + '"', { variant: "secondary" }) : '') +
+  var fieldLabel = '第 ' + position + ' 个商品的' + label;
+  return '<div class="work-listed-label"><span>' + label + '</span>' +
+   (image ? '<button type="button" class="work-photo-remove" data-remove-listing-image="' + kind +
+    '" title="移除截图" aria-label="移除' + fieldLabel + '"><span aria-hidden="true">×</span></button>' : '') +
+   '</div><div class="work-listed-media">' +
+   (image ? '<a href="' + esc(url) + '" target="_blank" rel="noopener" aria-label="查看' + fieldLabel +
+    '"><img alt="' + esc(image.name || label) + '" src="' + esc(url) + '" loading="lazy"></a>' +
+    '<button type="button" class="work-listed-replace" data-listing-replace aria-label="替换' + fieldLabel + '">替换</button>' : '') +
+   '<textarea class="work-listed-paste' + (image ? ' is-replacing' : '') + '" data-listing-paste="' + kind +
+   '" rows="1" aria-label="' + (image ? '按 Ctrl+V 替换' : '') + fieldLabel + '" placeholder="' +
+   (image ? 'Ctrl+V' : 'Ctrl+V 粘贴') + '"' +
+   (image ? ' hidden' : '') + '></textarea>' +
    '</div><span class="work-listed-paste-status" data-listed-paste-status role="status"></span>';
  }
 
@@ -534,6 +542,7 @@
   var to = Math.min(count, from + productPageSize - 1);
   var kinds = Object.keys(productImageLabels[metricId]);
   var products = new Map((item.products || []).map(function (row) { return [row.position, row]; }));
+  var productClass = metricId === "上品" && count > 1 ? "work-listed-product is-multi-listing" : "work-listed-product";
   var rows = [];
   for (var position = from; position <= to; position++) {
    var product = products.get(position) || {};
@@ -541,11 +550,10 @@
     return '<div data-listed-slot="' + kind + '">' + productImageField(metricId, product[kind], position, kind) + '</div>';
    }).join("");
    rows.push(
-    '<section class="work-listed-product' + (metricId === "优化" ? ' work-optimized-product' : '') +
-    '" data-listed-position="' + position + '" aria-label="第 ' + position + ' 个商品">' +
-    '<strong>商品 ' + position + '</strong><div class="work-listed-fields">' +
+    '<section class="' + productClass + '" data-listed-position="' + position + '" aria-label="第 ' + position + ' 个商品">' +
+    '<header class="work-listed-heading"><strong>商品 ' + position + '</strong>' +
     '<label class="work-field work-listed-sku">第一个 SKU<input data-listed-sku maxlength="64" value="' +
-    esc(product.sku || "") + '" placeholder="填写商品的第一个 SKU"></label>' +
+    esc(product.sku || "") + '" placeholder="填写商品的第一个 SKU"></label></header><div class="work-listed-fields">' +
     images + '</div></section>'
    );
   }
@@ -600,13 +608,11 @@
    esc(node.name) +
    "</span>" +
    amount +
-   '<button type="button" class="work-more' +
-   (open ? " is-open" : "") +
-   '" data-diary-more aria-expanded="' +
+   '<button type="button" class="work-detail-toggle" data-diary-more aria-expanded="' +
    (open ? "true" : "false") +
-   '">' +
-   (open ? (byProduct ? "收起" : "已填明细") : "明细") +
-   "<i></i></button></div><div class=\"work-diary-more\"" +
+   '"><span class="work-detail-label">' +
+   (open ? "收起明细" : "展开明细") +
+   "</span></button></div><div class=\"work-diary-more\"" +
    (open ? "" : " hidden") +
    ">" +
    (byProduct ? '<div data-listed-details="' + esc(node.id) + '">' + renderProductDetails(node.id, current) + '</div>' + earlierDetails
@@ -621,7 +627,8 @@
   var url = esc(diaryImageUrl(image.id));
   return '<span class="work-photo-thumb"><a href="' + url + '" target="_blank" rel="noopener" aria-label="查看' +
     label + '"><img src="' + url + '" alt="' + label + '" loading="lazy"></a>' +
-    '<button type="button" data-remove-diary-photo="' + esc(image.id) + '" aria-label="移除' + label + '">×</button></span>';
+    '<button type="button" class="work-photo-remove" data-remove-diary-photo="' + esc(image.id) +
+    '" title="移除截图" aria-label="移除' + label + '"><span aria-hidden="true">×</span></button></span>';
  }
 
  function diaryPhotoComposer(input, images) {
@@ -669,7 +676,7 @@
    var selected = type === active;
    return uiTab(type.id, type.name, selected, 'data-order-record="' + esc(type.id) + '" aria-pressed="' + selected + '"');
   }).join("");
-  return '<section class="work-order-records" aria-label="订单记录">' + uiTabs(tabs) +
+  return '<section class="work-order-records" aria-label="订单记录"><div class="work-diary-tabs">' + uiTabs(tabs) + '</div>' +
    orderCard(active, draft.items?.[active.id], active.detailLabel, true) + '</section>';
  }
 
@@ -797,9 +804,9 @@
      "</select>"
     : "") +
    (state.diaryShop
-    ? uiButton("移出", 'data-remove-shop="' + esc(state.diaryShop) + '"', { variant: "secondary" })
+    ? uiButton("移出店铺", 'data-remove-shop="' + esc(state.diaryShop) + '"', { variant: "secondary" })
     : "") +
-   "</div></div>" +
+   '</div></div><div class="work-diary-tabs">' +
    uiTabs(
     sections
      .map(function (section) {
@@ -807,7 +814,7 @@
      })
      .join("")
    ) +
-   '<div class="work-section"><div class="work-lanes' +
+   '</div><div class="work-section"><div class="work-lanes' +
    (lanes.length === 1 ? " is-single" : "") +
    '">' +
    fields +
@@ -933,17 +940,22 @@
   return [...new Set(codes)].join("、");
  }
 
+ var productProofLabels = { basic: "基本信息", skuInfo: "SKU 信息", main: "主图", display: "前端展示",
+  detail: "详情图", mainVideo: "主图视频", materials: "商品素材" };
+ var productReviewMetrics = ["上品", "优化", "新增SPU", "新增单品"];
+
+ function productProofImages(product) {
+  return Object.keys(productProofLabels).filter(function (key) { return product[key]?.id; }).map(function (key) {
+   return { id: product[key].id, name: productProofLabels[key] };
+  });
+ }
+
  function summaryItemDetail(item, code) {
   var text = itemDetailText(item);
-  var proofs = { basic: "基本信息", skuInfo: "SKU 信息", main: "主图", display: "前端展示",
-   detail: "详情图", mainVideo: "主图视频", materials: "商品素材" };
   return (text ? '<div class="work-summary-note">' + esc(text) + '</div>' : "") + imageButtons(item.images) +
    matchingProducts(item, code).map(function (product) {
-    var images = Object.keys(proofs).filter(function (key) { return product[key]?.id; }).map(function (key) {
-     return { id: product[key].id, name: proofs[key] };
-    });
     return '<div class="work-summary-product"><b>' + esc(product.sku || "商品 " + product.position) +
-     '</b><div>' + imageButtons(images) + '</div></div>';
+     '</b><div>' + imageButtons(productProofImages(product)) + '</div></div>';
    }).join("");
  }
 
@@ -1043,121 +1055,197 @@
    sections + '</tr><tr role="row">' + header + '</tr></thead><tbody role="rowgroup">' + body + "</tbody></table></div>");
  }
 
+ function metricReviewDialog(trigger) {
+  var id = trigger.dataset.summaryMetric;
+  var group = trigger.dataset.group;
+  var groupId = trigger.dataset.groupId;
+  var metric = (state.summary?.metrics || []).find(function (entry) { return entry.id === id; });
+  if (!metric) return null;
+  var code = summarySpu();
+  var entries = summaryRows().filter(function (row) {
+   if (group && String(row[group]) !== groupId) return false;
+   var item = row.items?.[id] || {};
+   return matchesDiaryCode(item, code) &&
+    (metricCount(row, id) || summaryCodes(item, code) || item.images?.length || itemDetailText(item) || matchingProducts(item, code).length);
+  });
+  var records = entries.flatMap(function (row) {
+   var item = row.items?.[id] || {};
+   var products = matchingProducts(item, code);
+   var base = { shop: row.shopName, person: row.personName, day: row.day };
+   var records = products.map(function (product) {
+    return Object.assign({}, base, { product: true, code: product.sku || "商品 " + product.position,
+     quantity: 1, images: productProofImages(product) });
+   });
+   var quantity = Math.max(0, metricCount(row, id) - products.length);
+   var images = (item.images || []).filter(function (image) { return image.id; });
+   var note = itemDetailText(item);
+   var codes = String(item.sku || "").trim().split(/[\s,，、;；]+/).concat(
+    String(item.spus || "").trim().split(/[\s,，、;；]+/)).filter(Boolean);
+   var legacyCodes = [...new Set(codes)].filter(function (value) {
+    return (!code || value.toUpperCase() === code) && !products.some(function (product) {
+     return String(product.sku || "").toUpperCase() === value.toUpperCase();
+    });
+   });
+   if (!products.length || quantity || images.length || note || legacyCodes.length) {
+    records.push(Object.assign({}, base, { code: legacyCodes.join("、"), quantity: quantity,
+     images: images, note: note, report: products.length > 0,
+     product: !products.length && quantity === 1 && legacyCodes.length === 1 && productReviewMetrics.includes(id) }));
+   }
+   return records;
+  });
+  return { type: "metric", id: id, group: group, groupId: groupId, metric: metric, records: records,
+   total: metricTotal(entries, id), people: new Set(entries.map(function (row) { return row.personId; })).size,
+   shops: new Set(entries.map(function (row) { return row.shopId; })).size };
+ }
+
+ function renderMetricReview(dialog) {
+  var showCodes = dialog.records.some(function (record) { return record.code; }) ||
+   productReviewMetrics.includes(dialog.id);
+  var headers = (showCodes ? ["SKU / SPU"] : []).concat(["店铺", "填报人", "日期", "数量", "截图"]);
+  var body = dialog.records.map(function (record, index) {
+   return "<tr>" + (showCodes ? '<th scope="row" class="work-review-code">' +
+    esc(record.code || (record.report ? "日报记录" : "—")) + "</th>" : "") +
+    "<td>" + esc(record.shop) + "</td><td>" + esc(record.person) +
+    '</td><td class="work-review-date">' + esc(record.day) + '</td><td>' + (record.quantity || (record.report ? "—" : "0")) +
+    "</td><td>" + uiButton(record.images.length ? "查看 " + record.images.length + " 张" : "查看明细",
+     'data-review-row="' + index + '" aria-expanded="false" aria-controls="work-review-preview"',
+     { variant: "secondary" }) + "</td></tr>";
+  }).join("");
+  return '<div class="work-modal work-review-overlay"><section class="work-dialog work-review-dialog" role="dialog" ' +
+   'aria-modal="true" aria-labelledby="work-review-title"><header class="work-review-header"><div>' +
+   '<h2 id="work-review-title">' + esc(dialog.metric.name) + '明细</h2><p class="work-summary-facts">' +
+   '<span>合计 <b>' + dialog.total + "</b>" + esc(dialog.metric.unit || "") + '</span><span><b>' +
+   dialog.people + '</b> 人</span><span><b>' + dialog.shops + '</b> 家店</span></p></div>' +
+   uiButton("关闭", "data-summary-close", { variant: "secondary" }) + '</header>' +
+   '<div class="work-review-layout"><div class="work-review-list' + (showCodes ? ' has-codes' : '') + '">' + summaryTable(headers, body) +
+   '</div><aside id="work-review-preview" class="work-review-preview" aria-label="截图预览" hidden></aside></div></section></div>';
+ }
+
+ function showReviewImage(pane, index) {
+  var stage = pane.querySelector(".work-review-image");
+  stage.request?.abort();
+  var button = pane.querySelector('[data-review-image="' + index + '"]');
+  pane.querySelectorAll("[data-review-image]").forEach(function (choice) {
+   choice.setAttribute("aria-pressed", String(choice === button));
+  });
+  stage.innerHTML = '<p role="status">正在读取截图…</p>';
+  var request = new AbortController();
+  stage.request = request;
+  var image = state.summaryDialog.records[Number(pane.dataset.row)].images[index];
+  function showError(message) {
+   if (!stage.isConnected || request.signal.aborted) return;
+   stage.innerHTML = '<div><p role="status"></p>' +
+    uiButton("重新加载", 'data-review-image="' + index + '"', { variant: "secondary" }) + '</div>';
+   stage.querySelector("p").textContent = message;
+  }
+  api("/api/work/diary/image?id=" + encodeURIComponent(image.id), { signal: request.signal })
+   .then(function (data) {
+    if (!stage.isConnected || request.signal.aborted) return;
+    var img = document.createElement("img");
+    img.alt = image.name || "截图";
+    img.addEventListener("load", function () {
+     if (stage.isConnected && !request.signal.aborted) stage.replaceChildren(img);
+    }, { once: true });
+    img.addEventListener("error", function () { showError("截图无法显示"); }, { once: true });
+    img.src = "data:" + data.mime + ";base64," + data.data;
+   }).catch(function (error) { showError(error.message); });
+ }
+
+ function openReviewRecord(root, index, focusSelector) {
+  var records = state.summaryDialog.records;
+  var record = records[index];
+  if (!record) return;
+  var pane = root.querySelector(".work-review-preview");
+  pane.querySelector(".work-review-image")?.request?.abort();
+  pane.hidden = false;
+  pane.dataset.row = String(index);
+  pane.closest(".work-review-layout").classList.add("has-preview");
+  var activeButton = root.querySelector('[data-review-row="' + index + '"]');
+  root.querySelectorAll("[data-review-row]").forEach(function (button) {
+   button.setAttribute("aria-expanded", String(button === activeButton));
+   button.closest("tr").classList.toggle("is-current", button === activeButton);
+  });
+  var sequence = records.map(function (_, position) { return position; }).filter(function (position) {
+   return !record.product || records[position].product;
+  });
+  var position = sequence.indexOf(index);
+  var label = record.product ? "款" : "条";
+  pane.innerHTML = '<header class="work-review-preview-header"><div><h3 tabindex="-1">截图预览</h3>' +
+   '<p class="work-review-selection"><strong>' + esc(record.code || "日报记录") + "</strong> · " +
+   esc(record.shop) + " · " + esc(record.person) + '</p></div>' +
+   uiButton("收起", "data-review-hide", { variant: "secondary" }) + "</header>" +
+   (record.note ? '<p class="work-summary-note">' + esc(record.note) + "</p>" : "") +
+   (record.images.length ? '<div class="work-review-images" role="group" aria-label="截图类型">' +
+    record.images.map(function (image, imageIndex) {
+     return uiButton(image.name || "截图 " + (imageIndex + 1),
+      'data-review-image="' + imageIndex + '" aria-pressed="false"', { variant: "secondary" });
+    }).join("") + '</div>' : "") +
+   '<div class="work-review-image">' + (record.images.length ? "" : "<p>这条记录没有截图</p>") + "</div>" +
+   '<footer class="work-review-navigation">' +
+   uiButton("上一" + label, 'data-review-step="' + (sequence[position - 1] ?? -1) + '" data-review-prev' +
+    (position === 0 ? " disabled" : ""), { variant: "secondary" }) +
+   '<span role="status">' + (position + 1) + " / " + sequence.length + "</span>" +
+   uiButton("下一" + label, 'data-review-step="' + (sequence[position + 1] ?? -1) + '" data-review-next' +
+    (position === sequence.length - 1 ? " disabled" : ""), { variant: "primary" }) + "</footer>";
+  if (record.images.length) showReviewImage(pane, 0);
+  var heading = pane.querySelector("h3");
+  (focusSelector && pane.querySelector(focusSelector + ":enabled") || heading).focus({ preventScroll: true });
+  activeButton.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (matchMedia("(max-width: 940px)").matches) pane.scrollIntoView({ block: "nearest" });
+ }
+
+ function closeMetricReview(root) {
+  var dialog = state.summaryDialog;
+  root.querySelector(".work-review-image")?.request?.abort();
+  state.summaryDialog = null;
+  paint(root);
+  Array.from(root.querySelectorAll("[data-summary-metric]")).find(function (button) {
+   return button.dataset.summaryMetric === dialog.id && button.dataset.group === dialog.group &&
+    button.dataset.groupId === dialog.groupId;
+  })?.focus({ preventScroll: true });
+ }
+
  function renderSummaryDialog(rows, metrics) {
   var dialog = state.summaryDialog;
-  if (!dialog) {
+  if (!dialog) return "";
+  if (dialog.type === "metric") return renderMetricReview(dialog);
+  var report = rows[dialog.index];
+  if (!report) {
    return "";
   }
-  var body = "";
-  var title = "";
-  if (dialog.type === "metric") {
-   var metric = null;
-   metrics.forEach(function (item) {
-    if (item.id === dialog.id) {
-     metric = item;
-    }
-   });
-   if (!metric) {
-    return "";
-   }
-   title = metricLabel(metric) + "明细";
-   var code = summarySpu();
-   var entries = rows.filter(function (row) {
-    if (dialog.group && String(row[dialog.group]) !== dialog.groupId) return false;
-    var item = (row.items && row.items[dialog.id]) || {};
-    return matchesDiaryCode(item, code) &&
-     (metricCount(row, dialog.id) || summaryCodes(item, code) || item.images?.length || itemDetailText(item));
-   });
-   var people = groupSummary(entries, "personId");
-   var shops = groupSummary(entries, "shopId");
-   body =
-    '<p class="work-total">合计 ' +
-    metricTotal(entries, dialog.id) +
-    '</p><div class="work-sum-split"><section><h3>人员贡献</h3>' +
-    summaryTable(
-     ["人员", "数量"],
-     people
-      .map(function (group) {
-       return "<tr><td>" + esc(group.name) + "</td><td>" + metricTotal(group.rows, dialog.id) + "</td></tr>";
-      })
-      .join("")
-    ) +
-    '</section><section><h3>店铺明细</h3>' +
-    (shops.length
-     ? shops
-       .map(function (group) {
-        return (
-         '<details class="work-fold" open><summary>' +
-         esc(group.name) +
-         " · " +
-         metricTotal(group.rows, dialog.id) +
-         "</summary>" +
-         summaryTable(
-          ["日期", "人员", "数量", "SKU / SPU", "明细"],
-          group.rows
-           .map(function (row) {
-            var item = (row.items && row.items[dialog.id]) || {};
-            return (
-             "<tr><td>" +
-             esc(row.day) +
-             "</td><td>" +
-             esc(row.personName) +
-             "</td><td>" +
-             metricCount(row, dialog.id) +
-             "</td><td>" +
-             esc(summaryCodes(item, code) || "—") +
-             "</td><td>" +
-             summaryItemDetail(item, code) +
-             "</td></tr>"
-            );
-           })
-           .join("")
-         ) +
-         "</details>"
-        );
-       })
-       .join("")
-     : "<p>暂无明细</p>") +
-    "</section></div>";
-  } else {
-   var report = rows[dialog.index];
-   if (!report) {
-    return "";
-   }
-   title = "日报详情";
-   body =
-    "<p>" +
-    esc(report.day) +
-    "　" +
-    esc(report.personName) +
-    "　" +
-    esc(report.shopName) +
-    "</p>" +
-    summaryTable(
-     ["工作内容", "数量", "SKU / SPU", "明细"],
-     metrics.concat(["预警单", "处置记录", "信息违规"].filter(function (id) {
-      return itemDetailText(report.items?.[id]) || report.items?.[id]?.images?.length;
-     }).map(function (id) { return { id: id, name: id, notesOnly: true }; }))
-      .map(function (metric) {
-       var item = (report.items && report.items[metric.id]) || {};
-       return (
-        "<tr><td>" +
-        esc(metricLabel(metric)) +
-        "</td><td>" +
-        (!metric.notesOnly && item.count != null ? Number(item.count) : "—") +
-        "</td><td>" +
-        esc(summaryCodes(item) || "—") +
-        "</td><td>" +
-        summaryItemDetail(item) +
-        "</td></tr>"
-       );
-      })
-      .join("")
-    ) +
-    ((report.extra || []).length ? "<p>其他工作　" + esc(report.extra.map(choiceName).join("、")) + "</p>" : "") +
-    (report.notes ? "<p>备注　" + esc(report.notes) + "</p>" : "") +
-    imageButtons((report.proofs && report.proofs["备注"]) || []);
-  }
+  var title = "日报详情";
+  var body =
+   "<p>" +
+   esc(report.day) +
+   "　" +
+   esc(report.personName) +
+   "　" +
+   esc(report.shopName) +
+   "</p>" +
+   summaryTable(
+    ["工作内容", "数量", "SKU / SPU", "明细"],
+    metrics.concat(["预警单", "处置记录", "信息违规"].filter(function (id) {
+     return itemDetailText(report.items?.[id]) || report.items?.[id]?.images?.length;
+    }).map(function (id) { return { id: id, name: id, notesOnly: true }; }))
+     .map(function (metric) {
+      var item = (report.items && report.items[metric.id]) || {};
+      return (
+       "<tr><td>" +
+       esc(metricLabel(metric)) +
+       "</td><td>" +
+       (!metric.notesOnly && item.count != null ? Number(item.count) : "—") +
+       "</td><td>" +
+       esc(summaryCodes(item) || "—") +
+       "</td><td>" +
+       summaryItemDetail(item) +
+       "</td></tr>"
+      );
+     })
+     .join("")
+   ) +
+   ((report.extra || []).length ? "<p>其他工作　" + esc(report.extra.map(choiceName).join("、")) + "</p>" : "") +
+   (report.notes ? "<p>备注　" + esc(report.notes) + "</p>" : "") +
+   imageButtons((report.proofs && report.proofs["备注"]) || []);
   return (
    '<div class="work-modal"><div class="work-dialog" role="dialog">' +
    uiCard(title, body + uiButton("关闭", "data-summary-close", { variant: "secondary" })) +
@@ -1922,6 +2010,25 @@
  function bind(root) {
   var pasteUploads = new Map();
 
+  root.addEventListener("keydown", function (event) {
+   var dialog = root.querySelector(".work-review-dialog");
+   if (!dialog) return;
+   if (event.key === "Escape") {
+    event.preventDefault();
+    closeMetricReview(root);
+   } else if (event.key === "Tab") {
+    var buttons = Array.from(dialog.querySelectorAll("button:enabled")).filter(function (button) {
+     return !button.closest("[hidden]");
+    });
+    var first = buttons[0];
+    var last = buttons[buttons.length - 1];
+    if (event.shiftKey ? event.target === first : event.target === last) {
+     event.preventDefault();
+     (event.shiftKey ? last : first).focus();
+    }
+   }
+  });
+
   async function saveDiaryImage(picked, fieldKey, pasteTarget) {
    readDiarySheet(root);
    var imageKind = pasteTarget?.dataset.listingPaste;
@@ -1982,7 +2089,7 @@
      if (slot) {
       var keepFocus = slot.contains(document.activeElement);
       slot.innerHTML = productImageField(metricId, saved.image, position, imageKind);
-      if (keepFocus) slot.querySelector("[data-listing-paste]").focus({ preventScroll: true });
+      if (keepFocus) slot.querySelector("[data-listing-replace]").focus({ preventScroll: true });
      }
     } else if (galleryPaste) {
      var galleryItem = draft.items[metricId];
@@ -2052,6 +2159,12 @@
    if (event.target.matches("[data-listing-paste]")) event.preventDefault();
   });
 
+  root.addEventListener("focusout", function (event) {
+   if (!event.target.matches(".work-listed-paste.is-replacing")) return;
+   event.target.hidden = true;
+   event.target.parentElement.querySelector("[data-listing-replace]").hidden = false;
+  });
+
   root.addEventListener("click", function (event) {
    var write = event.target.closest("[data-write]");
    if (write) {
@@ -2097,9 +2210,40 @@
    }
    var summaryMetric = event.target.closest("[data-summary-metric]");
    if (summaryMetric) {
-    state.summaryDialog = { type: "metric", id: summaryMetric.dataset.summaryMetric,
-     group: summaryMetric.dataset.group, groupId: summaryMetric.dataset.groupId };
+    state.summaryDialog = metricReviewDialog(summaryMetric);
     paint(root);
+    root.querySelector(".work-review-dialog [data-summary-close]")?.focus({ preventScroll: true });
+    return;
+   }
+   var reviewRow = event.target.closest("[data-review-row]");
+   if (reviewRow) {
+    openReviewRecord(root, Number(reviewRow.dataset.reviewRow));
+    return;
+   }
+   var reviewStep = event.target.closest("[data-review-step]");
+   if (reviewStep) {
+    openReviewRecord(root, Number(reviewStep.dataset.reviewStep),
+     reviewStep.hasAttribute("data-review-next") ? "[data-review-next]" : "[data-review-prev]");
+    return;
+   }
+   var reviewImage = event.target.closest("[data-review-image]");
+   if (reviewImage) {
+    var pane = reviewImage.closest(".work-review-preview");
+    var imageIndex = Number(reviewImage.dataset.reviewImage);
+    pane.querySelector('.work-review-images [data-review-image="' + imageIndex + '"]').focus({ preventScroll: true });
+    showReviewImage(pane, imageIndex);
+    return;
+   }
+   var reviewHide = event.target.closest("[data-review-hide]");
+   if (reviewHide) {
+    var pane = reviewHide.closest(".work-review-preview");
+    pane.querySelector(".work-review-image")?.request?.abort();
+    pane.hidden = true;
+    pane.closest(".work-review-layout").classList.remove("has-preview");
+    var active = root.querySelector('[data-review-row="' + pane.dataset.row + '"]');
+    active.setAttribute("aria-expanded", "false");
+    active.closest("tr").classList.remove("is-current");
+    active.focus({ preventScroll: true });
     return;
    }
    var summaryReport = event.target.closest("[data-summary-report]");
@@ -2109,8 +2253,12 @@
     return;
    }
    if ((event.target.classList && event.target.classList.contains("work-modal")) || event.target.closest("[data-summary-close]")) {
-    state.summaryDialog = null;
-    paint(root);
+    if (state.summaryDialog?.type === "metric") {
+     closeMetricReview(root);
+    } else {
+     state.summaryDialog = null;
+     paint(root);
+    }
     return;
    }
    var today = event.target.closest("[data-today]");
@@ -2131,6 +2279,7 @@
     readDiarySheet(root);
     state.diaryGroup = diaryGroup.getAttribute("data-diary-group") || "goods";
     paint(root);
+    root.querySelector('[data-diary-group][aria-pressed="true"]')?.focus({ preventScroll: true });
     return;
    }
    var orderRecord = event.target.closest("[data-order-record]");
@@ -2160,11 +2309,10 @@
     var box = row ? row.querySelector(".work-diary-more") : null;
     if (box) {
      box.hidden = !box.hidden;
-     more.classList.toggle("is-open", !box.hidden);
      more.setAttribute("aria-expanded", box.hidden ? "false" : "true");
      var byProduct = box.querySelector("[data-listed-details]");
      if (byProduct) productDetailsView(byProduct.dataset.listedDetails).open = !box.hidden;
-     more.childNodes[0].textContent = box.hidden ? "明细" : byProduct ? "收起" : "已填明细";
+     more.querySelector(".work-detail-label").textContent = box.hidden ? "展开明细" : "收起明细";
     }
     return;
    }
@@ -2178,6 +2326,14 @@
     var direction = listingPage.dataset.listingPage;
     (listingDetails.querySelector('[data-listing-page="' + direction + '"]:not(:disabled)') ||
      listingDetails.querySelector('[data-listing-page]:not(:disabled)'))?.focus();
+    return;
+   }
+   var replaceListingImage = event.target.closest("[data-listing-replace]");
+   if (replaceListingImage) {
+    var pasteField = replaceListingImage.parentElement.querySelector("[data-listing-paste]");
+    pasteField.hidden = false;
+    pasteField.focus({ preventScroll: true });
+    replaceListingImage.hidden = true;
     return;
    }
    var removeListingImage = event.target.closest("[data-remove-listing-image]");
@@ -2711,7 +2867,7 @@
   mount: function(root) {
     var stopped=false, cleanup=null;
     if (!document.getElementById('work-center-css')) {
-      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261202-settings-panels';document.head.appendChild(css);
+      var css=document.createElement('link'); css.id='work-center-css';css.rel='stylesheet';css.href='/shared/modules/work-center.css?v=20261203-daily-product-grid';document.head.appendChild(css);
     }
     function run(){
       function mount(){if(!stopped){window.XmWorkRich.style();cleanup=window.XmWorkCenter.mount(root);}}
