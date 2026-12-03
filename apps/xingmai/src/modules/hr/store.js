@@ -345,9 +345,16 @@ function optionalPhone(value) {
 
 function mustWhen(value) {
   const text = clip(value, 32).replace("T", " ");
+  if (validInterviewDay(text)) return text;
   const match = text.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/);
   if (!match) throw bad("面试时间要写成 YYYY-MM-DD HH:MM");
   return `${match[1]} ${match[2]}`;
+}
+
+function validInterviewDay(value) {
+  if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 function inMonth(value, month) {
@@ -1543,12 +1550,56 @@ export async function createInterview(input = {}, actor = "") {
   await ensureHrSchema();
   const row = { ...interviewFields(input), ...stamp(actor) };
   const demandId = await requestedRecruitDemand(input);
-  return withRecruitTransaction(async (connection) => {
-    if (connection) return forwardPassedInterview(await insertCandidate("hr_interviews", interviewColumns, row, connection), actor, connection, demandId);
+  return withRecruitTransaction((connection) => insertInterview(row, actor, connection, demandId));
+}
+
+async function insertInterview(row, actor, connection, demandId) {
+  if (connection) row = await insertCandidate("hr_interviews", interviewColumns, row, connection);
+  else {
     row.id = seq++;
     memory.interviews.push(row);
-    return forwardPassedInterview(row, actor, null, demandId);
+  }
+  return forwardPassedInterview(row, actor, connection, demandId);
+}
+
+function interviewImportKey(row) {
+  const phone = row.phone.replace(/[\s-]/g, "");
+  return JSON.stringify([row.candidateName.normalize("NFKC"), phone, row.position.normalize("NFKC")]);
+}
+
+export async function importInterviews({ day, rows } = {}, actor = "") {
+  if (!validInterviewDay(day)) throw bad("请选择有效的面试日期");
+  if (!Array.isArray(rows) || !rows.length || rows.length > 300) throw bad("每次可导入 1 至 300 条面试记录");
+  const created = stamp(actor);
+  const prepared = rows.map((input, index) => {
+    const sourceRow = Number.isSafeInteger(input?.sourceRow) && input.sourceRow > 0 ? input.sourceRow : index + 1;
+    try {
+      const fields = interviewFields({ ...input, interviewAt: day });
+      if (fields.expectedJoin && !validInterviewDay(fields.expectedJoin)) throw bad("预计入职时间不正确");
+      return { ...fields, ...created };
+    } catch (error) {
+      throw bad(`第 ${sourceRow} 行：${error.message}`);
+    }
   });
+  await ensureHrSchema();
+  return withRecruitTransaction(async (connection) => {
+    const existing = connection
+      ? (await connection.query("SELECT * FROM hr_interviews WHERE interview_at LIKE ?", [day + "%"]))[0].map(mapInterview)
+      : memory.interviews.filter((row) => row.interviewAt.slice(0, 10) === day);
+    const keys = new Set(existing.map(interviewImportKey));
+    let imported = 0;
+    let pending = 0;
+    for (const row of prepared) {
+      const key = interviewImportKey(row);
+      if (keys.has(key) || (!connection && memory.interviews.some((item) =>
+        item.interviewAt.slice(0, 10) === day && interviewImportKey(item) === key))) continue;
+      const interview = await insertInterview(row, actor, connection);
+      keys.add(key);
+      imported++;
+      if (interview.pendingRecruitId) pending++;
+    }
+    return { day, imported, skipped: prepared.length - imported, pending };
+  }, true);
 }
 
 export async function updateInterview(id, input = {}, actor = "") {
@@ -1562,11 +1613,18 @@ export async function updateInterview(id, input = {}, actor = "") {
   });
 }
 
-async function withRecruitTransaction(work) {
+async function withRecruitTransaction(work, serializeImport = false) {
   if (dbMode() !== "mysql") return work();
   const connection = await (await getPool()).getConnection();
+  const lockName = "SHA2(CONCAT(DATABASE(), ':hr-interview-import'), 256)";
+  let locked = false;
   try {
     await connection.beginTransaction();
+    if (serializeImport) {
+      const [[lock]] = await connection.query(`SELECT GET_LOCK(${lockName}, 5) AS acquired`);
+      if (Number(lock.acquired) !== 1) throw bad("正在导入另一份面试表，请稍后重试", 409);
+      locked = true;
+    }
     const result = await work(connection);
     await connection.commit();
     return result;
@@ -1574,7 +1632,12 @@ async function withRecruitTransaction(work) {
     await connection.rollback();
     throw error;
   } finally {
-    connection.release();
+    try {
+      if (locked) await connection.query(`SELECT RELEASE_LOCK(${lockName})`);
+      connection.release();
+    } catch {
+      connection.destroy();
+    }
   }
 }
 

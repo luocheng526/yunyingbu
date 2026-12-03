@@ -962,7 +962,7 @@ for (const [label, field] of Object.entries({
   电话: "phone", 手机号: "phone", 学历: "education", 紧急电话: "emergencyPhone"
 })) staffImportFields.set(staffImportLabel(label), { field, type: staffFieldByKey.get(field)[2] });
 
-function parseStaffCsv(text) {
+function parseHrCsv(text) {
   const rows = [];
   let row = [], value = "", quoted = false;
   const endRow = () => { row.push(value); rows.push(row); row = []; value = ""; };
@@ -981,6 +981,17 @@ function parseStaffCsv(text) {
   if (quoted) throw new Error("CSV 中有未闭合的引号");
   endRow();
   return rows.map((values, index) => ({ values, number: index + 1 }));
+}
+
+async function readHrCsv(file) {
+  const bytes = await file.arrayBuffer();
+  let text;
+  try {
+    text = new globalThis.TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    text = new globalThis.TextDecoder("gb18030").decode(bytes);
+  }
+  return parseHrCsv(text);
 }
 
 function staffImportValue(value, column, label, date1904) {
@@ -1080,8 +1091,7 @@ function staffZipEntries(buffer) {
   };
 }
 
-async function readStaffWorkbook(file, departures) {
-  if (file.size > 10 * 1024 * 1024) throw new Error("花名册文件不能超过 10 MB");
+async function readHrWorkbook(file) {
   const read = staffZipEntries(await file.arrayBuffer());
   const [workbook, relations, shared] = await Promise.all([
     read("xl/workbook.xml"), read("xl/_rels/workbook.xml.rels"), read("xl/sharedStrings.xml", true)
@@ -1098,28 +1108,36 @@ async function readStaffWorkbook(file, departures) {
     name: sheet.getAttribute("name"),
     target: byId.get(Array.from(sheet.attributes).find((attribute) => attribute.localName === "id")?.value)
   })).filter((sheet) => sheet.target);
+  const readSheet = async ({ name, target }) => {
+    const path = new URL(target, "https://workbook.invalid/xl/").pathname.slice(1);
+    const sheet = await read(path);
+    const rows = elements(sheet, "row").map((row, index) => {
+      const values = [];
+      let column = 0;
+      for (const cell of elements(row, "c")) {
+        const ref = /^[A-Z]{1,3}/.exec(cell.getAttribute("r") || "");
+        if (ref) column = [...ref[0]].reduce((number, letter) => number * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+        const type = cell.getAttribute("t");
+        const raw = elements(cell, "v")[0]?.textContent;
+        const value = type === "s" && raw != null ? strings[Number(raw)] :
+          type === "inlineStr" ? richText(cell) : type === "e" ? "" : raw;
+        values[column++] = value ?? "";
+      }
+      return { values, number: row.getAttribute("r") || index + 1 };
+    });
+    return { name, rows, date1904 };
+  };
+  return { sheets, readSheet };
+}
+
+async function readStaffWorkbook(file, departures) {
+  if (file.size > 10 * 1024 * 1024) throw new Error("花名册文件不能超过 10 MB");
+  const { sheets, readSheet } = await readHrWorkbook(file);
   const expected = departures ? "甄选13楼离职花名册" : "甄选";
   const roster = sheets.find(({ name }) => name === expected) ||
     (sheets.length === 1 && sheets[0].name.includes("离职") === departures ? sheets[0] : null);
   if (!roster) throw new Error("Excel 中缺少「" + expected + "」工作表");
-  const { name, target } = roster;
-  const path = new URL(target, "https://workbook.invalid/xl/").pathname.slice(1);
-  const sheet = await read(path);
-  const rows = elements(sheet, "row").map((row, index) => {
-    const values = [];
-    let column = 0;
-    for (const cell of elements(row, "c")) {
-      const ref = /^[A-Z]{1,3}/.exec(cell.getAttribute("r") || "");
-      if (ref) column = [...ref[0]].reduce((number, letter) => number * 26 + letter.charCodeAt(0) - 64, 0) - 1;
-      const type = cell.getAttribute("t");
-      const raw = elements(cell, "v")[0]?.textContent;
-      const value = type === "s" && raw != null ? strings[Number(raw)] :
-        type === "inlineStr" ? richText(cell) : type === "e" ? "" : raw;
-      values[column++] = value ?? "";
-    }
-    return { values, number: row.getAttribute("r") || index + 1 };
-  });
-  return { name, rows, date1904 };
+  return readSheet(roster);
 }
 
 function staffImportMessage(root, state, departures, message, isError = false, failures = [], limited = []) {
@@ -1168,14 +1186,7 @@ async function importStaffFile(root, state, file, departures) {
     if (/\.xlsx$/i.test(file.name)) {
       sheet = await readStaffWorkbook(file, departures);
     } else if (/\.csv$/i.test(file.name)) {
-      const bytes = await file.arrayBuffer();
-      let text;
-      try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      } catch {
-        text = new TextDecoder("gb18030").decode(bytes);
-      }
-      sheet = { name: "CSV ", rows: parseStaffCsv(text) };
+      sheet = { name: "CSV ", rows: await readHrCsv(file) };
     } else {
       throw new Error("请选择 .xlsx 或 .csv 花名册");
     }
@@ -2420,6 +2431,7 @@ function recruitMarkup(today) {
           <div class="hr-recruit-view-tools">
             <div class="hr-recruit-controls" data-recruit-section-tools="interview">
               <label class="hr-recruit-date">面试日期 <input type="date" data-recruit-date value="${a(today)}" required /></label>
+              <button type="button" class="hr-recruit-button" data-recruit-import aria-haspopup="dialog">一键导入</button>
               <button type="button" class="hr-recruit-button is-primary" data-recruit-open="interview">安排面试</button>
             </div>
             <div class="hr-recruit-controls" data-recruit-section-tools="pending" hidden>
@@ -2515,7 +2527,7 @@ function recruitInterviewTable(label, interviews, monthly = false) {
   return recruitTable(label, columns, interviews.map((item, index) => {
     const status = item.result || "待定";
     const tone = ["通过", "待入职"].includes(status) ? "success" : status === "待定" ? "waiting" : "muted";
-    const time = monthly ? item.interviewAt.replace("T", " ").slice(0, 16) : item.interviewAt.slice(11, 16);
+    const time = monthly ? item.interviewAt.replace("T", " ").slice(0, 16) : item.interviewAt.slice(11, 16) || "未填写";
     const row = [
       index + 1, `<strong>${a(item.candidateName)}</strong>`, ...recruitFields.map(([key]) => recruitCell(item[key])),
       `<time datetime="${a(item.interviewAt.replace(" ", "T"))}">${a(time)}</time><span class="hr-recruit-cell-sub">${a(item.attendance || "待确认")}</span>`,
@@ -3101,7 +3113,10 @@ async function refreshRecruit(root, state, ticket) {
       (left.expectedJoin || "9999").localeCompare(right.expectedJoin || "9999") ||
       String(right.recordDate || "").localeCompare(String(left.recordDate || "")) || right.id - left.id);
     const interviews = (interviewResponse.interviews || []).filter((item) => item.interviewAt)
-      .sort((left, right) => left.interviewAt.replace("T", " ").localeCompare(right.interviewAt.replace("T", " ")));
+      .sort((left, right) => {
+        const order = left.interviewAt.replace("T", " ").localeCompare(right.interviewAt.replace("T", " "));
+        return order || (left.interviewAt.length === 10 ? left.id - right.id : 0);
+      });
     state.view = {
       pending, recruits, interviews, demands: demandResponse?.demands || [],
       demandAuthor: demandResponse?.author || "", demandError: !demandResponse
@@ -3168,7 +3183,7 @@ function recruitFormMarkup(kind, record, day, demands) {
     s("备注", textarea("note", 500), "hr-field-wide") +
     s("情况说明", textarea("detail", 1000), "hr-field-wide") :
     s("面试日期", `<input name="date" type="date" value="${a(interviewDate)}" required />`) +
-    s("面试时间", `<input name="time" type="time" value="${a(time)}" required />`) +
+    s("面试时间", `<input name="time" type="time" value="${a(time)}" ${!record || time ? "required" : ""} />`) +
     s("面试官", text("interviewer")) + common +
     s("到访情况", select("attendance", ["待确认", "已到访", "未到访"], "待确认")) +
     s("面试结果", select("result", ["待定", "通过", "未通过", "未到场", "待入职"], "待定")) +
@@ -3185,6 +3200,125 @@ function recruitFormMarkup(kind, record, day, demands) {
         <button type="submit" class="hr-recruit-button is-primary">保存</button>
       </div>
     </form>`;
+}
+
+const recruitImportColumns = new Map([
+  ...recruitFields.map(([key, label]) => [label, key]),
+  ["姓名", "candidateName"], ["候选人姓名", "candidateName"], ["应聘岗位", "position"],
+  ["预计入职日期", "expectedJoin"], ["手机号", "phone"], ["邀约人员", "inviter"],
+  ["面试官", "interviewer"], ["面试结果", "result"], ["到访情况", "attendance"],
+  ["面试说明", "note"], ["备注", "note"], ["通知结果", "notificationResult"]
+]);
+const recruitImportResults = new Map([
+  ["待定", "待定"], ["通过", "通过"], ["已通过", "通过"], ["未通过", "未通过"], ["不通过", "未通过"],
+  ["未到场", "未到场"], ["未到访", "未到场"], ["待入职", "待入职"]
+]);
+
+function parseRecruitImportSheet({ name, rows, date1904 }) {
+  const header = rows.findIndex(({ values }) => {
+    const fields = values.map((value) => recruitImportColumns.get(staffImportLabel(value)));
+    return fields.includes("candidateName") && (fields.includes("position") || fields.includes("result"));
+  });
+  if (header < 0) return null;
+  const columns = rows[header].values.map((value) => recruitImportColumns.get(staffImportLabel(value)));
+  const titleDates = rows.slice(0, header).flatMap(({ values }) => values)
+    .map((value) => staffImportLabel(value).match(/(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2})日?面试(?:情况|记录|明细)/)?.[1])
+    .filter(Boolean);
+  const sheetDate = staffImportLabel(name.replace(/\.csv$/i, "")).match(/^(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2})(?:日|面试.*)?$/)?.[1];
+  const dateColumn = { field: "expectedJoin", type: "date" };
+  const day = staffImportValue(titleDates[0] || sheetDate, dateColumn, "", date1904);
+  let undecided = 0;
+  const candidates = rows.slice(header + 1).flatMap(({ values, number }) => {
+    const row = { sourceRow: Number(number) };
+    columns.forEach((field, index) => {
+      if (!field) return;
+      const column = field === "expectedJoin" ? dateColumn : { field };
+      const value = staffImportValue(values[index], column, "", date1904);
+      if (value) row[field] = value;
+    });
+    if (Object.keys(row).length === 1 || /^(合计|小计|总计)$/.test(row.candidateName)) return [];
+    const original = row.result || "";
+    const [status] = staffImportLabel(original).split("(");
+    const result = recruitImportResults.get(status);
+    if (!result && original) undecided++;
+    if (original && original !== result) row.note = [original, row.note].filter(Boolean).join("\n");
+    row.result = result || "待定";
+    row.attendance ||= row.result === "未到场" ? "未到访" : "已到访";
+    return [row];
+  });
+  return { name, day, candidates, undecided };
+}
+
+async function readRecruitImport(file) {
+  if (file.size > 10 * 1024 * 1024) throw new Error("面试表格不能超过 10 MB");
+  const result = [];
+  if (/\.csv$/i.test(file.name)) {
+    result.push(parseRecruitImportSheet({ name: file.name, rows: await readHrCsv(file) }));
+  } else if (/\.xlsx$/i.test(file.name)) {
+    const { sheets, readSheet } = await readHrWorkbook(file);
+    for (const sheet of sheets) result.push(parseRecruitImportSheet(await readSheet(sheet)));
+  } else {
+    throw new Error("请选择 Excel（.xlsx）或 CSV 文件");
+  }
+  const matching = result.filter(Boolean);
+  if (!matching.length) throw new Error("未找到面试明细表头，请保留「姓名」和「应聘职位」或「面试结果」列");
+  return matching;
+}
+
+function openRecruitImport(panel) {
+  const dialog = panel.querySelector("[data-recruit-dialog]");
+  const selected = panel.querySelector("[data-recruit-date]").value || r();
+  dialog.innerHTML = `
+    <header class="hr-recruit-dialog-head">
+      <h3 id="hr-recruit-dialog-title">一键导入面试</h3>
+      <button type="button" class="hr-recruit-close" data-recruit-close aria-label="关闭">${globalThis.XmUI.icon("close")}</button>
+    </header>
+    <form data-recruit-import-form data-default-day="${a(selected)}">
+      <p class="hr-recruit-import-hint">可直接使用日常面试表（.xlsx 或 .csv）。保留表头，导入前可核对日期和候选人。</p>
+      <div class="hr-recruit-fields">
+        ${s("面试表格", '<input type="file" name="file" accept=".xlsx,.csv" required autofocus />')}
+        ${s("面试日期", `<input type="date" name="day" value="${a(selected)}" required />`)}
+        <label class="hr-field hr-field-wide" data-recruit-import-sheets hidden>工作表 <select name="sheet"></select></label>
+      </div>
+      <p class="hr-recruit-import-hint" data-recruit-import-status role="status"></p>
+      <div class="hr-recruit-import-preview" data-recruit-import-preview></div>
+      <p class="hr-recruit-dialog-error" data-recruit-error role="alert"></p>
+      <div class="hr-recruit-dialog-actions">
+        <button type="button" class="hr-recruit-button" data-recruit-close>取消</button>
+        <button type="submit" class="hr-recruit-button is-primary" disabled>确认导入</button>
+      </div>
+    </form>`;
+  dialog.showModal();
+}
+
+function renderRecruitImport(form, sheet) {
+  const status = form.querySelector("[data-recruit-import-status]");
+  const preview = form.querySelector("[data-recruit-import-preview]");
+  const error = form.querySelector("[data-recruit-error]");
+  const submit = form.querySelector('button[type="submit"]');
+  const day = form.elements.day.value;
+  status.textContent = "";
+  preview.replaceChildren();
+  error.textContent = "";
+  submit.disabled = true;
+  if (!sheet) return;
+  if (!sheet.candidates.length || sheet.candidates.length > 300) {
+    error.textContent = sheet.candidates.length ? "每次最多导入 300 条，请拆分表格后重试" : "未找到候选人明细";
+    return;
+  }
+  const missing = sheet.candidates.find((row) => !row.candidateName);
+  if (missing) {
+    error.textContent = `第 ${missing.sourceRow} 行缺少姓名，请修改表格后重新选择文件`;
+    return;
+  }
+  if (!day || !form.elements.day.validity.valid) {
+    error.textContent = "请选择有效的面试日期";
+    return;
+  }
+  status.textContent = `识别到 ${sheet.candidates.length} 条。相同日期、姓名、电话和职位的记录会跳过。` +
+    (sheet.undecided ? ` 有 ${sheet.undecided} 条结果未识别，状态为待定，原文保留在面试说明。` : "");
+  preview.innerHTML = recruitInterviewTable("面试导入预览", sheet.candidates.map((row) => ({ ...row, interviewAt: day })), true);
+  submit.disabled = false;
 }
 
 function recruitDemandForm(record, author) {
@@ -3267,8 +3401,9 @@ function recruitFeedback(root, message, followup = "", id = "") {
 async function saveRecruitChange(root, state, dialog, path, options, success) {
   if (dialog.hasAttribute("data-saving")) return;
   dialog.setAttribute("data-saving", "");
-  const buttons = [...dialog.querySelectorAll("button")];
-  buttons.forEach((button) => { button.disabled = true; });
+  const controls = [...dialog.querySelectorAll("button, [data-recruit-import-form] input, [data-recruit-import-form] select")]
+    .filter((control) => !control.disabled);
+  controls.forEach((control) => { control.disabled = true; });
   const errorNode = dialog.querySelector("[data-recruit-error]");
   errorNode.textContent = "";
   try {
@@ -3279,7 +3414,8 @@ async function saveRecruitChange(root, state, dialog, path, options, success) {
     dialog.close();
     const staffId = result.staff?.id || (result.recruit?.joined && result.recruit.staffId);
     const pendingId = result.interview?.pendingRecruitId;
-    if (staffId) recruitFeedback(root, "已登记入职，员工列表和档案已更新", "profile", String(staffId));
+    if (typeof success === "function") success(result);
+    else if (staffId) recruitFeedback(root, "已登记入职，员工列表和档案已更新", "profile", String(staffId));
     else if (pendingId) recruitFeedback(root, "面试已保存，候选人已转入待入职", "pending", String(pendingId));
     else recruitFeedback(root, success);
     await D(root, state);
@@ -3287,11 +3423,12 @@ async function saveRecruitChange(root, state, dialog, path, options, success) {
     errorNode.textContent = error.message || "保存失败";
   } finally {
     dialog.removeAttribute("data-saving");
-    buttons.forEach((button) => { button.disabled = false; });
+    controls.forEach((control) => { control.disabled = false; });
   }
 }
 
 function bindRecruit(root, state) {
+  const importSheets = new WeakMap();
   root.addEventListener("click", (event) => {
     const button = event.target.closest(".hr-recruit button");
     if (!button || state.tab !== "recruit") return;
@@ -3299,6 +3436,10 @@ function bindRecruit(root, state) {
     const dialog = panel.querySelector("[data-recruit-dialog]");
     if (button.hasAttribute("data-recruit-close")) {
       dialog.close();
+      return;
+    }
+    if (button.hasAttribute("data-recruit-import")) {
+      openRecruitImport(panel);
       return;
     }
     if (button.hasAttribute("data-recruit-retry")) {
@@ -3391,9 +3532,46 @@ function bindRecruit(root, state) {
       saveRecruitChange(root, state, dialog, "/api/hr/" + resource + "/" + id, { method: "DELETE" }, "已删除记录");
     }
   });
-  root.addEventListener("change", (event) => {
+  root.addEventListener("change", async (event) => {
     const input = event.target;
     if (state.tab !== "recruit") return;
+    const importForm = input.closest("[data-recruit-import-form]");
+    if (importForm) {
+      const setSheet = (sheet) => {
+        importForm.elements.day.value = sheet?.day || importForm.dataset.defaultDay;
+        renderRecruitImport(importForm, sheet);
+      };
+      if (input.name === "file") {
+        importSheets.delete(importForm);
+        const sheetLabel = importForm.querySelector("[data-recruit-import-sheets]");
+        const sheetInput = importForm.elements.sheet;
+        sheetLabel.hidden = true;
+        sheetInput.replaceChildren();
+        renderRecruitImport(importForm);
+        const file = input.files[0];
+        if (!file) return;
+        const status = importForm.querySelector("[data-recruit-import-status]");
+        const current = () => importForm.isConnected && importForm.closest("dialog").open && input.files[0] === file;
+        status.textContent = "正在读取表格…";
+        try {
+          const sheets = await readRecruitImport(file);
+          if (!current()) return;
+          importSheets.set(importForm, sheets);
+          sheetInput.replaceChildren(...sheets.map((sheet, index) => new globalThis.Option(sheet.name, String(index))));
+          sheetLabel.hidden = sheets.length === 1;
+          setSheet(sheets[0]);
+        } catch (error) {
+          if (!current()) return;
+          status.textContent = "";
+          importForm.querySelector("[data-recruit-error]").textContent = error.message || "读取面试表格失败";
+        }
+      } else {
+        const sheet = importSheets.get(importForm)?.[Number(importForm.elements.sheet.value)];
+        if (input.name === "sheet") setSheet(sheet);
+        else if (sheet) renderRecruitImport(importForm, sheet);
+      }
+      return;
+    }
     if (input.matches('[data-recruit-form="interview"] [name="result"]')) {
       const field = input.form.querySelector("[data-recruit-demand-field]");
       field.hidden = !["通过", "待入职"].includes(input.value);
@@ -3409,6 +3587,28 @@ function bindRecruit(root, state) {
     if (state.view?.interviews) recruitInterviewRows(input.closest(".hr-recruit"), state.view.interviews);
   });
   root.addEventListener("submit", (event) => {
+    const importForm = event.target.closest("[data-recruit-import-form]");
+    if (importForm && state.tab === "recruit") {
+      event.preventDefault();
+      const sheet = importSheets.get(importForm)?.[Number(importForm.elements.sheet.value)];
+      if (!sheet || importForm.querySelector('button[type="submit"]').disabled) return;
+      const body = { day: importForm.elements.day.value, rows: sheet.candidates };
+      if (new globalThis.TextEncoder().encode(JSON.stringify(body)).length > 100 * 1024) {
+        importForm.querySelector("[data-recruit-error]").textContent = "候选人明细过多，请拆分表格后重试";
+        return;
+      }
+      const dialog = importForm.closest("dialog");
+      saveRecruitChange(root, state, dialog, "/api/hr/interviews/import", { method: "POST", body }, (result) => {
+        const panel = dialog.closest(".hr-recruit");
+        panel.querySelector("[data-recruit-date]").value = result.day;
+        panel.querySelector("[data-recruit-month]").value = result.day.slice(0, 7);
+        const summary = [`已导入 ${result.imported} 条面试记录`];
+        if (result.skipped) summary.push(`跳过 ${result.skipped} 条重复记录`);
+        if (result.pending) summary.push(`${result.pending} 人转入待入职`);
+        recruitFeedback(root, summary.join("，"));
+      });
+      return;
+    }
     const demand = event.target.closest("[data-recruit-demand-form]");
     if (demand && state.tab === "recruit") {
       event.preventDefault();
@@ -3438,7 +3638,7 @@ function bindRecruit(root, state) {
     if (pending) {
       if (!id) body.recordDate = r();
     } else {
-      body.interviewAt = body.date + " " + body.time;
+      body.interviewAt = body.time ? body.date + " " + body.time : body.date;
       delete body.date;
       delete body.time;
       if (!body.demandId) delete body.demandId;
@@ -3601,6 +3801,11 @@ function mountRecruitStyles() {
     .hr-recruit .xm-ui-empty-state { min-height: 176px; padding: 20px 12px; box-sizing: border-box }
     .hr-recruit-dialog { width: min(680px, calc(100vw - 24px)); max-width: none; border: 1px solid var(--xm-line); border-radius: 14px; padding: 18px; box-sizing: border-box; color: var(--xm-ink); background: var(--xm-card); box-shadow: 0 18px 80px rgba(12,25,51,.25) }
     .hr-recruit-dialog:has([data-recruit-enrollment]) { width: min(520px, calc(100vw - 24px)) }
+    .hr-recruit-dialog:has([data-recruit-import-form]) { width: min(1080px, calc(100vw - 24px)) }
+    .hr-recruit-import-hint { margin: 0 0 12px; color: var(--xm-muted); font-size: 13px }
+    .hr-recruit-import-hint:empty, [data-recruit-import-sheets][hidden] { display: none }
+    [data-recruit-import-status]:not(:empty) { margin: 12px 0 }
+    .hr-recruit-import-preview { max-height: 42vh; overflow: auto }
     .hr-recruit-dialog:has(.hr-recruit-month-content) { width: min(1320px, calc(100vw - 24px)) }
     .hr-recruit-dialog:has(.hr-recruit-demand-roster) { width: min(820px, calc(100vw - 24px)) }
     .hr-recruit-month-basis { margin: -7px 0 12px }

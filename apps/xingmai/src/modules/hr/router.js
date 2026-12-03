@@ -36,6 +36,7 @@ import {
   listAttendanceSyncRuns,
   listDingUsers,
   listInterviews,
+  importInterviews,
   listLinks,
   importStaff,
   listOnboards,
@@ -556,6 +557,15 @@ hrRouter.post("/interviews", async (req, res) => {
   try {
     const interview = await createInterview(req.body || {}, actorName(req));
     res.status(201).json({ ok: true, interview });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
+
+hrRouter.post("/interviews/import", async (req, res) => {
+  try {
+    const result = await importInterviews(req.body || {}, actorName(req));
+    res.status(201).json({ ok: true, ...result });
   } catch (err) {
     sendErr(res, err);
   }
