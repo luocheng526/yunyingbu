@@ -139,7 +139,8 @@ function absorbCookies(current, response) {
 }
 
 async function callUpstream(current, spec) {
-  const url = new URL(API_ORIGIN + spec.path);
+  const origin = spec.market ? "https://biplugs.ecbis.cn/prod" : API_ORIGIN;
+  const url = new URL(origin + spec.path);
   Object.entries(spec.query || {}).forEach(([key, value]) => {
     if (value != null && value !== "") {
       url.searchParams.set(key, String(value));
@@ -155,8 +156,8 @@ async function callUpstream(current, spec) {
   if (cookie) {
     headers.Cookie = cookie;
   }
-  if (spec.access) {
-    headers["access-code"] = spec.access;
+  if (spec.marketAccess || spec.access) {
+    headers["access-code"] = spec.marketAccess || spec.access;
   }
   let body;
   if (spec.method === "form") {
@@ -185,6 +186,10 @@ async function callUpstream(current, spec) {
 }
 
 // Uses this module's server session only; a login in another browser is not a server login.
+export function requestMarketReport(spec) {
+  return requestScopedRead({ ...spec, referer: ORIGIN + "/workTable/" + spec.marketView });
+}
+
 export async function requestSingleShopProbe(body, onRequest) {
   if (!isSingleShopRequest(body) || collectionStatus().batchEnabled) return { blocked: "invalid_scope" };
   return requestScopedRead({ method: "json", path: "/v2/channel/shop/operatingData", access: "qd_fx", body,
@@ -313,6 +318,15 @@ async function performScopedRead(spec, onRequest) {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error", withHttpStatus: true
     });
   };
+  if (spec.market) {
+    const result = await send();
+    signal?.throwIfAborted();
+    const latest = await session();
+    if (latest.authGeneration !== current.authGeneration || ownerOf(latest) !== ownerOf(current)) {
+      return { blocked: "session_changed" };
+    }
+    return result;
+  }
   let result = await send();
   const invalid = value => [-7, 9901, 1011].includes(value.payload?.code);
   const expired = value => value.payload?.code === -1 || value.httpStatus === 401;

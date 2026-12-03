@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { isHrDesk } from "../home/nav-items.js";
 import { runSingleProbe, singleProbeStatus } from "./probe.js";
 import { createShopDayRouter } from "./shop-day-router.js";
+import { requestMarketReport } from "./collect.js";
+import { readMarketReport } from "./market.js";
 import {
   catalogBody,
   coverageBody,
@@ -75,6 +77,23 @@ boundRouter.get("/", (req, res) => {
 boundRouter.get("/client.js", (_req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   res.type("application/javascript").sendFile(fileURLToPath(new URL("../../../public/shared/modules/bound.js", import.meta.url)));
+});
+
+boundRouter.get("/market/client.js", (_req, res) => {
+  res.sendFile(fileURLToPath(new URL("./market-client.js", import.meta.url)));
+});
+
+boundRouter.get("/market/style.css", (_req, res) => {
+  res.sendFile(fileURLToPath(new URL("./market.css", import.meta.url)));
+});
+
+boundRouter.get("/market/report", async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  res.setHeader("Cache-Control", "private, no-store");
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  const { status, body } = await readMarketReport(req.query, requestMarketReport, controller.signal);
+  if (!controller.signal.aborted) res.status(status).json(body);
 });
 
 boundRouter.use("/shop-day", (req, res, next) => {

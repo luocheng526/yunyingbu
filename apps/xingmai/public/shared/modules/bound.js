@@ -87,6 +87,8 @@
     archiveOperatingExpanded: false
   };
   var active = 0;
+  var marketDispose = null;
+  var marketImport = null;
   var loadRevision = 0;
   var archivePromise = null, archiveKey = "", archiveScopeKey = "", archiveRevision = 0, savedOptionsPromise = null;
   var savedResponses = new Map(), archiveViews = new Map(), annotationIndexes = {};
@@ -1492,6 +1494,9 @@
       var buttons = mod.pages.map(function (page) {
         return '<button type="button" data-act="page" data-page="' + esc(page.id) + '" class="' + (page.id === state.page ? "is-on" : "") + '">' + esc(page.label) + "</button>";
       }).join("");
+      if (mod.id === "goods") {
+        buttons += '<button type="button" data-act="page" data-page="marketAnalysis" class="' + (state.page === "marketAnalysis" ? "is-on" : "") + '">边界市场分析</button>';
+      }
       if (mod.id === "mine" && state.admin) {
         buttons += '<button type="button" data-act="page" data-page="link" class="' + (state.page === "link" ? "is-on" : "") + '">连接旧站</button>';
       }
@@ -2487,7 +2492,36 @@
     root.innerHTML = '<div class="bd-app xm-ui-scope" data-bound-erp="false"><nav class="bd-side" aria-label="边界数据中心">' + renderNav() + '</nav>' + renderMain() + "</div>";
   }
 
+  function disposeMarket() {
+    if (marketDispose) marketDispose();
+    marketDispose = null;
+  }
+
+  function paintMarket(root) {
+    if (root.querySelector(".bound-market")) return;
+    root.innerHTML = '<div class="bd-app xm-ui-scope"><nav class="bd-side" aria-label="边界数据中心">' + renderNav() + '</nav>' +
+      '<section class="bd-main bound-market" aria-label="边界市场分析"><p role="status">正在打开边界市场分析…</p></section></div>';
+    var section = root.querySelector(".bound-market");
+    var token = active;
+    marketImport ||= import("/api/bound/market/client.js");
+    marketImport.then(function (module) {
+      if (token !== active || state.page !== "marketAnalysis" || !root.contains(section)) return;
+      marketDispose = module.mountMarket(section, {
+        openConnection: function () {
+          state.page = "link";
+          load(root, token);
+          paint(root);
+        }
+      });
+    }).catch(function () {
+      marketImport = null;
+      if (root.contains(section)) section.textContent = "边界市场分析暂时无法打开，请刷新页面重试。";
+    });
+  }
+
   function paint(root) {
+    if (state.page === "marketAnalysis") { paintMarket(root); return; }
+    disposeMarket();
     if (state.localArchive && state.page !== "link") state.viewData = buildArchiveView();
     var focus = document.activeElement;
     var focusAct = focus && focus.getAttribute && focus.getAttribute('data-act');
@@ -2514,12 +2548,14 @@
 
   async function load(root, token) {
     var revision = ++loadRevision;
+    if (state.page === "marketAnalysis" && state.catalog) { paint(root); return; }
+    disposeMarket();
     state.error = "";
     var metadataPromise = Promise.all([state.catalog ? { ok: true } : fetch('/api/bound'), state.catalog ? null : fetch('/api/bound/catalog'), state.linkChecked && state.page !== 'link' ? null : fetch('/api/bound/link')]);
-    if (state.page !== 'link') { await readLocalArchive(); await readArchiveProduct(); }
+    if (state.page !== 'link' && state.page !== 'marketAnalysis') { await readLocalArchive(); await readArchiveProduct(); }
     var metadata = await metadataPromise, stamp = metadata[0], catalog = metadata[1], link = metadata[2];
     if (token !== active || revision !== loadRevision) return;
-    var view = state.page === "link" || state.localArchive ? null : await fetch("/api/bound/view?" + queryString());
+    var view = state.page === "link" || state.page === "marketAnalysis" || state.localArchive ? null : await fetch("/api/bound/view?" + queryString());
     if (token !== active || revision !== loadRevision) {
       return;
     }
@@ -3189,7 +3225,9 @@
       if (!state.autoReloginBusy) { state.autoReloginChoice = null; state.autoReloginMessage = ""; }
       state.goodsBackfill = null; state.goodsBackfillRead = ''; state.goodsBackfillError = ''; state.goodsBackfillMessage = ''; state.dailyReportProgress = null;
       // Existing links still open the connection page after the test panel was retired.
-      if (new URLSearchParams(window.location && window.location.search || '').has('probeDate')) state.page = 'link';
+      var boundQuery = new URLSearchParams(window.location && window.location.search || '');
+      if (boundQuery.has('probeDate')) state.page = 'link';
+      if (boundQuery.get('view') === 'market') state.page = 'marketAnalysis';
       ensureStyle();
       if (root.classList) {
         root.classList.add("xm-ui-scope");
@@ -3207,6 +3245,7 @@
       }
       return function () {
         active += 1;
+        disposeMarket();
         detach();
         if (typeof clearInterval === "function") {
           clearInterval(timer);
@@ -3216,6 +3255,7 @@
     },
     unmount: function (root) {
       active += 1;
+      disposeMarket();
       detach();
       if (typeof clearInterval === "function") {
         clearInterval(timer);
