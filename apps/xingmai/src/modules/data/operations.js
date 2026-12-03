@@ -230,6 +230,27 @@ function productImage(logo) {
     : null;
 }
 
+function skuImage(value) {
+  if (typeof value !== "string" || value.length > 1024) return null;
+  const source = value.trim();
+  if (/^(?:https?:)?\/\//i.test(source)) {
+    let url;
+    try {
+      url = new URL(source, "https://img30.360buyimg.com");
+    } catch {
+      return null;
+    }
+    if (!/(?:^|\.)360buyimg\.com$/i.test(url.hostname) || url.username || url.password || url.port || url.pathname === "/") {
+      return null;
+    }
+    url.protocol = "https:";
+    return url.href;
+  }
+  const path = source.replace(/^\/+/, "").replace(/^popshop\//i, "");
+  if (!/^(?:[a-z0-9_-]+\/)*[a-z0-9_!.-]+\.(?:png|jpe?g|webp|avif|gif)$/i.test(path)) return null;
+  return "https://img30.360buyimg.com/popshop/" + path;
+}
+
 function product(row, shop) {
   const pay = first(row, "payAmount", "salesAmount");
   const rawRate = first(row, "refundRate");
@@ -239,7 +260,7 @@ function product(row, shop) {
     erpShopId: shop.id,
     productId: shopKey(row.productId ?? row.spuId),
     productName: row.productName || row.skuName || "",
-    imageUrl: productImage(row.logo ?? row.image),
+    imageUrl: skuImage(row.skuImg) ?? productImage(row.logo) ?? productImage(row.image),
     skuId: shopKey(row.skuId),
     growthStage: row.growthStage || "",
     orderCount: first(row, "orderCount"),

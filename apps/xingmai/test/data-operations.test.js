@@ -219,6 +219,32 @@ test("product data turns a valid ERP logo into a JD image and keeps missing or i
   ]);
 });
 
+test("BI reports render their SKU image field in both product overview and shop detail", async () => {
+  const rows = [
+    { shopId: "1", productId: "11", skuImg: "/jfs/t1/589330/15/6793/main.jpg" },
+    { shopId: "1", productId: "12", skuImg: "http://img12.360buyimg.com/n1/s450x450_jfs/main.webp" },
+    { shopId: "1", productId: "13", skuImg: "//img30.360buyimg.com/popshop/jfs/main.jpg" },
+    { shopId: "1", productId: "14", skuImg: "https://360buyimg.com.untrusted.example/main.jpg" },
+    { shopId: "1", productId: "15", skuImg: "/jfs/../main.jpg", logo: "jfs/t1/589330/15/6793/legacy.webp" },
+    { shopId: "1", productId: "16", skuImg: "/popshop/jfs/main.jpg" },
+    { shopId: "1", productId: "17" }
+  ];
+  const { operations } = kit(() => ({ total: rows.length, records: rows }));
+  const expected = [
+    "https://img30.360buyimg.com/popshop/jfs/t1/589330/15/6793/main.jpg",
+    "https://img12.360buyimg.com/n1/s450x450_jfs/main.webp",
+    "https://img30.360buyimg.com/popshop/jfs/main.jpg",
+    null,
+    "https://img10.360buyimg.com/n1/jfs/t1/589330/15/6793/legacy.webp",
+    "https://img30.360buyimg.com/popshop/jfs/main.jpg",
+    null
+  ];
+  const overview = await operations.catalog(staff, range);
+  const detail = await operations.detail(staff, { ...range, erpShopId: "1" });
+  assert.deepEqual(overview.records.map(row => row.imageUrl), expected);
+  assert.deepEqual(detail.records.map(row => row.imageUrl), expected);
+});
+
 test("report HTTP routes preserve private responses and reject out-of-scope ERP pagination", async () => {
   const { operations } = kit(() => ({ total: 9, records: [{ shopId: "2", productId: "1" }] }));
   const router = express();
