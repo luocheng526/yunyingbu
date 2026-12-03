@@ -1884,6 +1884,41 @@
   }
  }
 
+ // Nginx limits the whole multipart request to 1 MiB. Leave room for the form fields.
+ var diaryImageMaxBytes = 1000 * 1024;
+
+ async function prepareDiaryImage(file) {
+  if (file.size <= diaryImageMaxBytes) return file;
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+   throw new Error("截图只接收 PNG、JPEG、WebP");
+  }
+
+  var bitmap = await createImageBitmap(file).catch(function () {
+   throw new Error("无法读取这张截图，请重新截图后粘贴");
+  });
+  try {
+   var canvas = document.createElement("canvas");
+   var context = canvas.getContext("2d");
+   var scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height));
+   while (context) {
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    var image = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/webp", 0.92); });
+    if (image?.size && image.size <= diaryImageMaxBytes) {
+     var extension = image.type === "image/webp" ? ".webp" : ".png";
+     var name = (file.name || "截图").replace(/\.[^.]+$/, "") + extension;
+     return new File([image], name, { type: image.type });
+    }
+    if (canvas.width === 1 && canvas.height === 1) break;
+    scale *= 0.8;
+   }
+   throw new Error("截图过大，无法压缩上传，请缩小截图范围后重试");
+  } finally {
+   bitmap.close();
+  }
+ }
+
  function bind(root) {
   var pasteUploads = new Map();
 
@@ -1922,16 +1957,21 @@
     setPasteStatus("正在粘贴图片…");
    }
    root.dataset.diaryUploads = String(Number(root.dataset.diaryUploads || 0) + 1);
-   var form = new FormData();
-   form.append("date", state.date);
-   form.append("shopId", shopId);
-   form.append("fieldKey", fieldKey);
-   if (root.hasAttribute("data-shop-diary-form")) form.append("format", "combined");
-   form.append("file", picked, picked.name || "截图." + picked.type.split("/")[1]);
    try {
+    var form = new FormData();
+    form.append("date", state.date);
+    form.append("shopId", shopId);
+    form.append("fieldKey", fieldKey);
+    if (root.hasAttribute("data-shop-diary-form")) form.append("format", "combined");
+    var image = await prepareDiaryImage(picked);
+    form.append("file", image, image.name || "截图." + image.type.split("/")[1]);
     var response = await fetch("/api/work/diary/image", { method: "POST", credentials: "same-origin", body: form });
-    var saved = await response.json();
-    if (!response.ok || saved.ok === false) throw new Error(saved.error || "截图保存失败");
+    if (response.status === 413) throw new Error("截图超过上传大小限制，请缩小截图范围后重试");
+    if (response.status === 401) throw new Error("登录已失效，请重新登录后粘贴截图");
+    var saved = await response.json().catch(function () { return null; });
+    if (!response.ok || saved?.ok === false || !saved?.image?.id) {
+     throw new Error(saved?.error || "截图上传失败，请重试");
+    }
     if (!root.isConnected || state.diaryDraft !== shopDrafts) return;
     if (state.diaryShop === shopId) readDiarySheet(root);
     var draft = shopDrafts[shopId];
