@@ -73,13 +73,36 @@
   // Match the daily image limits in composer-images.js.
   var dailyImageLimit = 20;
   var mb = 1024 * 1024;
+  var dailyImageChunkBytes = 960 * 1024;
+  var dailyImageCountError = '每份日报最多 ' + dailyImageLimit + ' 张图片，请先移除部分图片';
 
   function attachmentError(files, daily) {
-    if (files.length > (daily ? dailyImageLimit : 3) || files.reduce(function (sum, file) { return sum + file.size; }, 0) > 3 * mb) {
-      if (daily) return "每份日报最多 " + dailyImageLimit + " 张图片，合计 3 MB；请先移除图片后重试";
+    if (daily) {
+      if (files.length > dailyImageLimit) return dailyImageCountError;
+    } else if (files.length > 3 || files.reduce(function (sum, file) { return sum + file.size; }, 0) > 3 * mb) {
       return "最多上传 3 个附件，合计 3 MB；请先移除附件后重试";
     }
     return files.some(function (file) { return !file.size; }) ? "请移除空文件" : "";
+  }
+
+  async function uploadDailyImage(entry, signal) {
+    var file = entry.file;
+    entry.upload ||= crypto.randomUUID();
+    var uploadError = '图片上传失败，请重新保存日报以继续上传';
+    for (var start = entry.uploadedBytes || 0; start < file.size; start = entry.uploadedBytes) {
+      var end = Math.min(start + dailyImageChunkBytes, file.size);
+      var last = end === file.size;
+      var query = new URLSearchParams({ upload: entry.upload, part: start / dailyImageChunkBytes, last: last ? '1' : '0' });
+      var response = await fetch('/api/work/center/daily/image?' + query, {
+        method: 'POST', credentials: 'same-origin', signal: signal,
+        headers: { 'Content-Type': file.type }, body: file.slice(start, end)
+      }).catch(function () { throw new Error(uploadError); });
+      if (response.status === 401) throw new Error('登录已失效，请重新登录后保存日报');
+      var result = await response.json().catch(function () { return null; });
+      if (!response.ok || !result?.ok || (last && !result.id)) throw new Error(result?.error || uploadError);
+      entry.uploadedBytes = end;
+      if (last) return result.id;
+    }
   }
 
   function bindAttachments(form) {
@@ -182,7 +205,7 @@
 
   function zoomImage(host, src, name) {
     var taskImage = /^\/api\/work\/tasks\/file\?id=[a-z0-9-]{8,64}&inline=1$/i.test(src || "");
-    if (!taskImage && !/^data:image\/(png|jpeg|gif|webp|bmp);base64,/i.test(src || "") && !String(src||"").startsWith("/api/work/center/image/")) return;
+    if (!taskImage && !/^data:image\/(png|jpeg|gif|webp|bmp);base64,/i.test(src || "") && !String(src||"").startsWith("/api/work/center/image/") && !String(src||"").startsWith('blob:' + location.origin + '/')) return;
     var dialog = document.createElement("dialog");
     dialog.className = "wt-image-viewer";
     dialog.setAttribute("aria-label", "图片放大查看");
@@ -205,6 +228,11 @@
     var editors = [].slice.call(form.querySelectorAll('[data-rich-editor]'));
     var daily = form.dataset.form === 'daily';
     var serial = 0;
+    var dailyUploads = daily ? new AbortController() : null;
+    if (daily) form.closest('dialog')?.addEventListener('close', function () {
+      dailyUploads.abort();
+      allEntries().forEach(function (entry) { if (entry.objectUrl) URL.revokeObjectURL(entry.src); });
+    }, { once: true });
     function attachments() {
       var input = form.querySelector('[name="files"]');
       return input ? [].slice.call(input._wtFiles || input.files || []) : [];
@@ -248,6 +276,7 @@
         remove.setAttribute('aria-label', '删除图片：' + entry.file.name);
         remove.addEventListener('click', function () {
           if (busy()) return;
+          if (entry.objectUrl) URL.revokeObjectURL(entry.src);
           editor._wtImages = editor._wtImages.filter(function (item) { return item !== entry; });
           draw(editor); tell(editor, '图片已删除', false); editor.focus({ preventScroll: true });
         });
@@ -258,6 +287,12 @@
       if (!files.length || !editor.isConnected || busy()) return;
       var error = attachmentError(attachments().concat(form._wtInlineFiles(), pendingFiles(), files), daily);
       if (error) { tell(editor, daily ? error : '图片和附件合计' + error.replace('最多上传', '最多'), true); return; }
+      if (daily) {
+        files.forEach(function (file) { editor._wtImages.push({ file: file, src: URL.createObjectURL(file), objectUrl: true }); });
+        draw(editor);
+        tell(editor, '已添加原图，保存日报时上传', false);
+        return;
+      }
       files.forEach(function (file) {
         var entry = { file: file, src: '', error: false }; editor._wtImages.push(entry);
         var reader = new FileReader();
@@ -303,12 +338,12 @@
       editor._wtReading = true; tell(editor, '正在读取复制的图片…', false);
       try {
         if (sources.length + attachments().length + form._wtInlineFiles().length + pendingFiles().length > (daily ? dailyImageLimit : 3)) {
-          throw new Error(daily ? '每份日报最多 ' + dailyImageLimit + ' 张图片' : '图片和附件合计最多 3 个');
+          throw new Error(daily ? dailyImageCountError : '图片和附件合计最多 3 个');
         }
         var files = await Promise.all(sources.map(async function (src) {
           // Clipboard HTML is never inserted. Read image bytes only; do not send site credentials.
           if (!/^data:image\/(png|jpeg|gif|webp|bmp);base64,/i.test(src) && !/^https?:\/\//i.test(src)) throw new Error('请右键复制图片后粘贴，或使用截图');
-          if (src.length > 4.3 * mb) throw new Error(daily ? '图片合计最多 3 MB' : '图片和附件合计最多 3 MB');
+          if (!daily && src.length > 4.3 * mb) throw new Error('图片和附件合计最多 3 MB');
           var res = await fetch(src, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(6000) });
           if (!res.ok) throw new Error('无法读取网页图片，请右键复制图片后粘贴，或使用截图');
           var file = normalizeImage(await res.blob());
@@ -323,14 +358,40 @@
       var editor=editors.find(function(e){return e.dataset.richEditor===name;});if(!editor)return;
       var generation=(editor._wtLoadGeneration||0)+1;editor._wtLoadGeneration=generation;editor._wtLoading=true;editor._wtLoadError=false;editor._wtPendingFiles=images.map(function(image){return {size:daily ? image.size || 1 : 1};});editor._wtImages=[];draw(editor);
       try {
-        var files=await Promise.all(images.map(async function(image){var response=await fetch(await source(image),{credentials:'same-origin'});if(!response.ok)throw new Error('图片加载失败');return normalizeImage(await response.blob(),image.mime);}));
-        if(editor.isConnected&&generation===editor._wtLoadGeneration){editor._wtPendingFiles=[];addImages(editor,files);}
+        if (daily) {
+          var entries = await Promise.all(images.map(async function (image) {
+            return { id: image.id, src: await source(image), file: { size: image.size, name: image.name || '图片' } };
+          }));
+          if (editor.isConnected && generation === editor._wtLoadGeneration) { editor._wtImages = entries; draw(editor); }
+        } else {
+          var files=await Promise.all(images.map(async function(image){var response=await fetch(await source(image),{credentials:'same-origin'});if(!response.ok)throw new Error('图片加载失败');return normalizeImage(await response.blob(),image.mime);}));
+          if(editor.isConnected&&generation===editor._wtLoadGeneration){editor._wtPendingFiles=[];addImages(editor,files);}
+        }
       } catch(error){tell(editor,error.message,true);editor._wtLoadError=true;}
       finally{if(generation===editor._wtLoadGeneration){editor._wtLoading=false;editor._wtPendingFiles=[];}}
     };
     form._wtComposerPayload = function () {
       form._wtRichPayload();
       return editors.flatMap(function(editor){return editor._wtImages.map(function(entry){return {field:editor.getAttribute('data-label')||editor.dataset.richEditor,name:entry.file.name,mime:entry.file.type,data:entry.src.split(',')[1]};});});
+    };
+    if (daily) form._wtDailyComposerPayload = async function (onProgress) {
+      form._wtRichPayload();
+      var images = [];
+      var total = allEntries().filter(function (entry) { return !entry.id && !entry.uploadId; }).length;
+      var uploaded = 0;
+      for (var editor of editors) {
+        var field = editor.getAttribute('data-label') || editor.dataset.richEditor;
+        for (var entry of editor._wtImages) {
+          if (entry.id) { images.push({ field: field, id: entry.id }); continue; }
+          if (!entry.uploadId) {
+            onProgress(++uploaded, total);
+            entry.uploadId = await uploadDailyImage(entry, dailyUploads.signal);
+            if (!form.closest('dialog')?.open) return images;
+          }
+          images.push({ field: field, uploadId: entry.uploadId, name: entry.file.name });
+        }
+      }
+      return images;
     };
     form._wtRichPayload = function () {
       if (editors.some(function(editor){return editor._wtLoadError;})) throw new Error('原有图片未能载入，请关闭后重试，以免丢失图片');
@@ -725,5 +786,5 @@
   }
 
   window.XmWorkTasks = { mount: mount };
-  window.XmWorkRich = { version: "chat-input-1", editor: richEditor, bind: bindRichEditors, style: ensureStyle, upgrade: upgradeEditors, preview: zoomImage };
+  window.XmWorkRich = { version: "daily-image-uploads", editor: richEditor, bind: bindRichEditors, style: ensureStyle, upgrade: upgradeEditors, preview: zoomImage };
 })();

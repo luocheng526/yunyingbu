@@ -1,8 +1,9 @@
 import { WORK_FEATURES, workTaskActionFeature } from '../people/work-permissions.js';
 import { permissionsFor } from '../people/feature-policy.js';
-import { saveComposerImages, containsComposerImage, DAILY_IMAGE_LIMIT } from './composer-images.js';
-import { Router } from 'express';
+import { saveComposerImages, containsComposerImage, uploadDailyImageChunk, readDailyImageChunks, DAILY_IMAGE_CHUNK_BYTES } from './composer-images.js';
+import { Router, raw } from 'express';
 import { randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, diaryShopScope, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, personalReportFields, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
 import { visibleTasks } from './tasks.js';
 import { records, record, scopedDiaryRecord, writeRecord, fault, copy, stamp, day, validDay, normalizeReportPolicyRoles, REPORT_POLICY_ROLES } from './center-db.js';
@@ -219,7 +220,7 @@ export async function saveDaily(user,input) {
   const snapshot=await dailyDraft(ctx,rows,date,workRows,dailyRows,issueRows);
   if(submit&&snapshot.team) {const me=snapshot.team.members.find(p=>p.id===ctx.me.id);if(me)me.submitted=true;}
   const history=copy(previous?.history||[]);if(previous)history.push({...previous,history:undefined});
-  const composerImages=await saveComposerImages(input.composerImages,Object.keys(notes),previous?.composerImages,ctx.me.id,DAILY_IMAGE_LIMIT);
+  const composerImages=await saveComposerImages(input.composerImages,Object.keys(notes),previous?.composerImages,ctx.me.id,{daily:true});
   const pendingShopReports = shopChanges ? shopChanges.pending : previous?.pendingShopReports;
   return writeRecord('daily',id,{...personSnapshot(ctx.me),date,notes,composerImages,snapshot,createdAt:previous?.createdAt||now,
     submittedAt:previous?.submittedAt||(submit?now:null),late:previous?.submittedAt?previous.late:submit&&late,
@@ -345,7 +346,16 @@ export async function readComposerImage(user,id,parentId,taskId) {
 }
 export const centerRouter=Router();
 const wrap=fn=>async(req,res)=>{try {const result=await fn(req,res);if(!res.headersSent)res.json(result);}catch(error){res.status(error.statusCode||500).json({ok:false,error:error.message});}};
-centerRouter.get('/image/:id',wrap(async(req,res)=>{const image=await readComposerImage(req.user,req.params.id,req.query.record,req.query.task);res.set('Cache-Control','private, no-store');res.set('X-Content-Type-Options','nosniff');res.type(image.mime).send(Buffer.from(image.data,'base64'));}));
+centerRouter.get('/image/:id',wrap(async(req,res)=>{
+  const image=await readComposerImage(req.user,req.params.id,req.query.record,req.query.task);
+  res.set('Cache-Control','private, no-store');
+  res.set('X-Content-Type-Options','nosniff');
+  res.type(image.mime);
+  if(!image.chunkCount){res.send(Buffer.from(image.data,'base64'));return;}
+  res.set('Content-Length',String(image.size));
+  if(req.method==='HEAD'){res.end();return;}
+  await pipeline(readDailyImageChunks(image),res).catch(error=>res.destroy(error));
+}));
 centerRouter.get('/',wrap((req,res)=>{
   if(req.query.diaryTeamId)res.set('Cache-Control','private, no-store');
   return centerData(req.user,req.query);
@@ -366,6 +376,21 @@ centerRouter.get('/export',wrap(async(req,res)=>{
   res.set('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.set('Content-Disposition',`attachment; filename="work-center.xlsx"; filename*=UTF-8''${encodeURIComponent('工作统计-'+data.from+'.xlsx')}`);
   res.send(exportWorkCenter(data));
+}));
+const dailyImageBody = raw({ type: 'image/*', limit: DAILY_IMAGE_CHUNK_BYTES, inflate: false });
+centerRouter.post('/daily/image', (req,res,next)=>{
+  if(!permissionsFor(req.user,'work').can('reports','edit'))return res.status(403).json({ok:false,error:'组织中心未授予此操作权限'});
+  if(!req.is('image/*'))return res.status(415).json({ok:false,error:'请上传图片文件'});
+  dailyImageBody(req,res,error=>{
+    if(error)return res.status(error.status||400).json({ok:false,error:'图片分片接收失败，请重新保存日报'});
+    next();
+  });
+},wrap(async req=>{
+  const {me}=await access(req.user);
+  const {upload,part,last}=req.query;
+  if(typeof part!=='string'||!/^\d+$/.test(part)||!['0','1'].includes(last))fault('图片上传编号无效，请重新粘贴');
+  const mime=String(req.get('Content-Type')).split(';')[0].trim().toLowerCase();
+  return {ok:true,id:await uploadDailyImageChunk(me.id,upload,Number(part),last==='1',mime,req.body)};
 }));
 centerRouter.post('/daily',wrap(async req=>({ok:true,record:await saveDaily(req.user,req.body||{})})));
 centerRouter.post('/work',wrap(async req=>({ok:true,record:await saveWork(req.user,req.body||{})})));

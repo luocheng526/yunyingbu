@@ -39,7 +39,7 @@
   const progress=(n,label='')=>`<span class="wc-small">${esc(label||n+'%')}</span><div class="wc-progress"><span style="width:${Math.max(0,Math.min(100,Number(n)||0))}%"></span></div>`;
   async function api(path,body,method='POST'){
     const res=await fetch('/api/work/'+path,{credentials:'same-origin',method:body===undefined?'GET':method,headers:body instanceof FormData?{}:{'Content-Type':'application/vnd.xm-work+json'},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
-    if(path==='center/daily'&&res.status===413)throw new Error('本次日报上传内容过大，请缩小图片或移除部分图片后重试');
+    if(path==='center/daily'&&res.status===413)throw new Error('本次日报内容过大，请精简日报内容后重试');
     let data;try{data=await res.json();}catch{throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
@@ -841,7 +841,6 @@
     function formEnd(label='保存'){return `<div class="wc-field full"><div data-form-error role="alert"></div><div class="wc-actions"><button class="wc-btn primary" type="submit">${label}</button>${btn('取消','close')}</div></div></form>`;}
     function setupFiles(form){const input=form.querySelector('[name=files]');if(!input)return;let files=[],urls=[];input._wtFiles=files;const box=form.querySelector('[data-file-previews]');function draw(){input._wtFiles=files;urls.forEach(URL.revokeObjectURL);urls=[];box.innerHTML=files.map((f,i)=>{const url=f.type.startsWith('image/')?URL.createObjectURL(f):'';if(url)urls.push(url);return `<span class="wc-inline-image">${url?`<img src="${url}" alt="${esc(f.name)}">`:esc(f.name)}<button type="button" data-remove-file="${i}" aria-label="移除${esc(f.name)}">×</button></span>`;}).join('');}function add(newFiles){if(files.length+(form._wtInlineFiles?.().length||0)+newFiles.length>3||[...files,...(form._wtInlineFiles?.()||[]),...newFiles].reduce((n,f)=>n+f.size,0)>3*1024*1024){notify('附件最多 3 个，合计 3 MB',true);return;}files.push(...newFiles);draw();}input.addEventListener('change',()=>{add([...input.files]);input.value='';});box.addEventListener('click',e=>{const b=e.target.closest('[data-remove-file]');if(b){files.splice(Number(b.dataset.removeFile),1);draw();}});form.addEventListener('paste',e=>{if(e.defaultPrevented||e.target.closest('.wt-rich-field'))return;const pasted=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));if(pasted.length){e.preventDefault();add(pasted);}});form._files=()=>files;dialog.addEventListener('close',()=>urls.forEach(URL.revokeObjectURL),{once:true});}
     async function publish(parent=null){
-      if(window.XmWorkRich?.version!=="chat-input-1") { try { await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/shared/modules/work-tasks.js?v=20261123-chat-input-1';script.onload=resolve;script.onerror=()=>reject(new Error('图文编辑器加载失败，请重试'));document.head.appendChild(script);}); } catch(error){notify(error.message,true);return;} }
       window.XmWorkRich.style();
       const start=filters.to===data.today?new Date(Date.now()+8*3600000).toISOString().slice(0,16):data.today+'T09:00';
       modal(parent?'拆分子任务':'发布任务',`
@@ -1009,7 +1008,9 @@
         <form data-form="daily" data-date="${esc(date)}" data-revision="${previous?.revision||0}" class="wc-form${hasShops?' wc-daily-combined':''}">
           ${hasShops?'<div class="wc-legacy" data-daily-shop></div>':''}
           ${notes}
+          ${fields.length?'<p class="wc-small wc-field full">图片可粘贴或拖入，保存时上传原图。每份日报最多 20 张。</p>':''}
           <div class="wc-field full wc-daily-footer">
+            <div class="wc-small" data-daily-upload-progress role="status"></div>
             <div data-form-error role="alert"></div>
             <div class="wc-daily-submit">
               ${hasShops?`<span class="wc-muted">${previous?.submittedAt?'已提交':previous?'草稿':'未提交'}</span>`:''}
@@ -1275,7 +1276,18 @@
       if(e.target.matches('[data-wc-trend-select]')){await selectOverviewDay(e.target.value);return;}
       if(!e.target.matches('[data-quick-range]')||!e.target.value)return;const end=data.today,value=e.target.value;let from=end,to=end;if(value==='yesterday')from=to=new Date(Date.parse(end)-86400000).toISOString().slice(0,10);if(value==='30days')from=new Date(Date.parse(end)-29*86400000).toISOString().slice(0,10);if(value==='month')from=end.slice(0,8)+'01';if(value==='lastmonth'){to=new Date(Date.parse(end.slice(0,8)+'01')-86400000).toISOString().slice(0,10);from=to.slice(0,8)+'01';}filters.from=from;filters.to=to;page=1;await reload();},{signal:abort.signal});
     root.addEventListener('submit',async e=>{const form=e.target.closest('[data-form]');if(!form)return;e.preventDefault();const kind=form.dataset.form,fd=new FormData(form),values=Object.fromEntries(fd),submitter=e.submitter;if(kind==='filter'){for(const key of Object.keys(filters))if(fd.has(key))filters[key]=values[key];page=1;await reload();return;}if(kind==='search'){search=values.search;page=1;paint();return;}const buttons=[...form.querySelectorAll('button[type=submit]')];if(kind==='reportTemplates'){const picker=root.querySelector('[name=diarySettingsTeam]');if(picker)buttons.push(picker);}buttons.forEach(b=>b.disabled=true);const error=form.querySelector('[data-form-error]');if(error)error.innerHTML='';try{let path,body,method='POST';if(kind==='publish'){path='tasks/publish';body={...values,id:form.dataset.key,parent_id:form.dataset.parent,collaborators:fd.getAll('collaborators')};delete body.files;}if(kind==='taskAction'){path='tasks/action';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision),action:form.dataset.kind,blocked:values.blocked==='true',links:String(values.links||'').split('\n').map(s=>s.trim()).filter(Boolean)};delete body.files;}if(kind==='daily'){path='center/daily';body={date:form.dataset.date,revision:Number(form.dataset.revision),submit:submitter?.value==='submit',notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]))};if(form._shopDiary)body.shopDiary=form._shopDiary.collect();}if(kind==='work'){path='center/work';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(kind==='issue'){path='center/issue';body={...values,taskId:form.dataset.task,escalated:values.escalated==='true'};}if(kind==='resolveIssue'){path='center/issue';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(['policy','reportTemplates','reminders'].includes(kind)){path='center/settings';method='PUT';body={revision:data.settings.revision||0};if(kind==='reminders')Object.assign(body,{taskReminders:values.taskReminders==='true',dailyReminders:values.dailyReminders==='true',dueSoonMinutes:Number(values.dueSoonMinutes),repeatReminderAt:values.repeatReminderAt,reason:'调整自动钉钉提醒'});if(kind==='policy')Object.assign(body,{deadline:values.deadline,reviewHours:Number(values.reviewHours),staleHours:Number(values.staleHours),allowLate:values.allowLate==='true',reportRoles:fd.getAll('reportRoles'),weekdays:fd.getAll('weekdays').map(Number),restDays:values.restDays.split(/[,，\s]+/).filter(Boolean)});if(kind==='reportTemplates'){body.revision=Number(form.dataset.templateRevision);body.sourceScope=form.dataset.templateSource;body.diaryTeamId=form.dataset.diaryTeamId;body.reportFields=Object.fromEntries(Object.entries(values).map(([k,v])=>[k.replace('fields_',''),v.split('\n').map(s=>s.trim()).filter(Boolean)]));}}
-      if(form._wtComposerPayload&&kind!=='publish')body.composerImages=form._wtComposerPayload();
+      if(kind==='daily'&&form._wtDailyComposerPayload){
+        const progress=form.querySelector('[data-daily-upload-progress]');
+        const inputs=form.querySelectorAll('textarea:not([readonly])');
+        inputs.forEach(input=>input.readOnly=true);
+        try{
+          body.composerImages=await form._wtDailyComposerPayload((current,total)=>{progress.textContent=`正在上传图片 ${current}/${total}…`;});
+          if(!form.isConnected||!form.closest('dialog')?.open)return;
+        }finally{
+          progress.textContent='';
+          inputs.forEach(input=>input.readOnly=false);
+        }
+      }else if(form._wtComposerPayload&&kind!=='publish')body.composerImages=form._wtComposerPayload();
       if(form._files){const rich=kind==='publish'&&form._wtRichPayload?form._wtRichPayload():null;if(rich)Object.assign(body,rich.fields);const files=await Promise.all((rich?rich.files:form._files()).map(f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({name:f.name,mime:f.type||'application/octet-stream',data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(new Error('附件读取失败'));reader.readAsDataURL(f);})));body.files=files;}
       await api(path,body,method);if(kind==='daily')delete drafts[body.date];closeDialog();notify('已保存');await reload();
     }catch(err){if(error)error.innerHTML=`<div class="wc-error">${esc(err.message)}</div>`;else notify(err.message,true);}finally{buttons.forEach(b=>b.disabled=false);}}, {signal:abort.signal});

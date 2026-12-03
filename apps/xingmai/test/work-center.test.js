@@ -1,5 +1,6 @@
 import test,{beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { resetPeopleStore, createPerson, createShop, createGrant, patchPerson } from '../src/modules/people/store.js';
 import { resetWorkStore } from '../src/modules/work/store.js';
@@ -9,6 +10,7 @@ import { access, normalizedRole } from '../src/modules/work/center-access.js';
 import { publishTask,listTasks,actTask,readTaskFile,resetTaskStore,setTaskNotifier,exportTasks,importTasks } from '../src/modules/work/tasks.js';
 import { centerBadges,centerData,saveDaily,saveWork,saveIssue,saveSettings } from '../src/modules/work/center.js';
 import { workRouter } from '../src/modules/work/router.js';
+import { DAILY_IMAGE_CHUNK_BYTES } from '../src/modules/work/composer-images.js';
 const users={director:{username:'罗成'},managerB:{username:'韩梦凯'},manager:{username:'沈子晗'},lead:{username:'杨润泽'},leadB:{username:'高丽男'},op:{username:'张文静'},assistant:{username:'陈明婧'},opB:{username:'郭桂良'},assistantB:{username:'王博'}};
 const today=()=>day();
 beforeEach(async()=>{
@@ -24,6 +26,72 @@ beforeEach(async()=>{
 const draft=(overrides={})=>({title:'测试任务',assignee:'5',start_at:today()+'T09:00',due_at:today()+'T23:59',...overrides});
 async function create(user=users.manager,overrides={}){const result=await publishTask(user,draft(overrides));assert.equal(result.ok,true,result.error);return result.task;}
 async function act(user,task,action,extra={}){const result=await actTask(user,{id:task.id,revision:task.revision,action,note:'验证成果与说明',...extra});assert.equal(result.ok,true,result.error);return result.task;}
+
+test('daily image uploads exceed the old aggregate limit and retain access and history', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.user = { username: decodeURIComponent(req.get('x-test-user')) }; next(); });
+  app.use('/api/work', workRouter);
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/work/center/';
+  const request = (route, user, type, body) => fetch(base + route, {
+    method: body === undefined ? 'GET' : 'POST', body,
+    headers: { 'x-test-user': encodeURIComponent(user.username), ...(type ? { 'Content-Type': type } : {}) }
+  });
+  const upload = (bytes, { token = randomUUID(), part = 0, last = true, user = users.assistant } = {}) =>
+    request(`daily/image?upload=${token}&part=${part}&last=${last ? 1 : 0}`, user, 'image/png', bytes);
+  const notes = { '商品上架': '已处理', '主图与详情优化': '已更新' };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const save = (user, revision, composerImages, submit = false) => request('daily', user,
+    'application/vnd.xm-work+json', JSON.stringify({ date: today(), notes, revision, composerImages, submit }));
+  try {
+    assert.equal((await upload(Buffer.alloc(DAILY_IMAGE_CHUNK_BYTES + 1))).status, 413);
+    assert.equal((await upload(Buffer.from('invalid image'))).status, 400);
+    assert.equal((await upload(png, { user: { username: '未登记账号' } })).status, 403);
+    assert.equal((await upload(png, { part: 1 })).status, 409);
+    const token = randomUUID();
+    const original = Buffer.alloc(21 * 1024 * 1024 + 1, 107);
+    png.copy(original);
+    let id;
+    for (let offset = 0; offset < original.length; offset += DAILY_IMAGE_CHUNK_BYTES) {
+      const part = offset / DAILY_IMAGE_CHUNK_BYTES;
+      const last = offset + DAILY_IMAGE_CHUNK_BYTES >= original.length;
+      const bytes = original.subarray(offset, offset + DAILY_IMAGE_CHUNK_BYTES);
+      const result = await upload(bytes, { token, part, last });
+      assert.equal(result.status, 200);
+      id = (await result.json()).id;
+      if (last) assert.equal((await (await upload(bytes, { token, part, last })).json()).id, id);
+    }
+    const image = { field: '主图与详情优化', name: '大截图.png', uploadId: id };
+    assert.equal((await save(users.assistantB, 0, [image])).status, 403);
+    const legacy = { field: '商品上架', name: '旧截图.png', mime: 'image/png', data: png.toString('base64') };
+    const first = await save(users.assistant, 0, [legacy]);
+    assert.equal(first.status, 200);
+    const { record: draft } = await first.json();
+    const imagePath = `image/${encodeURIComponent(image.uploadId)}?record=${encodeURIComponent(draft.id)}`;
+    assert.equal((await request(imagePath, users.assistant)).status, 404);
+    const keepLegacy = { field: legacy.field, id: draft.composerImages[0].id };
+    assert.equal((await save(users.assistant, draft.revision, Array(21).fill(image))).status, 400);
+    const submitted = await save(users.assistant, draft.revision, [keepLegacy, image], true);
+    assert.equal(submitted.status, 200);
+    const { record: report } = await submitted.json();
+    assert.equal(report.composerImages.length, 2);
+    assert.equal(report.composerImages[1].size, original.length);
+    const savedImage = await request(imagePath, users.assistant);
+    assert.equal(savedImage.status, 200);
+    assert.equal(savedImage.headers.get('content-length'), String(original.length));
+    assert.deepEqual(Buffer.from(await savedImage.arrayBuffer()), original);
+    assert.equal((await request(imagePath, users.assistantB)).status, 404);
+    const edited = await save(users.assistant, report.revision, [keepLegacy], true);
+    assert.equal(edited.status, 200);
+    assert.equal((await edited.json()).record.history.at(-1).composerImages.length, 2);
+    const historicalImage = await request(imagePath, users.assistant);
+    assert.equal(historicalImage.status, 200);
+    await historicalImage.body.cancel();
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
 
 test('daily report policy counts reserves under their organization role', async () => {
   await patchPerson(4, { role: '储备' });
