@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { archiveDays, BI_META_DAY, BI_PATHS, captureBiPages, createBiArchiveWorker } from "../src/modules/data/bi-archive.js";
+import { archiveDays, archiveReviewDays, BI_META_DAY, BI_PATHS, captureBiPages, createBiArchiveStore, createBiArchiveWorker } from "../src/modules/data/bi-archive.js";
 import { createBiArchiveReader } from "../src/modules/data/bi-archive-reader.js";
 import { createDataOperations } from "../src/modules/data/operations.js";
 
 const oct1 = "2026-10-01", oct2 = "2026-10-02";
-const morning = new Date("2026-10-03T02:10:00+08:00");
+const morning = new Date("2026-10-03T08:10:00+08:00");
 const shops = {
   1: { id: "1", shopName: "甲店" },
   2: { id: "2", shopName: "乙店" }
@@ -21,6 +21,30 @@ function memoryStore() {
     },
     inventory: async () => [...entries.values()],
     locked: async task => task()
+  };
+}
+
+function withReviews(store) {
+  const stages = new Map(), checks = new Map();
+  return {
+    stages, checks,
+    store: {
+      ...store,
+      stage(reviewDay) {
+        if (!stages.has(reviewDay)) stages.set(reviewDay, memoryStore());
+        return stages.get(reviewDay);
+      },
+      reviews: async () => [...checks.values()],
+      async publishReview(day, reviewDay) {
+        const stage = stages.get(reviewDay);
+        assert.ok(await stage.read(day, "complete"));
+        assert.ok(await stage.read(day, "brands"));
+        for (const snapshot of (await stage.inventory()).filter(row => row.day === day)) {
+          await store.save(day, snapshot.key, snapshot.data, snapshot.rows, snapshot.savedAt);
+        }
+        checks.set(day, { day, due: reviewDay });
+      }
+    }
   };
 }
 
@@ -59,13 +83,26 @@ function fixture() {
   return { store, calls, erp, options: { store, loadErp: async () => erp, clock: () => morning, yieldMs: 0, detailYieldMs: 0, jobsPerRun: 100 } };
 }
 
-test("dates include October 1 and save a day after the next 02:00 at UTC+8", () => {
-  assert.deepEqual(archiveDays("2026-10-03", 1), [oct1]);
-  assert.deepEqual(archiveDays("2026-10-03", 2), [oct1, oct2]);
+test("dates include October 1 and save a day after the next 08:00 at UTC+8", () => {
+  assert.deepEqual(archiveDays("2026-10-03", 7), [oct1]);
+  assert.deepEqual(archiveDays("2026-10-03", 8), [oct1, oct2]);
   const run = archiveDays("2026-12-03", 9);
   assert.equal(run.length, 63);
   assert.equal(run[0], oct1);
   assert.equal(run.at(-1), "2026-12-02");
+});
+
+test("checks repeat every two days from December 4 and review the previous month on day 3", () => {
+  assert.deepEqual(archiveReviewDays("2026-12-04", 7), []);
+  assert.deepEqual(archiveReviewDays("2026-12-04", 8), [{ day: "2026-12-02", due: "2026-12-04", kind: "two-day" }]);
+  assert.deepEqual(archiveReviewDays("2026-12-05", 8), archiveReviewDays("2026-12-04", 8));
+  assert.deepEqual(archiveReviewDays("2026-12-06", 8)[0], { day: "2026-12-04", due: "2026-12-06", kind: "two-day" });
+  assert.equal(archiveReviewDays("2027-01-03", 7).some(job => job.kind === "monthly"), false);
+  const december = archiveReviewDays("2027-01-03", 8).filter(job => job.kind === "monthly");
+  assert.equal(december.length, 31);
+  assert.equal(december[0].day, "2026-12-31");
+  assert.equal(december.at(-1).day, "2026-12-01");
+  assert.ok(december.every(job => job.due === "2027-01-03"));
 });
 
 test("capture rejects a repeat or short page instead of silently marking it complete", async () => {
@@ -91,7 +128,7 @@ test("worker persists all datasets and restarting does not request completed day
   const count = calls.length;
   await createBiArchiveWorker(options).run();
   assert.equal(calls.length, count);
-  await createBiArchiveWorker({ ...options, clock: () => new Date("2026-10-04T02:10:00+08:00") }).run();
+  await createBiArchiveWorker({ ...options, clock: () => new Date("2026-10-04T08:10:00+08:00") }).run();
   assert.equal((await store.read("2026-10-03", "complete")).data.shopCount, 2);
   assert.equal(calls.slice(count).some(([, p]) => (p.startTime ?? p.startDate)?.startsWith(oct2)), false);
 });
@@ -150,6 +187,116 @@ test("older detail batches resume with the remaining datasets and mark a complet
   assert.equal(resumed.more, false);
   assert.equal(calls.length - count, 3);
   assert.equal((await store.read(oct1, "complete")).data.shopCount, 2);
+});
+
+test("a two-day review publishes only after every dataset passes, and resumes an interrupted review", async () => {
+  const { store, erp, calls, options } = fixture();
+  const reviewedDay = "2026-12-02", due = "2026-12-04", yesterday = "2026-12-03";
+  await createBiArchiveWorker({
+    ...options, clock: () => new Date("2026-12-03T08:10:00+08:00"), jobsPerRun: 0
+  }).run();
+  assert.ok(await store.read(reviewedDay, "complete"));
+  const lastChannel = (await store.read(reviewedDay, "channel")).data.summary.salesAmount;
+  const { store: reviewable, stages, checks } = withReviews(store);
+  let now = new Date("2026-12-04T07:59:00+08:00"), failBrand = true;
+  const source = {
+    ...erp,
+    async erpPost(path, params) {
+      const value = await erp.erpPost(path, params);
+      const day = (params.startDate ?? params.startTime)?.slice(0, 10);
+      if (day === reviewedDay && path === BI_PATHS.channel) value.summary.salesAmount = lastChannel + 500;
+      if (day === reviewedDay && path === BI_PATHS.brands && params.shopIds.length === 2 && failBrand) {
+        throw Object.assign(new Error("brand request failed"), { statusCode: 502 });
+      }
+      return value;
+    }
+  };
+  const configuration = { ...options, store: reviewable, loadErp: async () => source, clock: () => now, jobsPerRun: 0 };
+  let worker = createBiArchiveWorker(configuration);
+  await worker.run();
+  assert.equal(await store.read(yesterday, "channel"), undefined);
+  assert.equal(stages.size, 0);
+
+  now = new Date("2026-12-04T08:00:00+08:00");
+  await worker.run();
+  assert.ok(await store.read(yesterday, "complete"));
+  assert.equal((await stages.get(due).read(reviewedDay, "channel")).data.summary.salesAmount, lastChannel + 500);
+  assert.equal((await store.read(reviewedDay, "channel")).data.summary.salesAmount, lastChannel);
+  assert.equal(checks.size, 0);
+
+  failBrand = false;
+  const before = calls.length;
+  // A new worker keeps the staged data in the store and only fetches what is missing.
+  worker = createBiArchiveWorker(configuration);
+  await worker.run();
+  assert.deepEqual(calls.slice(before).map(([path]) => path), [BI_PATHS.brands]);
+  assert.equal((await store.read(reviewedDay, "channel")).data.summary.salesAmount, lastChannel + 500);
+  assert.deepEqual(await reviewable.reviews(), [{ day: reviewedDay, due }]);
+  await worker.run();
+  assert.equal(calls.length, before + 1);
+});
+
+test("archives created by the previous 02:00 schedule are corrected after 08:00", async () => {
+  const { store, erp, options } = fixture();
+  const day = "2026-12-03", due = "2026-12-04";
+  let now = new Date("2026-12-04T08:00:00+08:00");
+  await createBiArchiveWorker({ ...options, clock: () => now, jobsPerRun: 0 }).run();
+  const original = (await store.read(day, "channel")).data;
+  await store.save(day, "channel", original, original.list.length, Date.parse("2026-12-04T02:00:00+08:00"));
+  const { store: reviewable, checks } = withReviews(store);
+  const timedErp = {
+    ...erp,
+    async erpPost(path, params) {
+      const result = await erp.erpPost(path, params);
+      if (path === BI_PATHS.channel && params.startDate === day) result.summary.salesAmount += 100;
+      return result;
+    }
+  };
+  const worker = createBiArchiveWorker({
+    ...options, store: reviewable, clock: () => now, loadErp: async () => timedErp, jobsPerRun: 0
+  });
+  now = new Date("2026-12-04T07:59:00+08:00");
+  await worker.run();
+  assert.equal(checks.size, 0);
+  assert.equal((await store.read(day, "channel")).data.summary.salesAmount, original.summary.salesAmount);
+  now = new Date("2026-12-04T08:00:00+08:00");
+  await worker.run();
+  assert.deepEqual(checks.get(day), { day, due });
+  assert.equal((await store.read(day, "channel")).data.summary.salesAmount, original.summary.salesAmount + 100);
+});
+
+test("publishing a complete review updates the archive and review marker in one transaction", async () => {
+  const trace = [];
+  const connection = {
+    async beginTransaction() { trace.push("begin"); },
+    async query(sql, params) {
+      trace.push([sql, params]);
+      if (sql.includes("FOR UPDATE")) return [[]];
+      if (sql.includes("dataset = 'complete'")) return [[{ dataset: "complete" }]];
+      return [{ affectedRows: 1 }];
+    },
+    async commit() { trace.push("commit"); },
+    async rollback() { trace.push("rollback"); },
+    release() { trace.push("release"); }
+  };
+  const pool = { query: async () => {}, getConnection: async () => connection };
+  const store = createBiArchiveStore({ loadDb: async () => ({ dbMode: () => "mysql", getPool: async () => pool }) });
+  await store.publishReview("2026-12-02", "2026-12-04", 100);
+  assert.equal(trace[0], "begin");
+  assert.match(trace[3][0], /saved\.payload <> staged\.payload/);
+  assert.match(trace[6][0], /INSERT INTO data_bi_archive_reviews/);
+  assert.deepEqual(trace[6][1], ["2026-12-02", "2026-12-04", 100, 3]);
+  assert.deepEqual(trace.slice(-2), ["commit", "release"]);
+
+  const query = connection.query;
+  connection.query = async (sql, args) => {
+    if (sql.includes("dataset = 'complete'")) return [[]];
+    return query(sql, args);
+  };
+  trace.length = 0;
+  await assert.rejects(store.publishReview("2026-12-02", "2026-12-04", 100), /回查结果尚未采齐/);
+  assert.deepEqual(trace.slice(-2), ["rollback", "release"]);
+  assert.equal(trace.some(item => Array.isArray(item) && /UPDATE data_bi_archive saved/.test(item[0])), false);
 });
 
 test("archived channel, detail and product queries use scoped snapshots with sorting and filters", async () => {
