@@ -1,7 +1,7 @@
 import { permissionsFor } from '../people/feature-policy.js';
 import { orgPeople, matchPerson, orgBoardName, ORG_BOARDS, isWorkAdmin } from './store.js';
 import { loadOrg } from './diary.js';
-import { settings, fault, scopedDiaryRecord } from './center-db.js';
+import { DEFAULT_SETTINGS, settings, fault, scopedDiaryRecord } from './center-db.js';
 
 export const WORK_ROLES=['总监','经理','主管','运营','运营助理','员工'];
 export const roleLevel=role=>({总监:5,经理:4,主管:3,运营:2,运营助理:1,员工:1})[role]||1;
@@ -128,6 +128,11 @@ export function diarySettingsOwner(ctx, teamId, right='enter'){
 export const DIARY_TEMPLATE_KIND='diary-template';
 export function diaryReportTemplate(person){
   return scopedDiaryRecord(DIARY_TEMPLATE_KIND,diarySettingsScopes(person));
+}
+export function personalReportFields(person, fields) {
+  if (person.orgRole !== '储备') return { [person.role]: fields[person.role] };
+  const supervisorFields = fields.主管;
+  return { [person.role]: supervisorFields?.length ? supervisorFields : DEFAULT_SETTINGS.reportFields.主管 };
 }
 export function canSeeShopDiaryAuthor(ctx,person){
   if(!person)return false;

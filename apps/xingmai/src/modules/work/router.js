@@ -20,7 +20,7 @@ import { dingUserOf, popupTo, saveNotifyWebhook } from "./dingtalk.js";
 import { actTask, listTasks, publishTask, readTaskFile, taskContext, taskCounts } from "./tasks.js";
 import { isImage } from "./rich-content.js";
 import { centerRouter } from './center.js';
-import { access, canSeeShopDiaryAuthor, diaryReportTemplate, diarySettingsScopes, diaryShopScope } from './center-access.js';
+import { access, canSeeShopDiaryAuthor, diaryReportTemplate, diarySettingsScopes, diaryShopScope, personalReportFields } from './center-access.js';
 import { startWorkReminders } from './reminders.js';
 
 export const workRouter = Router();
@@ -185,7 +185,7 @@ workRouter.get(
     if (ctx && result.ok) {
       res.set("Cache-Control", "private, no-store");
       const fields = template?.reportFields || ctx.config.reportFields;
-      result.reportFields = { [ctx.me.role]: fields[ctx.me.role] };
+      result.reportFields = personalReportFields(ctx.me, fields);
     }
     sendResult(res, result);
   })

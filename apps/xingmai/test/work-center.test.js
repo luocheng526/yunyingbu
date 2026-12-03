@@ -281,6 +281,30 @@ test('operators and assistants report on the stores of their nearest team leader
     const submission = await request(username, 'center/daily', submit);
     assert.equal(submission.status, 200, submission.body.error);
     assert.equal((await request(username, diaryPath)).body.mine[0].shopId, shopId);
+
+    const reserve = '直属储备';
+    const config = await settings();
+    await saveSettings(users.director, { revision: config.revision, reportFields: { 员工: [] } });
+    const defaultDiary = await request(reserve, diaryPath);
+    assert.equal(defaultDiary.status, 200, defaultDiary.body.error);
+    assert.ok(defaultDiary.body.shops.some(shop => shop.id === shopId));
+    assert.deepEqual(defaultDiary.body.reportFields, { 员工: config.reportFields.主管 });
+
+    const managerId = String(people.get('填报经理甲').id);
+    const scopedFields = ['团队主要工作', '明日团队计划', '需要经理支持'];
+    await writeRecord('diary-template', 'diary-template:' + managerId, {
+      scopeId: managerId, templateRevision: 1, reportFields: { 主管: scopedFields, 员工: [] }
+    });
+    const reserveDiary = await request(reserve, diaryPath);
+    assert.equal(reserveDiary.status, 200, reserveDiary.body.error);
+    assert.deepEqual(reserveDiary.body.reportFields, { 员工: scopedFields });
+    const reserveCenter = await request(reserve, 'center?date=' + date);
+    assert.deepEqual(reserveCenter.body.settings.reportFields, reserveDiary.body.reportFields);
+
+    const notes = { 团队主要工作: '复核店铺活动数据' };
+    const reserveSubmission = await request(reserve, 'center/daily', { ...submit, notes });
+    assert.equal(reserveSubmission.status, 200, reserveSubmission.body.error);
+    assert.deepEqual(reserveSubmission.body.record.notes, notes);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

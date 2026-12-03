@@ -3,7 +3,7 @@ import { permissionsFor } from '../people/feature-policy.js';
 import { saveComposerImages, containsComposerImage, DAILY_IMAGE_LIMIT } from './composer-images.js';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, diaryShopScope, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
+import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, diaryShopScope, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, personalReportFields, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
 import { visibleTasks } from './tasks.js';
 import { records, record, scopedDiaryRecord, writeRecord, fault, copy, stamp, day, validDay, normalizeReportPolicyRoles, REPORT_POLICY_ROLES } from './center-db.js';
 import { eligibility } from './center-reporting.js';
@@ -176,7 +176,7 @@ export async function centerData(user,query={}) {
   const settingsView=canManage?visibleTemplateSettings(ctx,{...ctx.config,reportFields,history:[
     ...(ctx.config.history||[]),...teamTemplateHistory
   ].sort((a,b)=>a.at.localeCompare(b.at))}):{
-    reportFields:{[ctx.me.role]:reportFields[ctx.me.role]},deadline:ctx.config.deadline,reviewHours:ctx.config.reviewHours
+    reportFields:personalReportFields(ctx.me,reportFields),deadline:ctx.config.deadline,reviewHours:ctx.config.reviewHours
   };
   const result={ok:true,from,to,today,me:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role,orgRole:ctx.me.orgRole,teamId:ctx.me.teamId},counts,badges,teams,departments,managers,people,tasks,publishedTasks,timeline,trend,alerts,works:visibleWork,issues:visibleIssues,dailies:visibleDaily,draft,currentDaily,notices:notices.filter(n=>n.personId===ctx.me.id),options,
     permissions:Object.fromEntries(WORK_FEATURES.map(f=>[f.id,Object.fromEntries(["see","enter","edit"].map(right=>[right,f.id==='work.settings'?canUseWorkSettings(ctx,right):ctx.permissions.can(f.id.slice(5),right)]))])),tabs:WORK_FEATURES.filter(f=>f.tab).map(({id,name,tab})=>({id,name,tab})),
