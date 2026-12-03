@@ -55,8 +55,8 @@
     const reportTemplateDrafts=new Map();
     const can=(feature,right='enter')=>Boolean(data?.permissions?.['work.'+feature]?.[right]);
     const isAssistant=()=>['运营助理','助理'].includes(data?.me?.role);
-    const actionFeature={newWork:'records',newIssue:'records',writeDaily:'reports',publish:'publish',export:'export',notifications:'messages',readNotice:'messages',reminderStatus:'settings'};
-    const readActions=new Set(['export','notifications','reminderStatus']);
+    const actionFeature={newWork:'records',newIssue:'records',writeDaily:'reports',dailyHistory:'reports',dailyHistoryView:'reports',publish:'publish',export:'export',notifications:'messages',readNotice:'messages',reminderStatus:'settings'};
+    const readActions=new Set(['export','notifications','reminderStatus','dailyHistory','dailyHistoryView']);
     function actionAllowed(action,id,kind){
       if(isAssistant()&&(action==='publish'||action==='acceptance'||(['tab','taskView'].includes(action)&&id==='acceptance')))return false;
       if(action==='legacy')return can(id==='diarySettings'?'legacyDiary':'legacySettings');
@@ -353,6 +353,7 @@
           </button>
           <div class="wc-overview-follow-heading"><h3>日报提交</h3>${dashboardSwitch('daily','日报状态',[['submitted','已交'],['missing','未交']],dailyMode)}</div>
           ${compactDaily(dailyMode,true)}
+          ${can('reports')?`<div class="wc-daily-history-entry">${link('历史日报','dailyHistory','')}</div>`:''}
         </section>
         <section><div class="wc-overview-follow-heading"><h3>任务跟进</h3>${link('任务管理','tab','tasks')}</div>${compactTasks()}</section>
         <section class="wc-compact-attention"><div class="wc-overview-follow-heading"><h3>待办事项 <span>${data.alerts.length}</span></h3>${data.alerts.length?compactLink('查看明细','alerts'):''}</div>${alerts(false,2)}</section>
@@ -1032,14 +1033,15 @@
         drafts[date] = Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]));
       });
     }
-    function dailyDetail(id) {
-      const daily=dailyCache.get(id)||data.dailies.find(row=>row.id===id);
+    function dailyDetail(id, historySearch) {
+      const daily=historySearch?dialog?._dailyHistoryRows?.find(row=>row.id===id):
+        data.dailies.find(row=>row.id===id)||dailyCache.get(id);
       if(!daily)return;
-      function report(version,shops='') {
+      function report(version,shops='',actions='') {
         const notes=Object.entries(version.notes||{}).filter(([label,text])=>
           String(text||'').trim()||version.composerImages?.some(image=>image.field===label));
         const tasks=version.snapshot?.tasks||[],work=version.snapshot?.work||[];
-        return `<div class="wc-daily-detail-meta"><strong>${esc(version.personName)}</strong><time datetime="${esc(version.date)}">${esc(version.date)}</time><span>${esc(version.teamName)}</span><span>版本 ${esc(version.revision||daily.revision)}</span></div>
+        return `<div class="wc-daily-detail-meta"><strong>${esc(version.personName)}</strong><time datetime="${esc(version.date)}">${esc(version.date)}</time><span>${esc(version.teamName)}</span><span>版本 ${esc(version.revision||daily.revision)}</span>${actions}</div>
           ${shops}
           ${notes.map(([label,text])=>`<h3>${esc(label)}</h3><p class="wc-text">${esc(text)}</p>${imageCards(version.composerImages,daily.id,label)}`).join('')}
           ${tasks.length?table(['关联任务','提交时状态','进度'],tasks.map(t=>[link(t.title,'task',t.id),status(t.status),t.progress+'%'])):''}
@@ -1048,9 +1050,69 @@
       }
       const shops=daily.submittedAt&&can('reports')?'<section data-daily-shops aria-live="polite">正在读取店铺日报…</section>':'';
       const history=(daily.history||[]).slice().reverse();
-      modal('工作日报',report(daily,shops)+(history.length?`<details><summary>历史版本（${history.length}）</summary>${history.map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));
+      const historyLink=can('reports')?`<span class="wc-daily-detail-nav">${link(historySearch?'返回历史日报':'查看历史日报','dailyHistory',daily.personId)}</span>`:'';
+      modal('工作日报',report(daily,shops,historyLink)+(history.length?`<details><summary>当天修改版本（${history.length}）</summary>${history.map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));
       dialog.classList.add('wc-daily-detail');
+      dialog._dailyHistoryRange=historySearch;
       if(shops)loadDailyShops(dialog.querySelector('[data-daily-shops]'),daily);
+    }
+
+    function dailyHistory(person='', range={}) {
+      const to=range.to||data.today,from=range.from||daysBefore(to,6);
+      modal('历史日报',`<form class="wc-daily-history-filter" aria-label="筛选历史日报">
+        <label class="wc-field"><span>人员</span><select name="person" required disabled><option value="">正在读取人员…</option></select></label>
+        ${field('开始日期','from','date',from,false,`required max="${esc(data.today)}"`)}
+        ${field('结束日期','to','date',to,false,`required max="${esc(data.today)}"`)}
+        <button class="wc-btn primary" type="submit" disabled>查询</button>
+      </form><div class="wc-daily-history-results" data-daily-history-results aria-live="polite"></div>`);
+      const view=dialog,form=view.querySelector('form'),selectPerson=form.elements.person;
+      const result=view.querySelector('[data-daily-history-results]'),submit=form.querySelector('button');
+      view.classList.add('wc-daily-detail');
+      let requestId=0;
+      async function search() {
+        const dateFrom=form.elements.from.value,dateTo=form.elements.to.value;
+        const selected=selectPerson.disabled?person:selectPerson.value;
+        if(dateFrom>dateTo){
+          result.innerHTML=empty('开始日期不能晚于结束日期');
+          return;
+        }
+        const id=++requestId;
+        view._dailyHistoryRows=[];
+        result.textContent=selected?'正在读取日报…':'正在读取人员…';
+        submit.disabled=true;
+        try {
+          const query=new URLSearchParams({view:'reports',detail:'1',from:dateFrom,to:dateTo});
+          if(selected)query.set('person',selected);
+          else query.set('from',dateTo);
+          const history=await api('center?'+query);
+          if(!view.isConnected||!view.open||id!==requestId)return;
+          if(selectPerson.disabled) {
+            const people=history.options.people.map(p=>({id:p.id,name:p.name+' · '+p.teamName}));
+            selectPerson.innerHTML=opts(people,selected,'请选择人员');
+            selectPerson.disabled=false;
+          }
+          const rows=history.dailies.filter(r=>selected&&String(r.personId)===selected&&r.submittedAt)
+            .sort((a,b)=>b.date.localeCompare(a.date));
+          view._dailyHistoryRows=rows;
+          view._dailyHistoryRange={person:selected,from:dateFrom,to:dateTo};
+          if(!selected)result.innerHTML='<p class="wc-muted">选择人员和日期后查询。</p>';
+          else if(!rows.length)result.innerHTML=empty('所选日期内暂无已提交日报');
+          else result.innerHTML=table(['工作日期','状态','操作'],rows.map(row=>[
+            esc(row.date),status(row.late?'迟交':'已提交'),link('查看日报','dailyHistoryView',row.id)
+          ]));
+        } catch(error) {
+          if(view.isConnected&&view.open&&id===requestId) {
+            result.innerHTML=`<p class="wc-error" role="alert">${esc(error.message)}</p>`;
+          }
+        } finally {
+          if(view.isConnected&&id===requestId)submit.disabled=false;
+        }
+      }
+      form.addEventListener('submit',event=>{
+        event.preventDefault();
+        search();
+      });
+      search();
     }
 
     async function loadDailyShops(host,daily) {
@@ -1105,6 +1167,8 @@
         return;
       }
       if(action==='dashboardDetail'){dashboardDetail(id);return;}
+      if(action==='dailyHistory'){dailyHistory(id,dialog?._dailyHistoryRange);return;}
+      if(action==='dailyHistoryView'){const range=dialog?._dailyHistoryRange;if(range)dailyDetail(id,range);return;}
       if(action==='chartDate'){await selectOverviewDay(id);return;}
       if(action==='dashboardSwitch'){
         if(el.dataset.kind==='daily-detail'){
