@@ -1046,6 +1046,10 @@
   return [...index.values()];
  }
 
+ function summaryPeopleCount(rows) {
+  return new Set(rows.map(function (row) { return String(row.personId); })).size;
+ }
+
  function summaryMetricGroups(metrics) {
   var groups = [
    { name: "商品与评价", tone: "goods", metrics: [] },
@@ -1098,10 +1102,10 @@
     (metric.unit ? '<small class="work-summary-unit">' + esc(metric.unit) + "</small>" : "") + "</th>";
   }).join("");
   var body = entries.map(function (entry) {
-   var reportCount = entry.rows.length;
+   var reportCount = summaryPeopleCount(entry.rows);
    var reportCountCell = reportCount ? '<button type="button" class="work-summary-number" data-summary-submitters="' +
     esc(entry.name) + '" data-group="' + key + '" data-group-id="' + esc(entry.id) + '" aria-haspopup="dialog" aria-label="' +
-    esc("查看" + entry.name + "的日报提交名单（" + reportCount + "份）") + '">' + reportCount + '</button>' :
+    esc("查看" + entry.name + "的日报提交名单（" + reportCount + "人）") + '">' + reportCount + '</button>' :
     '<strong class="work-summary-report-count">0</strong>';
    var cells = metrics.map(function (metric) {
     var count = metricTotal(entry.rows, metric.id);
@@ -1132,8 +1136,7 @@
    var team = root._summaryTeams?.get(person.id);
    return '<li><div class="work-summary-submitter"><span class="wc-avatar" aria-hidden="true">' +
     esc(person.name.slice(-2)) + '</span><span><strong>' + esc(person.name) + '</strong>' +
-    (team ? '<small>' + esc(team) + '</small>' : '') + '</span>' + uiBadge("已提交", "success") +
-    '<span class="wc-small work-summary-submitter-count">' + person.rows.length + ' 份</span></div></li>';
+    (team ? '<small>' + esc(team) + '</small>' : '') + '</span>' + uiBadge("已提交", "success") + '</div></li>';
   }).join("");
   var dialog = document.createElement("dialog");
   dialog.className = "wc-dialog work-summary-submitters";
@@ -1142,7 +1145,7 @@
    esc(summarySubmitters + " · 日报提交") + '</h2>' +
    uiButton("关闭", 'data-submitters-close autofocus', { variant: "secondary" }) + '</header>' +
    '<div class="wc-dialog-body"><ul class="wc-compact-list" tabindex="0" aria-label="已提交人员">' + list +
-   '</ul><p class="wc-small work-summary-submitters-total">共 ' + people.length + ' 人 · ' + rows.length + ' 份店铺日报</p></div>';
+   '</ul><p class="wc-small work-summary-submitters-total">共 ' + people.length + ' 人</p></div>';
   dialog.querySelector("[data-submitters-close]").addEventListener("click", function () { dialog.close(); });
   dialog.addEventListener("close", function () {
    dialog.remove();
@@ -1560,10 +1563,10 @@
   var rows = summaryRows();
   var metrics = data.metrics || [];
   var metricGroups = summaryMetricGroups(metrics);
-  var peopleCount = new Set(rows.map(function (row) { return row.personId; })).size;
+  var peopleCount = summaryPeopleCount(rows);
   var shopCount = new Set(rows.map(function (row) { return row.shopId; })).size;
-  var facts = '<div class="work-summary-facts"><span>已提交 <b>' + rows.length +
-   '</b> 份店铺日报</span><span><b>' + peopleCount + '</b> 人</span><span><b>' + shopCount + '</b> 家店</span></div>';
+  var facts = '<div class="work-summary-facts"><span>已提交 <b>' + peopleCount +
+   '</b> 人</span><span><b>' + shopCount + '</b> 家店</span></div>';
   var peopleOptions = !embedded && (data.people || [])
    .map(function (person) {
     return (
@@ -3300,7 +3303,7 @@
   permissionVersion: 'catalog-2',
   mount: function(root) {
     var stopped=false, cleanup=null;
-    var cssPath='/shared/modules/work-center.css?v=report-submitters';
+    var cssPath='/shared/modules/work-center.css?v=report-count-people';
     var css=document.getElementById('work-center-css');
     if (!css) {
       css=document.createElement('link');css.id='work-center-css';css.rel='stylesheet';css.href=cssPath;document.head.appendChild(css);

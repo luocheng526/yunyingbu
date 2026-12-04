@@ -1328,7 +1328,6 @@ html[data-theme=dark] .work-page .work-summary-panel {
 .work-summary-submitters .wc-dialog-body { padding:6px 16px 12px; }
 .work-summary-submitters .wc-compact-list { max-height:min(52dvh,400px); overflow-y:auto; scrollbar-width:thin; }
 .work-summary-submitters .wc-compact-list:focus-visible { outline-offset:-2px; }
-.work-summary-submitter-count { min-width:42px; white-space:nowrap; text-align:end; font-variant-numeric:tabular-nums; }
 .work-summary-submitters .work-summary-submitters-total { margin:6px 4px 0; }
 .work-summary-empty { margin:0; padding:15px; text-align:center; color:var(--xm-ui-text-secondary); background:var(--xm-ui-surface-soft); border-radius:8px; }
 @container work-summary (max-width:960px) {
