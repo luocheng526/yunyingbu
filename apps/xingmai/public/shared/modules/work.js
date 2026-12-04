@@ -1005,18 +1005,45 @@
   );
  }
 
- function groupSummary(rows, key) {
-  var groups = [];
-  var index = {};
-  rows.forEach(function (row) {
-   var id = String(row[key]);
-   if (!index[id]) {
-    index[id] = { id: id, name: key === "personId" ? row.personName : row.shopName, rows: [] };
-    groups.push(index[id]);
-   }
-   index[id].rows.push(row);
+ function withReportingGroups(summary, viewer, people) {
+  if (!viewer || !["总监", "经理"].includes(viewer.role)) return summary;
+  var director = viewer.role === "总监";
+  var groups = people.filter(function (person) {
+   return person.parentId === viewer.id && (director ? person.role === "经理" :
+    person.role === "主管" || person.orgRole === "储备");
+  }).map(function (person) { return { id: person.id, name: person.name + "组" }; });
+  var groupIds = new Set(groups.map(function (group) { return group.id; }));
+  var byId = new Map(people.map(function (person) { return [person.id, person]; }));
+  var personGroups = new Map();
+  people.forEach(function (person) {
+   var leader = person;
+   while (leader && leader.id !== viewer.id && !groupIds.has(leader.id)) leader = byId.get(leader.parentId);
+   if (leader && (groupIds.has(leader.id) || !director)) personGroups.set(person.id, leader.id);
   });
-  return groups;
+  var rows = summary.rows.map(function (row) {
+   return Object.assign({}, row, { reportingGroupId: personGroups.get(String(row.personId)) });
+  });
+  if (!director && (people.some(function (person) {
+   return person.id !== viewer.id && personGroups.get(person.id) === viewer.id;
+  }) || rows.some(function (row) { return row.reportingGroupId === viewer.id; }))) {
+   groups.push({ id: viewer.id, name: viewer.name + "直属组" });
+  }
+  return Object.assign({}, summary, { rows: rows, reportingGroups: groups });
+ }
+
+ function groupSummary(rows, key, groups = []) {
+  var index = new Map(groups.map(function (group) {
+   return [String(group.id), { id: String(group.id), name: group.name, rows: [] }];
+  }));
+  rows.forEach(function (row) {
+   if (row[key] == null) return;
+   var id = String(row[key]);
+   if (!index.has(id)) {
+    index.set(id, { id: id, name: key === "personId" ? row.personName : row.shopName, rows: [] });
+   }
+   index.get(id).rows.push(row);
+  });
+  return [...index.values()];
  }
 
  function summaryMetricGroups(metrics) {
@@ -1055,11 +1082,12 @@
   }).join("") + "</div>";
  }
 
- function summaryGroupTable(rows, key, metricGroups) {
-  var byPerson = key === "personId";
-  var title = byPerson ? "按人员汇总" : "按店铺汇总";
-  var entries = groupSummary(rows, key);
-  if (!entries.length) return summaryPanel(title, '<p class="work-summary-empty">暂无符合条件的店铺日报</p>');
+ function summaryGroupTable(rows, key, metricGroups, groups) {
+  var label = { reportingGroupId: "组", personId: "人员", shopId: "店铺" }[key];
+  var title = "按" + label + "汇总";
+  var entries = groupSummary(rows, key, groups);
+  if (!entries.length) return summaryPanel(title, '<p class="work-summary-empty">' +
+   (key === "reportingGroupId" ? "暂无可汇总的小组" : "暂无符合条件的店铺日报") + '</p>');
   var metrics = metricGroups.flatMap(function (group) { return group.metrics; });
   var sections = metricGroups.map(function (group) {
    return '<th class="work-summary-table-category tone-' + group.tone + '" scope="colgroup" role="columnheader" colspan="' +
@@ -1087,7 +1115,7 @@
    '<col class="work-summary-report-col"></colgroup>' + metricGroups.map(function (group) {
     return '<colgroup span="' + group.metrics.length + '"></colgroup>';
    }).join("") + '<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" rowspan="2">' +
-   (byPerson ? "人员" : "店铺") + '</th><th scope="col" role="columnheader" rowspan="2">日报数</th>' +
+   label + '</th><th scope="col" role="columnheader" rowspan="2">日报数</th>' +
    sections + '</tr><tr role="row">' + header + '</tr></thead><tbody role="rowgroup">' + body + "</tbody></table></div>");
  }
 
@@ -1558,6 +1586,7 @@
      "</div>"
    )) +
    summaryPanel("工作量汇总", summaryMetricCards(rows, metricGroups), facts) +
+   (data.reportingGroups ? summaryGroupTable(rows, "reportingGroupId", metricGroups, data.reportingGroups) : "") +
    summaryGroupTable(rows, "personId", metricGroups) +
    summaryGroupTable(rows, "shopId", metricGroups) +
    (embedded ? "" : uiCard("已提交日报", rows.length ? diaries : uiEmpty("这段时间还没有符合条件的店铺日报。"))) +
@@ -3153,8 +3182,8 @@
    });
   },
   dailyShopReport: dailyShopReport,
-  mountSummary: function (root, summary, sku) {
-   state.summary = summary;
+  mountSummary: function (root, summary, sku, viewer, people = []) {
+   state.summary = withReportingGroups(summary, viewer, people);
    state.summaryDialog = null;
    state.summaryPerson = "";
    state.summaryShop = "";
@@ -3248,7 +3277,7 @@
     if(window.XmWorkCenter?.permissionVersion==='catalog-2')run();
     else {
       root.innerHTML='<div style="padding:32px">正在打开工作中心…</div>';
-      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=daily-image-uploads';script.onload=run;
+      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=report-group-summary';script.onload=run;
       script.onerror=function(){if(!stopped)root.innerHTML='<div style="padding:32px">工作中心加载失败，请刷新页面重试。</div>';};
       document.head.appendChild(script);
     }

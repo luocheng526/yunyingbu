@@ -840,7 +840,7 @@
       });
       const summaryHost=root.querySelector('[data-work-summary]');
       if(summaryHost&&data.shopDiarySummary)window.XmWorkLegacy.loadShopDiaryUi().then(()=>{
-        if(summaryHost.isConnected)window.XmWorkLegacy.mountSummary(summaryHost,data.shopDiarySummary,filters.sku);
+        if(summaryHost.isConnected)window.XmWorkLegacy.mountSummary(summaryHost,data.shopDiarySummary,filters.sku,data.me,data.options.people);
       }).catch(error=>{if(summaryHost.isConnected)summaryHost.textContent=error.message;});
       applyPermissions();
       paintTabBadges();
