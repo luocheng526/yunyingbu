@@ -374,9 +374,9 @@ button.wc-dist-row:hover { background:var(--wc-dash-field); }
 .wc-compact-ranking b { color:var(--wc-dash-heading); font-size:11px; }
 .wc-compact-list { list-style:none; margin:0; padding:0; }
 .wc-compact-list li+li { border-top:1px solid var(--wc-dash-line); }
-.wc-compact-list li>button { width:100%; display:flex; align-items:center; gap:8px; border:0; background:none; padding:6px 4px; text-align:left; color:var(--wc-dash-text); }
+.wc-compact-list li>button,.work-summary-submitter { width:100%; display:flex; align-items:center; gap:8px; border:0; background:none; padding:6px 4px; text-align:left; color:var(--wc-dash-text); }
 .wc-compact-list li>button:hover { background:var(--wc-dash-field); }
-.wc-compact-list li>button>span:nth-child(2) { flex:1; min-width:0; }
+.wc-compact-list li>button>span:nth-child(2),.work-summary-submitter>span:nth-child(2) { flex:1; min-width:0; }
 .wc-compact-list strong,.wc-compact-list small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .wc-compact-list strong { color:var(--wc-dash-heading); font-size:12px; }
 .wc-compact-list small { color:var(--wc-muted); font-size:11px; }
@@ -1315,6 +1315,21 @@ html[data-theme=dark] .work-page .work-summary-panel {
   background:color-mix(in srgb,var(--work-summary-blue) 17%,var(--xm-ui-surface));
   text-decoration:underline;
 }
+.wc-dialog.work-summary-submitters {
+  width:420px;
+  background:var(--xm-ui-surface);
+  color:var(--xm-ui-text);
+  --wc-dash-heading:var(--xm-ui-text);
+  --wc-dash-line:var(--xm-ui-border);
+  --wc-muted:var(--xm-ui-text-secondary);
+}
+.work-summary-submitters .wc-dialog-head { padding:10px 16px; gap:12px; background:var(--xm-ui-surface); border-color:var(--xm-ui-border); }
+.work-summary-submitters .wc-dialog-head h2 { font-size:16px; overflow-wrap:anywhere; }
+.work-summary-submitters .wc-dialog-body { padding:6px 16px 12px; }
+.work-summary-submitters .wc-compact-list { max-height:min(52dvh,400px); overflow-y:auto; scrollbar-width:thin; }
+.work-summary-submitters .wc-compact-list:focus-visible { outline-offset:-2px; }
+.work-summary-submitter-count { min-width:42px; white-space:nowrap; text-align:end; font-variant-numeric:tabular-nums; }
+.work-summary-submitters .work-summary-submitters-total { margin:6px 4px 0; }
 .work-summary-empty { margin:0; padding:15px; text-align:center; color:var(--xm-ui-text-secondary); background:var(--xm-ui-surface-soft); border-radius:8px; }
 @container work-summary (max-width:960px) {
   .work-summary-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }

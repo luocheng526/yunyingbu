@@ -1098,6 +1098,11 @@
     (metric.unit ? '<small class="work-summary-unit">' + esc(metric.unit) + "</small>" : "") + "</th>";
   }).join("");
   var body = entries.map(function (entry) {
+   var reportCount = entry.rows.length;
+   var reportCountCell = reportCount ? '<button type="button" class="work-summary-number" data-summary-submitters="' +
+    esc(entry.name) + '" data-group="' + key + '" data-group-id="' + esc(entry.id) + '" aria-haspopup="dialog" aria-label="' +
+    esc("查看" + entry.name + "的日报提交名单（" + reportCount + "份）") + '">' + reportCount + '</button>' :
+    '<strong class="work-summary-report-count">0</strong>';
    var cells = metrics.map(function (metric) {
     var count = metricTotal(entry.rows, metric.id);
     var value = count ? '<button type="button" class="work-summary-number" data-summary-metric="' +
@@ -1107,8 +1112,8 @@
     return '<td role="cell"><span class="work-summary-cell-label" aria-hidden="true">' + esc(metricLabel(metric)) + "</span>" + value + "</td>";
    }).join("");
    return '<tr role="row"><th scope="row" role="rowheader" class="work-summary-entity">' + esc(entry.name) +
-    '</th><td role="cell"><span class="work-summary-cell-label" aria-hidden="true">日报数</span><strong class="work-summary-report-count">' +
-    entry.rows.length + "</strong></td>" + cells + "</tr>";
+    '</th><td role="cell"><span class="work-summary-cell-label" aria-hidden="true">日报数</span>' +
+    reportCountCell + "</td>" + cells + "</tr>";
   }).join("");
   return summaryPanel(title, '<div class="xm-ui-table-wrap work-summary-table-wrap"><table class="xm-ui-table work-summary-table" role="table" aria-label="' +
    title + '"><colgroup><col class="work-summary-entity-col">' +
@@ -1117,6 +1122,34 @@
    }).join("") + '<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" rowspan="2">' +
    label + '</th><th scope="col" role="columnheader" rowspan="2">日报数</th>' +
    sections + '</tr><tr role="row">' + header + '</tr></thead><tbody role="rowgroup">' + body + "</tbody></table></div>");
+ }
+
+ function openSummarySubmitters(root, trigger) {
+  var { group, groupId, summarySubmitters } = trigger.dataset;
+  var rows = summaryRows().filter(function (row) { return String(row[group]) === groupId; });
+  var people = groupSummary(rows, "personId").sort(function (a, b) { return a.name.localeCompare(b.name, "zh"); });
+  var list = people.map(function (person) {
+   var team = root._summaryTeams?.get(person.id);
+   return '<li><div class="work-summary-submitter"><span class="wc-avatar" aria-hidden="true">' +
+    esc(person.name.slice(-2)) + '</span><span><strong>' + esc(person.name) + '</strong>' +
+    (team ? '<small>' + esc(team) + '</small>' : '') + '</span>' + uiBadge("已提交", "success") +
+    '<span class="wc-small work-summary-submitter-count">' + person.rows.length + ' 份</span></div></li>';
+  }).join("");
+  var dialog = document.createElement("dialog");
+  dialog.className = "wc-dialog work-summary-submitters";
+  dialog.setAttribute("aria-labelledby", "work-summary-submitters-title");
+  dialog.innerHTML = '<header class="wc-dialog-head"><h2 id="work-summary-submitters-title">' +
+   esc(summarySubmitters + " · 日报提交") + '</h2>' +
+   uiButton("关闭", 'data-submitters-close autofocus', { variant: "secondary" }) + '</header>' +
+   '<div class="wc-dialog-body"><ul class="wc-compact-list" tabindex="0" aria-label="已提交人员">' + list +
+   '</ul><p class="wc-small work-summary-submitters-total">共 ' + people.length + ' 人 · ' + rows.length + ' 份店铺日报</p></div>';
+  dialog.querySelector("[data-submitters-close]").addEventListener("click", function () { dialog.close(); });
+  dialog.addEventListener("close", function () {
+   dialog.remove();
+   trigger.focus({ preventScroll: true });
+  }, { once: true });
+  trigger.closest(".work-page").appendChild(dialog);
+  dialog.showModal();
  }
 
  function metricReviewDialog(trigger) {
@@ -2534,6 +2567,11 @@
     reload(root).catch(oops(root));
     return;
    }
+   var summarySubmitters = event.target.closest("[data-summary-submitters]");
+   if (summarySubmitters) {
+    openSummarySubmitters(root, summarySubmitters);
+    return;
+   }
    var summaryMetric = event.target.closest("[data-summary-metric]");
    if (summaryMetric) {
     state.summaryDialog = metricReviewDialog(summaryMetric);
@@ -3183,6 +3221,7 @@
   },
   dailyShopReport: dailyShopReport,
   mountSummary: function (root, summary, sku, viewer, people = []) {
+   root._summaryTeams = new Map(people.map(function (person) { return [person.id, person.teamName]; }));
    state.summary = withReportingGroups(summary, viewer, people);
    state.summaryDialog = null;
    state.summaryPerson = "";
@@ -3261,7 +3300,7 @@
   permissionVersion: 'catalog-2',
   mount: function(root) {
     var stopped=false, cleanup=null;
-    var cssPath='/shared/modules/work-center.css?v=daily-proof-grid';
+    var cssPath='/shared/modules/work-center.css?v=report-submitters';
     var css=document.getElementById('work-center-css');
     if (!css) {
       css=document.createElement('link');css.id='work-center-css';css.rel='stylesheet';css.href=cssPath;document.head.appendChild(css);
