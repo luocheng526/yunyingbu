@@ -194,6 +194,47 @@ test('shop diary summary and screenshots follow the full reporting line', async 
   }
 });
 
+test('shop diary summaries exclude submitted shops with no report content', async () => {
+  const author = users.assistantB;
+  const authorId = (await access(author)).me.id;
+  const date = today();
+  const reports = [];
+  for (const [label, payload] of [
+    ['空白店铺', {}],
+    ['零值店铺', { items: { 评价数: { count: 0, detail: ' ', sku: ' ', spus: ' ', actions: [' '] } }, notes: ' ', extra: [' '] }],
+    ['数量店铺', { items: { 评价数: { count: 2 } } }],
+    ['备注店铺', { notes: '补充了店铺说明' }],
+    ['编号店铺', { items: { 评价数: { sku: '00123' } } }],
+    ['选项店铺', { extra: ['其他工作'] }],
+    ['截图店铺', {}]
+  ]) {
+    const { shop } = await createShop({ name: label });
+    const shopId = String(shop.id);
+    assert.ok((await createGrant({ personId: authorId, shopId, role: '运营助理' })).ok);
+    reports.push({ shopId, ...payload });
+  }
+  resetOrgMemo();
+  const proofReport = reports.at(-1);
+  const proof = await saveDiaryImage(author, { date, shopId: proofReport.shopId, fieldKey: '评价数', name: '记录.png', mime: 'image/png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' });
+  assert.ok(proof.ok, proof.error);
+  proofReport.proofs = { 补充截图: [proof.image] };
+  const saved = await saveDiary(author, { date, status: '已提交', reports }, false);
+  assert.ok(saved.ok, saved.error);
+
+  const query = { view: 'reports', from: date, to: date, person: authorId };
+  const { shopDiarySummary: summary } = await centerData(users.director, query);
+  assert.equal(summary.reportCount, 5);
+  assert.equal(summary.peopleCount, 1);
+  assert.equal(summary.shopCount, 5);
+  assert.deepEqual(summary.rows.map(row => row.shopId).sort(), reports.slice(2).map(row => row.shopId).sort());
+  assert.equal(summary.metrics.find(metric => metric.id === '评价数').total, 2);
+  const blankShop = await centerData(users.director, { ...query, shop: reports[0].shopId });
+  assert.equal(blankShop.shopDiarySummary.reportCount, 0);
+  const { mine } = await getDiary(author, { date }, false);
+  assert.equal(mine.filter(row => row.status === '已提交').length, reports.length);
+});
+
 test('unified daily validates both stores before saving and commits one version', async () => {
   const user = users.assistantB;
   const date = today();

@@ -1301,6 +1301,20 @@ function metricValue(report, id) {
   return Number(item.count) || 0;
 }
 
+const hasDiaryText = value => typeof value === "string" && Boolean(value.trim());
+const hasDiarySelections = values => Array.isArray(values) && values.some(hasDiaryText);
+const hasDiaryImages = images => Array.isArray(images) && images.some(image => image?.id);
+
+function hasDiaryItemContent(item) {
+  return Number(item?.count) > 0 || [item?.detail, item?.sku, item?.spus].some(hasDiaryText) ||
+    hasDiarySelections(item?.actions) || hasDiaryImages(item?.images) || (Array.isArray(item?.products) && item.products.length > 0);
+}
+
+function hasShopDiaryContent(row) {
+  return hasDiaryText(row.notes) || hasDiarySelections(row.extra) ||
+    Object.values(row.proofs || {}).some(hasDiaryImages) || Object.values(row.items || {}).some(hasDiaryItemContent);
+}
+
 export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = () => true, scopes = [], authorScopes) {
   await readyDiary();
   const from = parseDate(queryInput?.from || todayShanghai());
@@ -1327,6 +1341,7 @@ export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = ()
     if (shopFilter && row.shopKey !== shopFilter) {
       continue;
     }
+    if (!hasShopDiaryContent(row)) continue;
     const shop = bundle.shops.find((item) => String(item.id) === row.shopKey);
     visible.push({ row, author, shopName: shop?.name || row.shopKey });
   }
@@ -1360,7 +1375,7 @@ export async function diarySummary(queryInput, canReadAuthor, matchesAuthor = ()
 
   // Keep retired fields from visible submissions, including reports from a former team.
   const recordedMetrics = new Set(visible.flatMap(({ row }) => Object.entries(row.items || {})
-    .filter(([id, item]) => metricValue(row, id) || item.detail || item.spus || item.sku || item.images?.length || item.products?.length || item.actions?.length)
+    .filter(([, item]) => hasDiaryItemContent(item))
     .map(([id]) => id)));
   const pastScopes = new Set(visible.flatMap(({ row }) => row.catalogScopes || []));
   const sources = new Set([...currentSources, ...[...pastScopes].map(id => savedCatalogs.get(id)).filter(Boolean), catalog]);
