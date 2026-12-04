@@ -52,7 +52,7 @@
     const dashboardAvailable=()=>can('overview')||canOpenManagement()||can('statistics');
     const tabBadgeLabels={tasks:'项任务待开始',reports:'份今日日报未提交'};
     let refreshingBadges=false, loadingDaily=false;
-    let filters={from:'',to:'',team:'',person:'',role:'',department:'',shop:'',board:'',sku:''};let chartMode='line',distributionMode='team',dailyMode='submitted',overviewTrend=null;const drafts={},taskCache=new Map(),workCache=new Map(),dailyCache=new Map();
+    let filters={from:'',to:'',team:'',person:'',role:'',department:'',shop:'',board:'',sku:''};let chartMode='bar',distributionMode='team',overviewFollow='all',overviewTrend=null;const drafts={},taskCache=new Map(),workCache=new Map(),dailyCache=new Map();
     const reportTemplateDrafts=new Map();
     const can=(feature,right='enter')=>Boolean(data?.permissions?.['work.'+feature]?.[right]);
     const isAssistant=()=>['运营助理','助理'].includes(data?.me?.role);
@@ -72,6 +72,7 @@
       if(action==='acceptance'||action==='tab'&&id==='acceptance')return can('acceptance');
       if(action==='export')return can('statistics')&&can('export');
       if(action==='overdue'||action==='completed')return can('tasks');
+      if(['overviewSubmitted','overviewMissing','overviewGroupOverdue','overviewGroupReview'].includes(action))return can('overview')||canOpenManagement();
       const target=data?.tabs?.find(t=>t.tab===(action==='tab'?id:action));if(target)return can(target.id.slice(5));
       const feature=actionFeature[action];return !feature||can(feature,readActions.has(action)?'enter':'edit');
     }
@@ -79,7 +80,7 @@
     const deep=new URLSearchParams(location.search);if(deep.get('tab')==='taskMine'){tab='tasks';mode='mine';}if(['reports','people'].includes(deep.get('tab'))){tab='reports';const date=deep.get('date');if(/^\d{4}-\d{2}-\d{2}$/.test(date||''))filters.from=filters.to=date;}if(['taskReview','acceptance'].includes(deep.get('tab'))){tab='tasks';taskView='acceptance';}if(deep.get('tab')==='taskPublish'){tab='tasks';mode='published';}if(deep.get('tab')==='tasks'){tab='tasks';if(deep.get('view')==='acceptance')taskView='acceptance';}
     const notify=(message,error=false)=>{document.querySelectorAll('.wc-toast').forEach(n=>n.remove());const node=document.createElement('div');node.className='wc-toast'+(error?' error':'');node.textContent=message;node.setAttribute('role','status');document.body.appendChild(node);setTimeout(()=>node.remove(),5000);};
     if(deep.get('tab')==='settings')tab='settings';
-    async function reload({chartRows=null,diaryTeamId=data?.diarySettingsTeamId||'',keepDialog=false}={}){
+    async function reload({focusDate='',diaryTeamId=data?.diarySettingsTeamId||'',keepDialog=false}={}){
       const id=++request;
       try{
         const query=new URLSearchParams(Object.entries(filters).filter(([key,value])=>key!=='sku'&&value));
@@ -89,14 +90,18 @@
         if(!alive||id!==request)return;
         if(tab==='settings'&&(data?.diarySettingsTeamId||'')!==(next.diarySettingsTeamId||''))stashReportTemplateDraft();
         data=next;filters.from=next.from;filters.to=next.to;
-        overviewTrend=chartRows?{source:next,rows:chartRows}:null;
+        overviewTrend=null;
         paint({keepDialog});
-        if(chartRows&&tab==='overview')root.querySelector('.wc-trend-day[aria-pressed="true"],[data-wc-trend-select]')?.focus({preventScroll:true});
+        if(focusDate&&tab==='overview')root.querySelector(focusDate)?.focus({preventScroll:true});
       }catch(error){
         if(!alive||id!==request)return;
         if(!data)root.innerHTML=`<main class="wc">${card('工作中心',`<div class="wc-error">${esc(error.message)}</div>`,btn('重新加载','refresh'))}</main>`;
         else {
-          if(chartRows){filters.from=data.from;filters.to=data.to;}
+          if(focusDate){
+            filters.from=data.from;filters.to=data.to;
+            const picker=root.querySelector('[data-overview-date]');
+            if(picker)picker.value=data.to;
+          }
           const feedback=keepDialog&&dialog?.querySelector('[data-diary-team-error]');
           if(feedback){feedback.textContent=error.message;feedback.hidden=false;}
           else notify(error.message,true);
@@ -104,6 +109,7 @@
       }
     }
     function paintTab(){
+      if(tab==='overview'&&filters.from!==filters.to){filters.from=filters.to;return reload();}
       if(tab==='reports'||data?.shopDiarySummary)return reload();
       paint();
     }
@@ -141,6 +147,13 @@
       form._wtSetImages(editor.dataset.richEditor,images,async i=>{if(!i.fileId)return imageUrl(i,item.id,task);const f=await api('tasks/file?id='+encodeURIComponent(i.fileId));return 'data:'+f.mime+';base64,'+f.data;});
     });}
     function closeDialog(){if(legacyCleanup){legacyCleanup();legacyCleanup=null;}if(dialog){dialog.close();dialog.remove();dialog=null;}}
+    function dismissDialog(){
+      const view=dialog;
+      if(!view?.classList.contains('wc-mgmt-dialog')||legacyCleanup||matchMedia('(prefers-reduced-motion: reduce)').matches){closeDialog();return;}
+      dialog=null;
+      view.close();
+      setTimeout(()=>view.remove(),190);
+    }
     function dingSettings(s){
       const attendance=data.legacyAdmin&&can('legacyDiary')?`
         <section class="wc-ding-attendance">
@@ -161,9 +174,25 @@
       </div>`);
     }
     async function showReminderStatus(){try{const r=await api('center/reminders');modal('钉钉提醒状态',`<p>已绑定 ${r.bound} / ${r.active} 人；未绑定 ${r.unbound.length} 人。</p><p class="wc-text">${esc(r.unbound.map(p=>p.name).join('、')||'人员均已绑定')}</p><p class="wc-muted">${esc(r.rule)}</p>${table(['提醒','接收人','状态','最近尝试'],r.recent.map(n=>[esc(n.title),esc(n.personName),esc(n.statusLabel),esc(when(n.lastAttemptAt||n.createdAt))]))}<p class="wc-muted">发送成功表示钉钉接口已受理，不代表对方已读。</p>`);}catch(e){notify(e.message,true);}}
-    function modal(title,body){closeDialog();dialog=document.createElement('dialog');dialog.className='wc-dialog';dialog.innerHTML=`<div class="wc-dialog-head"><h2>${esc(title)}</h2>${btn('关闭','close')}</div><div class="wc-dialog-body"><div class="wc">${body}</div></div>`;root.appendChild(dialog);applyPermissions();dialog.addEventListener('cancel',()=>{if(legacyCleanup){legacyCleanup();legacyCleanup=null;}},{once:true});dialog.addEventListener('click',e=>{if(e.target===dialog)closeDialog();});dialog.showModal();dialog.querySelectorAll('form').forEach(form=>window.XmWorkRich.upgrade(form));}
+    function modal(title,body){
+      closeDialog();
+      const view=document.createElement('dialog');
+      dialog=view;
+      view.className='wc-dialog'+(root.querySelector('.wc-management-overview')?' wc-mgmt-dialog':'');
+      view.innerHTML=`<div class="wc-dialog-head"><h2>${esc(title)}</h2>${btn('关闭','close')}</div><div class="wc-dialog-body"><div class="wc">${body}</div></div>`;
+      root.appendChild(view);
+      applyPermissions();
+      view.addEventListener('cancel',event=>{
+        event.preventDefault();
+        if(dialog===view)dismissDialog();
+      },{once:true});
+      view.addEventListener('click',event=>{if(event.target===view&&dialog===view)dismissDialog();});
+      view.showModal();
+      view.querySelectorAll('form').forEach(form=>window.XmWorkRich.upgrade(form));
+    }
     function toolbar(personal=false){
       const options=data.options;
+      const single=tab==='overview';
       const reports=tab==='reports';
       const showYesterday=tab==='overview'||reports;
       const teams=[...new Map(options.people.filter(p=>p.teamId).map(p=>[p.teamId,{id:p.teamId,name:p.teamName}])).values()];
@@ -174,7 +203,8 @@
         ['店铺','shop',shops,'全部店铺'],['部门','department',options.departments,'全部部门']
       ].filter(([,key])=>!reports||!personal||key==='shop');
       const choices=fields.map(([label,key,rows,blank])=>select(label,key,rows,filters[key],blank)).join('');
-      const dates=`<label><span>工作日期</span><input aria-label="开始日期" name="from" type="date" value="${filters.from}"></label><span class="wc-muted">至</span><input aria-label="结束日期" name="to" type="date" value="${filters.to}">`;
+      const dates=single?`<input aria-label="工作日期" name="from" type="date" required max="${esc(data.today)}" value="${esc(filters.to)}" data-overview-date>`:
+        `<label><span>工作日期</span><input aria-label="开始日期" name="from" type="date" value="${filters.from}"></label><span class="wc-muted">至</span><input aria-label="结束日期" name="to" type="date" value="${filters.to}">`;
       const extraDates=`<select aria-label="更多日期" data-quick-range><option value="">更多日期</option>${showYesterday?'':'<option value="yesterday">昨日</option>'}<option value="30days">近30天</option><option value="month">本月</option><option value="lastmonth">上月</option></select>`;
       const apply='<button class="wc-btn primary" type="submit">查询</button>';
       const activeFilters=fields.filter(([,key])=>filters[key]).length+(reports&&filters.sku?1:0);
@@ -186,13 +216,13 @@
       const isWeek=filters.to===data.today&&filters.from===daysBefore(data.today,6);
       return `<form class="wc-toolbar wc-dash-toolbar" data-form="filter" aria-label="工作筛选">
         <div class="wc-dash-filter-date">${dates}</div>
-        <div class="wc-dash-period" role="group" aria-label="快捷日期">${period('今天','today',isToday)}${showYesterday?period('昨天','yesterday',isYesterday):''}${period('近7天','week',isWeek)}${extraDates}</div>
+        <div class="wc-dash-period" role="group" aria-label="快捷日期">${period('今天','today',isToday)}${showYesterday?period('昨天','yesterday',isYesterday):''}${single?'':period('近7天','week',isWeek)+extraDates}</div>
         <div class="wc-dash-filter-actions">
           ${personal&&!reports?'':`<details class="wc-dash-filter">
             <summary>筛选条件${activeFilters?` <span class="wc-dash-filter-count">${activeFilters}</span>`:''}</summary>
             <div class="wc-dash-filter-panel">${choices}${sku}<button class="wc-btn" type="submit">应用筛选</button></div>
           </details>`}
-          ${apply}
+          ${single?'':apply}
         </div>
       </form>`;
     }
@@ -222,9 +252,6 @@
         ? `<button type="button" class="wc-dash-metric ${tone}" data-action="${action}" ${id?`data-id="${id}"`:''}>${contents}</button>`
         : `<div class="wc-dash-metric ${tone}">${contents}</div>`;
     }
-    function dashboardCount(label,value,action) {
-      return actionAllowed(action)?link(label+' '+value,action):`<span>${label} <b>${value}</b></span>`;
-    }
     function overviewIcon(kind){
       const paths={
         task:'M3 7h18v13H3zM8 7V4h8v3M3 11a19 19 0 0 0 18 0M10 12h4',
@@ -236,28 +263,18 @@
       return `<span class="wc-overview-icon wc-overview-icon-${kind}" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[kind]}"/></svg></span>`;
     }
     function dashboardSummary(c) {
-      return `<div class="wc-dash-kpis">
-        <section class="wc-dash-tile">
-          ${overviewIcon('task')}${dashboardMetric('独立任务',c.roots,'tasks')}
-          <div class="wc-dash-tile-details"><span>子任务 <b>${c.children}</b></span>${dashboardCount('本期到期',c.due,'tasks')}</div>
-        </section>
-        <section class="wc-dash-tile">
-          ${overviewIcon('done')}${dashboardMetric('已完成工作量',c.completedEvents,'completed')}
-          <div class="wc-dash-tile-details"><span>到期已验收 <b>${c.completed}</b></span><span>完成率 <b>${percent(c.completionRate)}</b></span></div>
-        </section>
-        <section class="wc-dash-tile">
-          ${overviewIcon('review')}${dashboardMetric('待验收任务',c.pending,'acceptance')}
-          <div class="wc-dash-tile-details"><span>提交成果后待审核</span></div>
-        </section>
-        <section class="wc-dash-tile">
-          ${overviewIcon('late')}${dashboardMetric('逾期任务',c.overdue,'overdue','red')}
-          <div class="wc-dash-tile-details"><span>当前未验收完成</span></div>
-        </section>
-        <section class="wc-dash-tile">
-          ${overviewIcon('daily')}${dashboardMetric('日报已交 / 应交',`${c.reported} <small>/ ${c.should}</small>`,'dashboardDetail','','daily')}
-          <div class="wc-dash-tile-details"><span>未交 <b>${c.missing}</b></span><span>提交率 <b>${percent(c.reportRate)}</b></span></div>
-        </section>
-      </div>`;
+      const mine=data.tasks.filter(t=>t.state==='待验收'&&t.reviewer===data.me.id).length;
+      const due=overviewReportOverdue();
+      const metrics=[
+        ['逾期任务',c.overdue,'overdue','到期且尚未完成',c.overdue?'red':''],
+        ['待验收任务',c.pending,'acceptance',`${mine} 项待我验收`],
+        ['日报已交 / 应交',`${c.reported} <small>/ ${c.should} 人</small>`,'overviewSubmitted',`按人数计 · ${esc(data.settings.deadline)} 截止`],
+        [due?'逾期未交':'待提交',`${c.missing} <small>人</small>`,'overviewMissing',due?'已到日报截止时间':'仍在提交时段',due&&c.missing?'red':''],
+        ['独立任务',c.roots,'tasks',`子任务 ${c.children} · 当日到期 ${c.due}`],
+        ['已完成工作量',c.completedEvents,'completed','当日验收通过']
+      ];
+      return `<div class="wc-mgmt-kpis">${metrics.map(([label,value,action,note,tone])=>
+        `<section>${dashboardMetric(label,value,action,tone)}<p>${note}</p></section>`).join('')}</div>`;
     }
     const dashboardCard=(title,body,actions)=>card(title,body,actions,'h3');
     function compactCard(title,body,actions='',kind=''){
@@ -297,45 +314,33 @@
       return `<div class="wc-compact-distribution"><div class="wc-donut" style="background:${fill}"><div><span>在职人员</span><strong>${total}</strong></div></div>
         <ul>${legend}</ul></div>`;
     }
-    function compactRankings(){
-      const rows=data.teams.filter(t=>t.metrics.completionRate!=null)
-        .sort((a,b)=>b.metrics.completionRate-a.metrics.completionRate||b.metrics.due-a.metrics.due).slice(0,5);
-      return rows.length?`<ol class="wc-compact-ranking">${rows.map(row=>
-        `<li><button type="button" data-action="dashboardScope" data-kind="team" data-id="${esc(row.id)}">
-          <span class="wc-rank-name">${esc(row.name)}</span><b>${percent(row.metrics.completionRate)}</b>
-          <span class="wc-rank-bar" aria-hidden="true"><i style="width:${row.metrics.completionRate}%"></i></span>
-        </button></li>`).join('')}</ol>`:empty('暂无到期任务');
-    }
-    function compactTasks(){
-      const rows=[...data.tasks].filter(t=>!['已完成','已取消'].includes(t.state))
-        .sort((a,b)=>Number(b.overdue)-Number(a.overdue)||String(a.due_at).localeCompare(String(b.due_at))).slice(0,2);
-      return rows.length?`<ul class="wc-compact-list">${rows.map(t=>
-        `<li><button type="button" data-action="task" data-id="${esc(t.id)}"><i class="wc-list-dot ${t.overdue?'urgent':''}" aria-hidden="true"></i>
-          <span><strong>${esc(t.title)}</strong><small>${esc(t.assigneeName||'未分配')} · ${esc(when(t.due_at))}</small></span>
-          ${status(t.overdue?'已逾期':t.state)}
-        </button></li>`).join('')}</ul>`:empty('暂无待跟进任务');
-    }
-    function compactDaily(mode,scrollable=false){
+    function compactDaily(mode,people){
       const pending=mode==='missing';
-      const rows=pending?data.people.filter(p=>p.reportStatus==='未提交'):data.dailies.filter(r=>r.submittedAt&&r.date===filters.to);
+      const ids=new Set(people.filter(p=>p.required).map(p=>p.id));
+      const rows=pending?people.filter(p=>p.reportStatus==='未提交'):
+        data.dailies.filter(r=>r.submittedAt&&r.date===data.to&&ids.has(r.personId));
       if(!rows.length)return empty(pending?'暂无未交人员':'暂无已交日报');
-      const scrollAttrs=scrollable?` aria-label="${pending?'未交人员名单':'已交人员名单'}"${rows.length>2?' tabindex="0"':''}`:'';
-      const list=`<ul class="wc-compact-list${scrollable?' wc-overview-daily-list':''}"${scrollAttrs}>${rows.map(row=>{
+      return `<ul class="wc-compact-list" aria-label="${pending?'未交人员名单':'已交人员名单'}">${rows.map(row=>{
         const personName=pending?row.name:row.personName;
         return `<li><button type="button" data-action="${pending?'person':'daily'}" data-id="${esc(row.id)}">
           <span class="wc-avatar" aria-hidden="true">${esc(personName.slice(-2))}</span>
           <span><strong>${esc(personName)}</strong><small>${esc(row.teamName||'')}</small></span>
-          ${status(pending?'未提交':'已提交')}
+          ${pending?badge(overviewReportOverdue()?'逾期未交':'待提交',overviewReportOverdue()?'red':'orange'):status('已提交')}
         </button></li>`;
       }).join('')}</ul>`;
-      return scrollable?`<div>${list}${rows.length>2?`<p class="wc-overview-daily-count">共 ${rows.length} 人</p>`:''}</div>`:list;
     }
     function dashboardDetail(id){
       const summary=can('overview'),statistics=can('statistics'),management=canOpenManagement();
       if(id==='alerts'&&summary){modal('全部待办事项',alerts(true));return;}
       if(id==='daily'&&summary){overviewDailyDetail('missing');return;}
+      if(id==='follow-up'&&summary){
+        const rows=overviewFollowRows(data.counts,overviewGroups());
+        modal('待我处理',rows.length?`<ul class="wc-mgmt-task-list">${rows.join('')}</ul>`:empty('当前没有待处理任务'));
+        dialog.setAttribute('aria-label','待我处理');
+        return;
+      }
       if(id==='distribution'&&(summary||statistics||management)){
-        modal('人员分布',`<div class="wc-distribution-detail">${distribution()}</div>`);
+        modal('人员分布',`${dashboardSwitch('distribution','分布维度',[['team','团队'],['board','部门']],distributionMode)}<div class="wc-distribution-detail">${distribution()}</div>`);
         dialog.setAttribute('aria-label','人员分布');
         return;
       }
@@ -351,24 +356,111 @@
       return `<div class="wc-compact-switch" role="group" aria-label="${label}">${choices.map(([id,text])=>
         `<button type="button" data-action="dashboardSwitch" data-kind="${kind}" data-id="${id}" aria-pressed="${id===selected}">${text}</button>`).join('')}</div>`;
     }
-    function overviewDailyDetail(mode){
-      modal('日报提交明细',`<section data-overview-daily><div class="wc-card-head"><span class="wc-muted">${esc(data.to)}</span>${dashboardSwitch('daily-detail','日报状态',[['submitted','已交'],['missing','未交']],mode)}</div>${compactDaily(mode)}<div class="wc-foot">${link('查看日报','tab','reports')}</div></section>`);
-      dialog.setAttribute('aria-label','日报提交明细');
+    function overviewDailyDetail(mode,groupId=''){
+      const group=groupId?overviewGroups().find(entry=>entry.id===groupId):null;
+      if(groupId&&!group)return;
+      const title=group?group.name+' · 日报提交':'日报提交明细';
+      modal(title,`<section data-overview-daily><div class="wc-card-head"><span class="wc-muted">${esc(data.to)}</span>${dashboardSwitch('daily-detail','日报状态',[['submitted','已交'],['missing',overviewReportOverdue()?'逾期未交':'待提交']],mode)}</div>${compactDaily(mode,group?.people||data.people)}<div class="wc-foot">${link('查看日报','tab','reports')}</div></section>`);
+      dialog.setAttribute('aria-label',title);
+      dialog._overviewGroup=groupId;
     }
-    function overviewFollowing(c){
-      const rows=`<div class="wc-overview-follow">
-        <section class="wc-overview-follow-daily">
-          <button type="button" class="wc-overview-daily-link" data-action="dashboardDetail" data-id="daily">
-            ${overviewIcon('daily')}<span><strong>日报提交跟进</strong><small>${c.reported} / ${c.should} 已交</small></span>${badge('未交 '+c.missing,c.missing?'orange':'green')}
-          </button>
-          <div class="wc-overview-follow-heading"><h3>日报提交</h3>${dashboardSwitch('daily','日报状态',[['submitted','已交'],['missing','未交']],dailyMode)}</div>
-          ${compactDaily(dailyMode,true)}
-          ${can('reports')?`<div class="wc-daily-history-entry">${link('历史日报','dailyHistory','')}</div>`:''}
-        </section>
-        <section><div class="wc-overview-follow-heading"><h3>任务跟进</h3>${link('任务管理','tab','tasks')}</div>${compactTasks()}</section>
-        <section class="wc-compact-attention"><div class="wc-overview-follow-heading"><h3>待办事项 <span>${data.alerts.length}</span></h3>${data.alerts.length?compactLink('查看明细','alerts'):''}</div>${alerts(false,2)}</section>
-      </div>`;
-      return compactCard('待办与跟进',rows,'','wc-overview-inbox');
+    function overviewReportOverdue(){
+      return Date.now()>=Date.parse(data.to+'T'+data.settings.deadline+':00+08:00');
+    }
+
+    function overviewGroups(){
+      const org=window.XmWorkLegacy.reportingGroups?.(data.me,data.options.people,data.people.map(p=>({personId:p.id})));
+      const groups=(org?.groups||data.teams).map(({id,name})=>({id,name,people:[],tasks:[]}));
+      const byId=new Map(groups.map(group=>[group.id,group]));
+      for(const p of data.people)byId.get(org?org.personGroups.get(p.id):p.teamId)?.people.push(p);
+      for(const task of data.tasks){
+        const stored=[task.team_leader_id,...(task.manager_ids||[]),...(task.scope_ids||[])];
+        const recorded=org?groups.find(group=>stored.includes(group.id)):byId.get(task.team_id);
+        const current=org?byId.get(org.personGroups.get(task.assignee)):null;
+        (recorded||current)?.tasks.push(task);
+      }
+      return groups;
+    }
+
+    function overviewTaskRows(tasks,mode){
+      const ranked=tasks.filter(t=>t.overdue||t.state==='待验收');
+      return ranked.filter(t=>mode==='all'||(mode==='review'?t.state==='待验收':mode==='overdue'&&t.overdue))
+        .sort((a,b)=>Number(b.reviewLate)-Number(a.reviewLate)||Number(b.overdue)-Number(a.overdue)||a.due_at?.localeCompare(b.due_at)||0)
+        .map(t=>{
+          const label=t.reviewLate?'验收超时':t.overdue?'任务逾期':'待验收';
+          const action=t.actions?.includes('approve')?'去验收':t.state==='待验收'?'查看验收':'查看任务';
+          return `<li>${badge(label,t.reviewLate||t.overdue?'red':'orange')}<div><strong>${esc(t.title)}</strong>
+            <small>${esc(t.assigneeName||'未分配')} · ${esc(t.team_name||'未归属团队')}${t.due_at?' · '+esc(when(t.due_at))+' 截止':''}</small></div>
+            ${btn(action,'task','',`data-id="${esc(t.id)}"`)}</li>`;
+        });
+    }
+
+    function overviewFollowRows(c,groups){
+      const reportCount=overviewReportOverdue()?c.missing:0;
+      const rows=overviewTaskRows(data.tasks,overviewFollow);
+      if(reportCount&&['all','reports'].includes(overviewFollow)){
+        const missing=groups.map(g=>[g,g.people.filter(p=>p.reportStatus==='未提交').length]).filter(([,count])=>count);
+        const assigned=missing.reduce((total,[,count])=>total+count,0);
+        if(reportCount>assigned)missing.push([{id:'',name:assigned?'其他人员':'日报提交'},reportCount-assigned]);
+        rows.unshift(...missing.map(([g,count])=>`<li>${badge('逾期未交','red')}<div><strong>${esc(g.name)}</strong>
+          <small>${count} 人 · 日报截止 ${esc(data.settings.deadline)}</small></div>
+          ${btn('查看名单','overviewMissing','',`data-id="${esc(g.id)}"`)}</li>`));
+      }
+      return rows;
+    }
+    function overviewFollowing(c,groups){
+      const reportCount=overviewReportOverdue()?c.missing:0;
+      const rows=overviewFollowRows(c,groups);
+      const todos=data.tasks.filter(t=>t.overdue||t.state==='待验收').length+reportCount;
+      const chooser=dashboardSwitch('overview-follow','待处理类型',[
+        ['all','全部待处理 '+todos],['overdue','逾期任务 '+c.overdue],['review','待验收 '+c.pending],['reports','逾期未交 '+reportCount]
+      ],overviewFollow);
+      const list=rows.length?`<ul class="wc-mgmt-task-list">${rows.join('')}</ul>`:
+        overviewFollow==='all'?`<div class="wc-mgmt-quiet"><strong>当前没有待处理任务</strong><div>
+          <div class="wc-mgmt-quiet-facts"><b>当日日报</b><strong>${c.reported} / ${c.should} 人</strong></div>
+          ${overviewMeter(c.reported,c.should)}<div class="wc-mgmt-quiet-facts"><span>${esc(data.settings.deadline)} 截止 · ${c.missing} 人待提交</span>
+          ${link(c.missing?'查看待交名单':'查看提交名单',c.missing?'overviewMissing':'overviewSubmitted')}</div></div></div>`:
+        empty(overviewFollow==='overdue'?'暂无逾期任务':overviewFollow==='review'?'暂无待验收任务':reportCount?'暂无逾期未交日报':'暂无逾期未交人员');
+      const tools=`<div class="wc-mgmt-tools">${rows.length>5?compactLink('查看全部','follow-up'):''}${can('reports')?link('历史日报','dailyHistory',''):''}${data.alerts.length?compactLink('异常提醒','alerts'):''}</div>`;
+      return compactCard('待我处理',chooser+list,tools,'wc-mgmt-follow');
+    }
+
+    function overviewMeter(value,total){
+      return `<span class="wc-mgmt-meter" aria-hidden="true"><i style="width:${total?Math.min(100,Math.round(value*100/total)):0}%"></i></span>`;
+    }
+
+    function overviewTeamPanels(groups,summary){
+      const rows=groups.map(g=>{
+        const should=g.people.filter(p=>p.required).length;
+        const submitted=g.people.filter(p=>p.required&&['已提交','迟交'].includes(p.reportStatus)).length;
+        const overdue=g.tasks.filter(t=>t.overdue).length,review=g.tasks.filter(t=>t.state==='待验收').length;
+        return `<tr><th scope="row">${esc(g.name)}</th><td><div class="wc-mgmt-report-cell">
+          ${link(submitted+' / '+should,'overviewSubmitted',g.id)}${overviewMeter(submitted,should)}</div></td>
+          <td class="wc-mgmt-red">${overdue?link(String(overdue),'overviewGroupOverdue',g.id):0}</td>
+          <td class="wc-mgmt-amber">${review?link(String(review),'overviewGroupReview',g.id):0}</td></tr>`;
+      }).join('');
+      const groupTable=rows?`<div class="wc-mgmt-table-wrap"><table><thead><tr><th scope="col">组别</th>
+        <th scope="col">日报已交 / 应交</th><th scope="col">逾期任务</th><th scope="col">待验收</th></tr></thead><tbody>${rows}</tbody></table></div>`:empty('当前范围暂无小组');
+      const total=data.people.length;
+      const active=groups.reduce((sum,g)=>sum+g.people.length,0);
+      const roster=active<total?[...groups,{name:'其他人员',people:{length:total-active}}]:groups;
+      const distribution=`<ul class="wc-mgmt-distribution">${roster.map(g=>
+        `<li><span>${esc(g.name)}</span>${overviewMeter(g.people.length,total)}<b>${g.people.length} 人</b></li>`).join('')}</ul>`;
+      const statusLabel=overviewReportOverdue()?'逾期未交':'待提交';
+      const footer=summary?`<p class="wc-mgmt-team-note"><b>${esc(data.settings.deadline)} 日报截止</b> · ${data.counts.missing} 人${statusLabel}</p>`:'';
+      return `<div class="wc-mgmt-teams">${summary?compactCard('按组跟进',groupTable+footer,'','wc-mgmt-group') : ''}
+        ${compactCard('人员分布',distribution,`<div class="wc-mgmt-tools"><span>在职 ${total} 人</span>${compactLink('查看全部','distribution')}</div>`,'wc-mgmt-people')}</div>`;
+    }
+
+    function overviewDue(groups){
+      const workday=value=>value?.endsWith('Z')?new Date(Date.parse(value)+28800000).toISOString().slice(0,10):value?.slice(0,10);
+      const rows=groups.map(g=>{
+        const due=g.tasks.filter(task=>task.status!=='已取消'&&workday(task.due_at)===data.to);
+        const done=due.filter(task=>task.state==='已完成'&&task.completed_at&&workday(task.completed_at)<=data.to).length;
+        return `<li><span>${esc(g.name)}</span>${due.length?`${overviewMeter(done,due.length)}<b>${done} / ${due.length}</b>`:'<small>当日无到期任务</small>'}</li>`;
+      });
+      return compactCard('团队到期完成',rows.length?`<ul class="wc-mgmt-distribution wc-mgmt-due">${rows.join('')}</ul>`:empty('当日无到期任务'),
+        compactLink('查看全部','teams'),'wc-mgmt-deadlines');
     }
     function workDate(){
       return `<div class="wc-overview-date">${esc(data.from===data.to?data.to:data.from+' 至 '+data.to)}</div>`;
@@ -492,24 +584,21 @@
       const selectedBoard=data.options.boards.find(b=>b.id===filters.board)?.name;
       const scope=[selectedBoard,selectedTeam].filter(Boolean).join(' / ');
       const filtered=Object.entries(filters).some(([key,value])=>key!=='from'&&key!=='to'&&value);
-      const scopeLabel=scope||(filtered?'当前筛选范围':data.me.role==='总监'?'全公司':'当前可见范围');
-      return `<div class="wc-dashboard wc-compact-dashboard">
-        ${workIntro('查看待办事项，跟进任务进度和日报提交。',`${workDate()}
-          <div class="wc-compact-scope">当前视角 <strong>${esc(scopeLabel)}</strong>${filtered?link('清除筛选','dashboardScope',''):''}</div>`)}
+      const scopeLabel=scope||(filtered?'当前筛选范围':data.me.role==='总监'?'公司管理':data.me.role==='经理'?data.me.name+'组':'当前可见范围');
+      const groups=overviewGroups();
+      return `<div class="wc-dashboard wc-compact-dashboard wc-management-overview">
         ${navigation}
-        <div class="wc-dash-control-row wc-overview-tools">${toolbar()}
-          <div class="wc-compact-heading-actions">${tools}${statistics&&can('export')?btn('导出 Excel','export'):''}${btn('刷新','refresh')}</div></div>
+        <header class="wc-mgmt-header"><div><h1>工作总览</h1>
+          <div class="wc-mgmt-scope">${esc(scopeLabel)}${filtered?link('清除筛选','dashboardScope',''):''}</div></div>
+          <div class="wc-mgmt-controls">${toolbar()}
+            <div class="wc-mgmt-tools">${tools}${statistics&&can('export')?btn('导出 Excel','export'):''}${btn('刷新','refresh')}</div></div>
+        </header>
         ${summary?dashboardSummary(data.counts):''}
-        <div class="wc-overview-panels">
-          ${execution?`<div class="wc-overview-main-grid">
-            ${statistics?chart():''}
-            ${summary?overviewFollowing(data.counts):''}
-          </div>`:''}
-          <div class="wc-overview-insights">
-            ${compactCard('人员分布',distribution(),`<div class="wc-compact-card-actions">${compactLink('查看全部','distribution')}${dashboardSwitch('distribution','分布维度',[['team','团队'],['board','部门']],distributionMode)}</div>`,'wc-overview-distribution')}
-            ${compactCard('团队到期完成率',compactRankings(),compactLink('查看全部','teams'),'wc-overview-ranking')}
-            ${execution?performanceCards(data.counts,summary,statistics):''}
-          </div>
+        <div class="wc-mgmt-primary${summary?'':' is-single'}">
+          ${summary?overviewFollowing(data.counts,groups):''}${overviewTeamPanels(groups,summary||management)}
+        </div>
+        <div class="wc-mgmt-analysis">
+          ${statistics?chart():''}${overviewDue(groups)}${execution?performanceCards(data.counts,summary,statistics):''}
         </div>
       </div>`;
     }
@@ -618,8 +707,7 @@
     const overviewTrendRows=()=>overviewTrend?.source===data&&overviewTrend.rows?.length?overviewTrend.rows:data.trend||[];
     async function loadOverviewTrend(){
       if(tab!=='overview'||!can('statistics')||data.from!==data.to||!data.trend?.length||overviewTrend?.source===data)return;
-      const since=daysBefore(data.today,6);
-      const to=data.to>=since&&data.to<=data.today?data.today:data.to;
+      const to=data.to;
       const params=new URLSearchParams(Object.entries({...filters,from:daysBefore(to,6),to}).filter(([,value])=>value));
       const active={source:data,rows:null};
       const requestId=request;
@@ -643,14 +731,14 @@
       const rows=overviewTrendRows();
       if(!rows.some(row=>row.date===date))return;
       filters.from=filters.to=date;
-      await reload({chartRows:rows});
+      await reload({focusDate:'.wc-trend-day[aria-pressed="true"]'});
     }
     function chart() {
       const rows=overviewTrendRows();
       const switcher=[['line','折线图'],['bar','柱状图']].map(([mode,label])=>
         btn(label,'chartMode',chartMode===mode?'is-selected':'',`data-mode="${mode}" aria-pressed="${chartMode===mode}"`)).join('');
-      const spanLabel=rows.length===7?(rows.at(-1).date===data.today?'近 7 天':'7 天'):'';
-      const header=`<div class="wc-dash-chart-head"><div class="wc-overview-chart-title"><h2>任务趋势</h2>${spanLabel?`<span>${spanLabel}</span>`:''}</div><div class="wc-dash-chart-tools">
+      const spanLabel=rows.length>1?rows[0].date.slice(5)+' 至 '+rows.at(-1).date.slice(5):'';
+      const header=`<div class="wc-dash-chart-head"><div class="wc-overview-chart-title"><h2>近 7 天任务趋势</h2>${spanLabel?`<span>${spanLabel}</span>`:''}</div><div class="wc-dash-chart-tools">
         <div class="wc-dash-chart-legend"><span><i></i>新增任务</span><span><i class="completed"></i>验收完成</span></div>
         <div class="wc-dash-chart-switch">${switcher}</div></div></div>`;
       const wrap=body=>`<section class="wc-card wc-compact-card wc-overview-chart" data-wc-overview-chart>${header}${body}</section>`;
@@ -679,7 +767,7 @@
         }).join(' ');
         const created=curve('created');
         return `<path class="wc-overview-chart-area" d="${created} L${x(rows.length-1)} 144 H${x(0)} Z"/>
-          <path class="wc-overview-chart-line created" d="${created}"/><path class="wc-overview-chart-line completed" d="${curve('completed')}"/>`;
+          <path pathLength="1" class="wc-overview-chart-line created" d="${created}"/><path pathLength="1" class="wc-overview-chart-line completed" d="${curve('completed')}"/>`;
       };
       const controls=columns?`<div class="wc-trend-days" style="--wc-trend-days:${rows.length}">${rows.map((row,i)=>{
         const label=esc(description(row));
@@ -801,7 +889,27 @@
       </div>`;
     }
     function name(id){return data.options.people.find(p=>p.id===String(id))?.name||data.options.assignees.find(p=>p.id===String(id))?.name||String(id||'—');}
+    function animateOverviewMetrics(previous){
+      if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+      root.querySelectorAll('.wc-mgmt-kpis strong').forEach((metric,index)=>{
+        const label=metric.firstChild;
+        if(label?.nodeType!==Node.TEXT_NODE)return;
+        const end=Number(label.data),start=previous[index]??0;
+        if(!Number.isFinite(end)||end===start)return;
+        label.data=start;
+        let began;
+        function advance(now){
+          if(!metric.isConnected)return;
+          began??=now;
+          const progress=Math.min(1,(now-began)/310);
+          label.data=Math.round(start+(end-start)*(1-(1-progress)**3));
+          if(progress<1)requestAnimationFrame(advance);
+        }
+        requestAnimationFrame(advance);
+      });
+    }
     function paint({keepDialog=false}={}){
+      const previousMetrics=Array.from(root.querySelectorAll('.wc-mgmt-kpis strong'),el=>Number(el.firstChild?.data)||0);
       const tabs=(data.tabs||[])
         .filter(t=>!hiddenTabs.has(t.tab)&&(t.tab==='settings'?data.canManage||data.canManageProductProofTemplates:can(t.id.slice(5)))&&(!isAssistant()||t.tab!=='acceptance'))
         .map(t=>t.tab==='acceptance'?['tasks','任务管理']:t.tab==='tasks'&&isAssistant()?['tasks','我的任务']:[t.tab,t.name])
@@ -844,6 +952,7 @@
       }).catch(error=>{if(summaryHost.isConnected)summaryHost.textContent=error.message;});
       applyPermissions();
       paintTabBadges();
+      if(tab==='overview')animateOverviewMetrics(previousMetrics);
       void loadOverviewTrend();
     }
     function fileInput(label='其他附件（与正文图片合计最多 3 个、3 MB）'){return `<label class="wc-field full"><span>${label}</span><input type="file" name="files" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.txt,.csv,.xls,.xlsx,.doc,.docx,.ppt,.pptx,.zip"><small class="wc-small">任务说明、验收要求中可直接粘贴图片；这里添加其他附件。</small><div data-file-previews></div></label>`;}
@@ -1287,27 +1396,46 @@
       e.target.parentElement.hidden=true;
       preview.querySelector('[data-task-image-fallback]').hidden=false;
     },{capture:true,signal:abort.signal});
-    root.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el||!root.contains(el))return;const action=el.dataset.action,id=el.dataset.id;if(!actionAllowed(action,id,el.dataset.kind)){notify('组织中心未授予此操作权限',true);return;}if(action==='previewComposer'){window.XmWorkRich.preview(dialog||root,el.dataset.src,'图片');return;}if(action==='close'){closeDialog();return;}if(action==='refresh'){await reload();return;}if(action==='chartMode'){
+    root.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el||!root.contains(el))return;const action=el.dataset.action,id=el.dataset.id;if(!actionAllowed(action,id,el.dataset.kind)){notify('组织中心未授予此操作权限',true);return;}if(action==='previewComposer'){window.XmWorkRich.preview(dialog||root,el.dataset.src,'图片');return;}if(action==='close'){dismissDialog();return;}if(action==='refresh'){await reload();return;}if(action==='chartMode'){
         if(!can('statistics'))return;
         chartMode=el.dataset.mode==='line'?'line':'bar';paint();
         root.querySelector('[data-action="chartMode"][aria-pressed="true"]')?.focus({preventScroll:true});
         return;
       }
       if(action==='dashboardDetail'){dashboardDetail(id);return;}
+      if(action==='overviewSubmitted'||action==='overviewMissing'){
+        overviewDailyDetail(action==='overviewMissing'?'missing':'submitted',id||'');return;
+      }
+      if(action==='overviewGroupOverdue'||action==='overviewGroupReview'){
+        const group=overviewGroups().find(entry=>entry.id===id);
+        if(!group)return;
+        const review=action==='overviewGroupReview';
+        const rows=overviewTaskRows(group.tasks,review?'review':'overdue');
+        const title=group.name+' · '+(review?'待验收':'逾期任务');
+        modal(title,rows.length?`<ul class="wc-mgmt-task-list">${rows.join('')}</ul>`:empty('当前暂无记录'));
+        dialog.setAttribute('aria-label',title);
+        return;
+      }
       if(action==='dailyHistory'){dailyHistory(id,dialog?._dailyHistoryRange);return;}
       if(action==='dailyHistoryView'){const range=dialog?._dailyHistoryRange;if(range)dailyDetail(id,range);return;}
       if(action==='chartDate'){await selectOverviewDay(id);return;}
       if(action==='dashboardSwitch'){
         if(el.dataset.kind==='daily-detail'){
-          if(!can('overview'))return;
-          overviewDailyDetail(id==='missing'?'missing':'submitted');
+          if(!can('overview')&&!canOpenManagement())return;
+          overviewDailyDetail(id==='missing'?'missing':'submitted',dialog?._overviewGroup||'');
           dialog?.querySelector('[data-kind="daily-detail"][aria-pressed="true"]')?.focus({preventScroll:true});
           return;
         }
-        if(el.dataset.kind==='distribution')distributionMode=id==='board'?'board':'team';
-        else dailyMode=id==='missing'?'missing':'submitted';
-        paint();
-        root.querySelector('[data-action="dashboardSwitch"][data-kind="'+el.dataset.kind+'"][aria-pressed="true"]')?.focus({preventScroll:true});
+        if(el.dataset.kind==='distribution'){
+          distributionMode=id==='board'?'board':'team';
+          dashboardDetail('distribution');
+          dialog?.querySelector('[data-kind="distribution"][aria-pressed="true"]')?.focus({preventScroll:true});
+        }else if(el.dataset.kind==='overview-follow'&&can('overview')){
+          overviewFollow=id;
+          const section=el.closest('.wc-mgmt-follow');
+          section.outerHTML=overviewFollowing(data.counts,overviewGroups());
+          root.querySelector('[data-kind="overview-follow"][aria-pressed="true"]')?.focus({preventScroll:true});
+        }
         return;
       }
       if(action==='settingsSection'){
@@ -1369,6 +1497,12 @@
       }
       if(['today','yesterday','week'].includes(action)){
         const end=data.today;
+        if(tab==='overview'){
+          filters.from=filters.to=action==='yesterday'?daysBefore(end,1):end;
+          overviewFollow='all';
+          await reload({focusDate:'[data-action="'+action+'"]'});
+          return;
+        }
         filters.to=action==='yesterday'?daysBefore(end,1):end;
         filters.from=action==='week'?daysBefore(end,6):filters.to;
         page=1;
@@ -1408,8 +1542,17 @@
         return;
       }
       if(e.target.matches('[data-wc-trend-select]')){await selectOverviewDay(e.target.value);return;}
+      if(e.target.matches('[data-overview-date]')){
+        if(!e.target.validity.valid){e.target.value=data.to;return;}
+        if(e.target.value!==data.to){
+          filters.from=filters.to=e.target.value;
+          overviewFollow='all';
+          await reload({focusDate:'[data-overview-date]'});
+        }
+        return;
+      }
       if(!e.target.matches('[data-quick-range]')||!e.target.value)return;const end=data.today,value=e.target.value;let from=end,to=end;if(value==='yesterday')from=to=daysBefore(end,1);if(value==='30days')from=new Date(Date.parse(end)-29*86400000).toISOString().slice(0,10);if(value==='month')from=end.slice(0,8)+'01';if(value==='lastmonth'){to=new Date(Date.parse(end.slice(0,8)+'01')-86400000).toISOString().slice(0,10);from=to.slice(0,8)+'01';}filters.from=from;filters.to=to;page=1;await reload();},{signal:abort.signal});
-    root.addEventListener('submit',async e=>{const form=e.target.closest('[data-form]');if(!form)return;e.preventDefault();const kind=form.dataset.form,fd=new FormData(form),values=Object.fromEntries(fd),submitter=e.submitter;if(kind==='filter'){for(const key of Object.keys(filters))if(fd.has(key))filters[key]=values[key];page=1;await reload();return;}if(kind==='search'){search=values.search;page=1;paint();return;}const buttons=[...form.querySelectorAll('button[type=submit]')];if(kind==='reportTemplates'){const picker=root.querySelector('[name=diarySettingsTeam]');if(picker)buttons.push(picker);}buttons.forEach(b=>b.disabled=true);const error=form.querySelector('[data-form-error]');if(error)error.innerHTML='';try{let path,body,method='POST';if(kind==='publish'){path='tasks/publish';body={...values,id:form.dataset.key,parent_id:form.dataset.parent,collaborators:fd.getAll('collaborators')};delete body.files;}if(kind==='taskAction'){path='tasks/action';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision),action:form.dataset.kind,blocked:values.blocked==='true',links:String(values.links||'').split('\n').map(s=>s.trim()).filter(Boolean)};delete body.files;}if(kind==='daily'){path='center/daily';body={date:form.dataset.date,revision:Number(form.dataset.revision),submit:submitter?.value==='submit',notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]))};if(form._shopDiary)body.shopDiary=form._shopDiary.collect();}if(kind==='work'){path='center/work';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(kind==='issue'){path='center/issue';body={...values,taskId:form.dataset.task,escalated:values.escalated==='true'};}if(kind==='resolveIssue'){path='center/issue';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(['policy','reportTemplates','reminders'].includes(kind)){path='center/settings';method='PUT';body={revision:data.settings.revision||0};if(kind==='reminders')Object.assign(body,{taskReminders:values.taskReminders==='true',dailyReminders:values.dailyReminders==='true',dueSoonMinutes:Number(values.dueSoonMinutes),repeatReminderAt:values.repeatReminderAt,reason:'调整自动钉钉提醒'});if(kind==='policy')Object.assign(body,{deadline:values.deadline,reviewHours:Number(values.reviewHours),staleHours:Number(values.staleHours),allowLate:values.allowLate==='true',reportRoles:fd.getAll('reportRoles'),weekdays:fd.getAll('weekdays').map(Number),restDays:values.restDays.split(/[,，\s]+/).filter(Boolean)});if(kind==='reportTemplates'){body.revision=Number(form.dataset.templateRevision);body.sourceScope=form.dataset.templateSource;body.diaryTeamId=form.dataset.diaryTeamId;body.reportFields=Object.fromEntries(Object.entries(values).map(([k,v])=>[k.replace('fields_',''),v.split('\n').map(s=>s.trim()).filter(Boolean)]));}}
+    root.addEventListener('submit',async e=>{const form=e.target.closest('[data-form]');if(!form)return;e.preventDefault();const kind=form.dataset.form,fd=new FormData(form),values=Object.fromEntries(fd),submitter=e.submitter;if(kind==='filter'){for(const key of Object.keys(filters))if(fd.has(key))filters[key]=values[key];if(tab==='overview'){filters.to=filters.from;overviewFollow='all';}page=1;await reload();return;}if(kind==='search'){search=values.search;page=1;paint();return;}const buttons=[...form.querySelectorAll('button[type=submit]')];if(kind==='reportTemplates'){const picker=root.querySelector('[name=diarySettingsTeam]');if(picker)buttons.push(picker);}buttons.forEach(b=>b.disabled=true);const error=form.querySelector('[data-form-error]');if(error)error.innerHTML='';try{let path,body,method='POST';if(kind==='publish'){path='tasks/publish';body={...values,id:form.dataset.key,parent_id:form.dataset.parent,collaborators:fd.getAll('collaborators')};delete body.files;}if(kind==='taskAction'){path='tasks/action';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision),action:form.dataset.kind,blocked:values.blocked==='true',links:String(values.links||'').split('\n').map(s=>s.trim()).filter(Boolean)};delete body.files;}if(kind==='daily'){path='center/daily';body={date:form.dataset.date,revision:Number(form.dataset.revision),submit:submitter?.value==='submit',notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]))};if(form._shopDiary)body.shopDiary=form._shopDiary.collect();}if(kind==='work'){path='center/work';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(kind==='issue'){path='center/issue';body={...values,taskId:form.dataset.task,escalated:values.escalated==='true'};}if(kind==='resolveIssue'){path='center/issue';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(['policy','reportTemplates','reminders'].includes(kind)){path='center/settings';method='PUT';body={revision:data.settings.revision||0};if(kind==='reminders')Object.assign(body,{taskReminders:values.taskReminders==='true',dailyReminders:values.dailyReminders==='true',dueSoonMinutes:Number(values.dueSoonMinutes),repeatReminderAt:values.repeatReminderAt,reason:'调整自动钉钉提醒'});if(kind==='policy')Object.assign(body,{deadline:values.deadline,reviewHours:Number(values.reviewHours),staleHours:Number(values.staleHours),allowLate:values.allowLate==='true',reportRoles:fd.getAll('reportRoles'),weekdays:fd.getAll('weekdays').map(Number),restDays:values.restDays.split(/[,，\s]+/).filter(Boolean)});if(kind==='reportTemplates'){body.revision=Number(form.dataset.templateRevision);body.sourceScope=form.dataset.templateSource;body.diaryTeamId=form.dataset.diaryTeamId;body.reportFields=Object.fromEntries(Object.entries(values).map(([k,v])=>[k.replace('fields_',''),v.split('\n').map(s=>s.trim()).filter(Boolean)]));}}
       if(kind==='daily'&&form._wtDailyComposerPayload){
         const progress=form.querySelector('[data-daily-upload-progress]');
         const inputs=form.querySelectorAll('textarea:not([readonly])');

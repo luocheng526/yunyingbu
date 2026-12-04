@@ -1005,8 +1005,8 @@
   );
  }
 
- function withReportingGroups(summary, viewer, people) {
-  if (!viewer || !["总监", "经理"].includes(viewer.role)) return summary;
+ function reportingGroups(viewer, people, reports = []) {
+  if (!viewer || !["总监", "经理"].includes(viewer.role)) return null;
   var director = viewer.role === "总监";
   var groups = people.filter(function (person) {
    return person.parentId === viewer.id && (director ? person.role === "经理" :
@@ -1020,15 +1020,21 @@
    while (leader && leader.id !== viewer.id && !groupIds.has(leader.id)) leader = byId.get(leader.parentId);
    if (leader && (groupIds.has(leader.id) || !director)) personGroups.set(person.id, leader.id);
   });
-  var rows = summary.rows.map(function (row) {
-   return Object.assign({}, row, { reportingGroupId: personGroups.get(String(row.personId)) });
-  });
   if (!director && (people.some(function (person) {
    return person.id !== viewer.id && personGroups.get(person.id) === viewer.id;
-  }) || rows.some(function (row) { return row.reportingGroupId === viewer.id; }))) {
+  }) || reports.some(function (row) { return personGroups.get(String(row.personId)) === viewer.id; }))) {
    groups.push({ id: viewer.id, name: viewer.name + "直属组" });
   }
-  return Object.assign({}, summary, { rows: rows, reportingGroups: groups });
+  return { groups: groups, personGroups: personGroups };
+ }
+
+ function withReportingGroups(summary, viewer, people) {
+  var organization = reportingGroups(viewer, people, summary.rows);
+  if (!organization) return summary;
+  var rows = summary.rows.map(function (row) {
+   return Object.assign({}, row, { reportingGroupId: organization.personGroups.get(String(row.personId)) });
+  });
+  return Object.assign({}, summary, { rows: rows, reportingGroups: organization.groups });
  }
 
  function groupSummary(rows, key, groups = []) {
@@ -3233,6 +3239,7 @@
    });
   },
   dailyShopReport: dailyShopReport,
+  reportingGroups: reportingGroups,
   mountSummary: function (root, summary, sku, viewer, people = [], viewDaily) {
    root._summaryTeams = new Map(people.map(function (person) { return [person.id, person.teamName]; }));
    state.summary = withReportingGroups(summary, viewer, people);
@@ -3313,7 +3320,7 @@
   permissionVersion: 'catalog-2',
   mount: function(root) {
     var stopped=false, cleanup=null;
-    var cssPath='/shared/modules/work-center.css?v=report-count-people';
+    var cssPath='/shared/modules/work-center.css?v=management-overview';
     var css=document.getElementById('work-center-css');
     if (!css) {
       css=document.createElement('link');css.id='work-center-css';css.rel='stylesheet';css.href=cssPath;document.head.appendChild(css);
@@ -3329,7 +3336,7 @@
     if(window.XmWorkCenter?.permissionVersion==='catalog-2')run();
     else {
       root.innerHTML='<div style="padding:32px">正在打开工作中心…</div>';
-      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=submitter-daily-detail';script.onload=run;
+      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=management-overview';script.onload=run;
       script.onerror=function(){if(!stopped)root.innerHTML='<div style="padding:32px">工作中心加载失败，请刷新页面重试。</div>';};
       document.head.appendChild(script);
     }
