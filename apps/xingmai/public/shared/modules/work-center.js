@@ -840,7 +840,7 @@
       });
       const summaryHost=root.querySelector('[data-work-summary]');
       if(summaryHost&&data.shopDiarySummary)window.XmWorkLegacy.loadShopDiaryUi().then(()=>{
-        if(summaryHost.isConnected)window.XmWorkLegacy.mountSummary(summaryHost,data.shopDiarySummary,filters.sku,data.me,data.options.people);
+        if(summaryHost.isConnected)window.XmWorkLegacy.mountSummary(summaryHost,data.shopDiarySummary,filters.sku,data.me,data.options.people,openSummaryDaily);
       }).catch(error=>{if(summaryHost.isConnected)summaryHost.textContent=error.message;});
       applyPermissions();
       paintTabBadges();
@@ -1047,25 +1047,60 @@
     function dailyDetail(id, historySearch) {
       const daily=historySearch?dialog?._dailyHistoryRows?.find(row=>row.id===id):
         data.dailies.find(row=>row.id===id)||dailyCache.get(id);
-      if(!daily)return;
+      if(daily)showDailyDetail(daily,historySearch);
+    }
+
+    function showDailyDetail(daily, historySearch, shopOnly=false) {
       function report(version,shops='',actions='') {
         const notes=Object.entries(version.notes||{}).filter(([label,text])=>
           String(text||'').trim()||version.composerImages?.some(image=>image.field===label));
         const tasks=version.snapshot?.tasks||[],work=version.snapshot?.work||[];
-        return `<div class="wc-daily-detail-meta"><strong>${esc(version.personName)}</strong><time datetime="${esc(version.date)}">${esc(version.date)}</time><span>${esc(version.teamName)}</span><span>版本 ${esc(version.revision||daily.revision)}</span>${actions}</div>
+        const revision=version.revision||daily.revision;
+        return `<div class="wc-daily-detail-meta"><strong>${esc(version.personName)}</strong><time datetime="${esc(version.date)}">${esc(version.date)}</time>${version.teamName?`<span>${esc(version.teamName)}</span>`:''}${revision?`<span>版本 ${esc(revision)}</span>`:''}${actions}</div>
           ${shops}
           ${notes.map(([label,text])=>`<h3>${esc(label)}</h3><p class="wc-text">${esc(text)}</p>${imageCards(version.composerImages,daily.id,label)}`).join('')}
           ${tasks.length?table(['关联任务','提交时状态','进度'],tasks.map(t=>[link(t.title,'task',t.id),status(t.status),t.progress+'%'])):''}
           ${teamSnapshot(version.snapshot?.team)}${work.length?card('自主工作快照',workTable(work)):''}
-          ${!notes.length&&!tasks.length&&!work.length&&!version.snapshot?.team?'<p class="wc-muted">本版没有填写工作补充或关联任务。</p>':''}`;
+          ${!shopOnly&&!notes.length&&!tasks.length&&!work.length&&!version.snapshot?.team?'<p class="wc-muted">本版没有填写工作补充或关联任务。</p>':''}`;
       }
-      const shops=daily.submittedAt&&can('reports')?'<section data-daily-shops aria-live="polite">正在读取店铺日报…</section>':'';
+      const shops=(shopOnly||daily.submittedAt)&&can('reports')?'<section data-daily-shops aria-live="polite">正在读取店铺日报…</section>':'';
       const history=(daily.history||[]).slice().reverse();
       const historyLink=can('reports')?`<span class="wc-daily-detail-nav">${link(historySearch?'返回历史日报':'查看历史日报','dailyHistory',daily.personId)}</span>`:'';
       modal('工作日报',report(daily,shops,historyLink)+(history.length?`<details><summary>当天修改版本（${history.length}）</summary>${history.map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));
       dialog.classList.add('wc-daily-detail');
+      dialog.setAttribute('aria-label','工作日报');
       dialog._dailyHistoryRange=historySearch;
       if(shops)loadDailyShops(dialog.querySelector('[data-daily-shops]'),daily);
+    }
+
+    function openSummaryDaily(person) {
+      if(!can('reports'))return;
+      const dates=[...new Set(person.rows.map(row=>row.day))].sort((a,b)=>b.localeCompare(a));
+      if(dates.length===1){void openDate(dates[0]);return;}
+      modal(person.name+' · 日报日期',table(['工作日期','操作'],dates.map(date=>[
+        esc(date),`<button type="button" class="wc-link" data-summary-daily-date="${esc(date)}">查看日报</button>`
+      ])));
+      dialog.setAttribute('aria-label',person.name+' · 日报日期');
+      dialog.addEventListener('click',event=>{
+        const date=event.target.closest('[data-summary-daily-date]')?.dataset.summaryDailyDate;
+        if(date)void openDate(date);
+      });
+
+      async function openDate(date) {
+        modal('工作日报','<p class="wc-muted" role="status">正在读取日报…</p>');
+        const loading=dialog;
+        loading.setAttribute('aria-label','工作日报');
+        try {
+          const params=new URLSearchParams({view:'reports',detail:'1',from:date,to:date,person:person.id});
+          const result=await api('center?'+params);
+          if(!loading.isConnected||!loading.open)return;
+          const daily=result.dailies.find(row=>String(row.personId)===person.id&&row.date===date&&row.submittedAt);
+          if(daily)showDailyDetail(daily);
+          else showDailyDetail({personId:person.id,personName:person.name,date},undefined,true);
+        }catch(error){
+          if(loading.isConnected&&loading.open)loading.querySelector('[role=status]').textContent=error.message;
+        }
+      }
     }
 
     function dailyHistory(person='', range={}) {

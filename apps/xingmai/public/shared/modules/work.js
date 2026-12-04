@@ -1128,15 +1128,19 @@
    sections + '</tr><tr role="row">' + header + '</tr></thead><tbody role="rowgroup">' + body + "</tbody></table></div>");
  }
 
- function openSummarySubmitters(root, trigger) {
+ function openSummarySubmitters(root, trigger, viewDaily) {
   var { group, groupId, summarySubmitters } = trigger.dataset;
   var rows = summaryRows().filter(function (row) { return String(row[group]) === groupId; });
   var people = groupSummary(rows, "personId").sort(function (a, b) { return a.name.localeCompare(b.name, "zh"); });
   var list = people.map(function (person) {
    var team = root._summaryTeams?.get(person.id);
-   return '<li><div class="work-summary-submitter"><span class="wc-avatar" aria-hidden="true">' +
+   var row = viewDaily ? '<button type="button" data-submitters-person="' + esc(person.id) +
+    '" aria-haspopup="dialog" aria-label="' + esc('查看' + person.name + '的日报') + '">' :
+    '<div class="work-summary-submitter">';
+   return '<li>' + row + '<span class="wc-avatar" aria-hidden="true">' +
     esc(person.name.slice(-2)) + '</span><span><strong>' + esc(person.name) + '</strong>' +
-    (team ? '<small>' + esc(team) + '</small>' : '') + '</span>' + uiBadge("已提交", "success") + '</div></li>';
+    (team ? '<small>' + esc(team) + '</small>' : '') + '</span>' + uiBadge("已提交", "success") +
+    (viewDaily ? '</button>' : '</div>') + '</li>';
   }).join("");
   var dialog = document.createElement("dialog");
   dialog.className = "wc-dialog work-summary-submitters";
@@ -1147,6 +1151,12 @@
    '<div class="wc-dialog-body"><ul class="wc-compact-list" tabindex="0" aria-label="已提交人员">' + list +
    '</ul><p class="wc-small work-summary-submitters-total">共 ' + people.length + ' 人</p></div>';
   dialog.querySelector("[data-submitters-close]").addEventListener("click", function () { dialog.close(); });
+  if (viewDaily) dialog.addEventListener("click", function (event) {
+   var button = event.target.closest("[data-submitters-person]");
+   if (!button) return;
+   var person = people.find(function (entry) { return entry.id === button.dataset.submittersPerson; });
+   if (person) viewDaily(person);
+  });
   dialog.addEventListener("close", function () {
    dialog.remove();
    trigger.focus({ preventScroll: true });
@@ -2352,7 +2362,7 @@
   }
  }
 
- function bind(root) {
+ function bind(root, viewDaily) {
   var pasteUploads = new Map();
 
   root.addEventListener("keydown", function (event) {
@@ -2572,7 +2582,7 @@
    }
    var summarySubmitters = event.target.closest("[data-summary-submitters]");
    if (summarySubmitters) {
-    openSummarySubmitters(root, summarySubmitters);
+    openSummarySubmitters(root, summarySubmitters, viewDaily);
     return;
    }
    var summaryMetric = event.target.closest("[data-summary-metric]");
@@ -3223,14 +3233,14 @@
    });
   },
   dailyShopReport: dailyShopReport,
-  mountSummary: function (root, summary, sku, viewer, people = []) {
+  mountSummary: function (root, summary, sku, viewer, people = [], viewDaily) {
    root._summaryTeams = new Map(people.map(function (person) { return [person.id, person.teamName]; }));
    state.summary = withReportingGroups(summary, viewer, people);
    state.summaryDialog = null;
    state.summaryPerson = "";
    state.summaryShop = "";
    state.summarySpu = sku;
-   bind(root);
+   bind(root, viewDaily);
    paint(root);
   },
   mountShopDiary: function (root, pack, date) {
@@ -3319,7 +3329,7 @@
     if(window.XmWorkCenter?.permissionVersion==='catalog-2')run();
     else {
       root.innerHTML='<div style="padding:32px">正在打开工作中心…</div>';
-      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=report-group-summary';script.onload=run;
+      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=submitter-daily-detail';script.onload=run;
       script.onerror=function(){if(!stopped)root.innerHTML='<div style="padding:32px">工作中心加载失败，请刷新页面重试。</div>';};
       document.head.appendChild(script);
     }
