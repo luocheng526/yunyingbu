@@ -587,12 +587,12 @@
       const scopeLabel=scope||(filtered?'当前筛选范围':data.me.role==='总监'?'公司管理':data.me.role==='经理'?data.me.name+'组':'当前可见范围');
       const groups=overviewGroups();
       return `<div class="wc-dashboard wc-compact-dashboard wc-management-overview">
+        ${workIntro('查看待办事项，跟进任务进度和日报提交。',`${workDate()}
+          <div class="wc-compact-scope">当前视角 <strong>${esc(scopeLabel)}</strong>${filtered?link('清除筛选','dashboardScope',''):''}</div>`)}
         ${navigation}
-        <header class="wc-mgmt-header"><div><h1>工作总览</h1>
-          <div class="wc-mgmt-scope">${esc(scopeLabel)}${filtered?link('清除筛选','dashboardScope',''):''}</div></div>
-          <div class="wc-mgmt-controls">${toolbar()}
-            <div class="wc-mgmt-tools">${tools}${statistics&&can('export')?btn('导出 Excel','export'):''}${btn('刷新','refresh')}</div></div>
-        </header>
+        <div class="wc-mgmt-controls">${toolbar()}
+          <div class="wc-mgmt-tools">${tools}${statistics&&can('export')?btn('导出 Excel','export'):''}${btn('刷新','refresh')}</div>
+        </div>
         ${summary?dashboardSummary(data.counts):''}
         <div class="wc-mgmt-primary${summary?'':' is-single'}">
           ${summary?overviewFollowing(data.counts,groups):''}${overviewTeamPanels(groups,summary||management)}

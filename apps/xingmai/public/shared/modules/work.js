@@ -3320,7 +3320,7 @@
   permissionVersion: 'catalog-2',
   mount: function(root) {
     var stopped=false, cleanup=null;
-    var cssPath='/shared/modules/work-center.css?v=management-overview';
+    var cssPath='/shared/modules/work-center.css?v=management-banner';
     var css=document.getElementById('work-center-css');
     if (!css) {
       css=document.createElement('link');css.id='work-center-css';css.rel='stylesheet';css.href=cssPath;document.head.appendChild(css);
@@ -3336,7 +3336,7 @@
     if(window.XmWorkCenter?.permissionVersion==='catalog-2')run();
     else {
       root.innerHTML='<div style="padding:32px">正在打开工作中心…</div>';
-      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=management-overview';script.onload=run;
+      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=management-banner';script.onload=run;
       script.onerror=function(){if(!stopped)root.innerHTML='<div style="padding:32px">工作中心加载失败，请刷新页面重试。</div>';};
       document.head.appendChild(script);
     }
