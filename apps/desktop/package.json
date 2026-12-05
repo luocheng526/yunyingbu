@@ -1,6 +1,6 @@
 {
   "name": "zhenxuan-future-desktop",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "甄选未来员工桌面应用，使用真实系统毛玻璃窗口",
   "author": "甄选未来",
@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "electron .",
     "test": "node --test test/*.test.cjs",
-    "pack:win": "electron-builder --win portable --x64",
+    "pack:win": "electron-builder --win portable nsis --x64",
     "pack:mac": "electron-builder --mac zip --universal"
   },
   "devDependencies": {
@@ -18,10 +18,31 @@
   "build": {
     "appId": "cn.xingmai.zhenxuan.desktop",
     "productName": "甄选未来",
-    "directories": { "output": "dist" },
-    "files": ["*.cjs", "renderer/**/*", "assets/**/*", "package.json"],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "*.cjs",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
     "artifactName": "ZhenxuanFuture-${version}-${os}-${arch}.${ext}",
-    "win": { "target": "portable", "executableName": "ZhenxuanFuture", "icon": "assets/icon.ico" },
-    "mac": { "target": "zip", "icon": "assets/icon.icns", "category": "public.app-category.business", "hardenedRuntime": true }
+    "win": {
+      "target": "portable",
+      "executableName": "ZhenxuanFuture",
+      "icon": "assets/icon.ico"
+    },
+    "mac": {
+      "target": "zip",
+      "icon": "assets/icon.icns",
+      "category": "public.app-category.business",
+      "hardenedRuntime": true
+    },
+    "nsis": {
+      "artifactName": "ZhenxuanFuture-Setup-${version}-win-${arch}.${ext}",
+      "oneClick": true,
+      "perMachine": false
+    }
   }
 }

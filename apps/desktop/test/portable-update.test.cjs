@@ -46,3 +46,31 @@ test('Windows replacement handles Chinese/quoted paths, waits for exit, and rest
     await fs.rm(config.report,{force:true});
   }
 });
+
+test('Windows installed updates wait for the app to exit, run the verified installer, and relaunch', {
+  skip: process.platform !== 'win32', timeout: 45000,
+}, async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'xm-installed-update-'));
+  t.after(async () => {
+    assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  });
+  const target = path.join(directory, 'App.exe'), cacheDir = path.join(directory, 'cache');
+  await fs.mkdir(cacheDir);
+  const staged = path.join(cacheDir, 'Setup.exe');
+  await compile(target, 'app-restarted');
+  await compile(staged, 'installer-started');
+  const bytes = await fs.readFile(staged);
+  const update = { version:'0.2.7', size:bytes.length, sha256:createHash('sha256').update(bytes).digest('hex') };
+  const parent = spawn(process.execPath, ['-e','setTimeout(()=>{},2500)'], { windowsHide:true, stdio:'ignore' });
+  const start = Date.now();
+  const { config } = await startReplacement({ target, staged, update, cacheDir, installer:true, pid:parent.pid });
+  const marker = path.join(directory, 'app-restarted');
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try { await fs.access(marker); break; } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+  }
+  assert.ok(Date.now() - start >= 2000);
+  assert.equal((JSON.parse(await fs.readFile(config.report, 'utf8'))).status, 'installed');
+  assert.equal(await fs.readFile(path.join(cacheDir, 'installer-started'), 'utf8'), 'started');
+  assert.equal(await fs.readFile(marker, 'utf8'), 'started');
+});

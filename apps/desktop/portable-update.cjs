@@ -38,6 +38,20 @@ try {
   if ([IO.Path]::GetDirectoryName($incoming) -ne $targetDir -or [IO.Path]::GetDirectoryName($backup) -ne $targetDir) { throw 'Replacement path outside target directory' }
   if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or (Test-Path -LiteralPath $incoming) -or (Test-Path -LiteralPath $backup)) { throw 'Invalid replacement files' }
   Verify-Package $staged
+  if ($cfg.installer) {
+    [IO.File]::WriteAllText($cfg.ready, 'ready')
+    $parent = Get-Process -Id $cfg.pid -ErrorAction SilentlyContinue
+    if ($parent) { Wait-Process -Id $cfg.pid -Timeout 120 -ErrorAction Stop }
+    $parentExited = $true
+    Verify-Package $staged
+    $installer = Start-Process -FilePath $staged -ArgumentList @('/S', '--updated') -WindowStyle Hidden -PassThru
+    $installer.WaitForExit()
+    if ($installer.ExitCode -ne 0) { throw ('Installer error ' + $installer.ExitCode) }
+    Write-Result 'installed' ''
+    Start-Process -FilePath $target -WorkingDirectory $targetDir
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    exit
+  }
   Copy-Item -LiteralPath $staged -Destination $incoming
   Verify-Package $incoming
   [IO.File]::WriteAllText($cfg.ready, 'ready')
@@ -70,13 +84,13 @@ try {
 `;
 }
 
-function makeReplacementConfig({target,staged,update,cacheDir,pid=process.pid}) {
+function makeReplacementConfig({target,staged,update,cacheDir,installer=false,pid=process.pid}) {
   if (!path.isAbsolute(target) || !path.isAbsolute(staged) || path.extname(target).toLowerCase() !== '.exe') throw new Error('无法确定免安装 App 的原文件位置');
   const cache = path.resolve(cacheDir), relative = path.relative(cache,path.resolve(staged));
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('更新包路径无效');
   target = path.resolve(target); staged = path.resolve(staged);
   const id = randomUUID();
-  return {target,staged,pid,cacheDir:cache,version:update.version,size:update.size,sha256:update.sha256,
+  return {target,staged,pid,installer,cacheDir:cache,version:update.version,size:update.size,sha256:update.sha256,
     incoming:target+'.incoming-'+id,backup:target+'.previous-'+id,
     ready:path.join(path.dirname(staged),'helper-ready-'+id),report:path.join(cache,'last-result.json')};
 }

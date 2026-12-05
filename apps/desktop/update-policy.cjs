@@ -13,16 +13,16 @@ function newerVersion(next, current) {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return false;
 }
-function validateManifest(manifest) {
+function validateManifest(manifest, { installer = false } = {}) {
   if (!manifest || manifest.schema !== 1) throw new Error('更新信息格式无效');
   versionParts(manifest.version);
-  const artifact = manifest.platforms?.['win32-x64'];
-  const expected = DOWNLOAD_ROOT + `desktop-v${manifest.version}/ZhenxuanFuture-${manifest.version}-win-x64.exe`;
+  const artifact = manifest.platforms?.[installer ? 'win32-x64-setup' : 'win32-x64'];
+  const expected = DOWNLOAD_ROOT + `desktop-v${manifest.version}/ZhenxuanFuture-${installer ? 'Setup-' : ''}${manifest.version}-win-x64.exe`;
   if (!artifact || artifact.url !== expected) throw new Error('更新包来源不正确');
   if (!/^[a-f0-9]{64}$/.test(artifact.sha256)) throw new Error('更新包校验信息无效');
   if (!Number.isSafeInteger(artifact.size) || artifact.size < 1024 || artifact.size > MAX_DOWNLOAD) throw new Error('更新包大小无效');
   if (!Array.isArray(manifest.notes) || manifest.notes.length > 20 || manifest.notes.some(n => typeof n !== 'string' || n.length > 500)) throw new Error('更新说明格式无效');
-  return { version: manifest.version, notes: manifest.notes, publishedAt: String(manifest.publishedAt || '').slice(0,40), ...artifact };
+  return { version: manifest.version, notes: manifest.notes, publishedAt: String(manifest.publishedAt || '').slice(0,40), url:artifact.url, sha256:artifact.sha256, size:artifact.size };
 }
 function allowedDownloadRedirect(value) {
   try {

@@ -1,0 +1,210 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const BASE = '/api/work/center';
+const POLL_MS = 15000;
+const SNOOZE_MS = 30 * 60000;
+
+function cleanText(value, length) {
+  return typeof value === 'string' ? value.trim().slice(0, length) : '';
+}
+
+function workNotice(raw, origin) {
+  if (!raw || raw.readAt || raw.deliveryStatus === 'cancelled') return null;
+  const id = cleanText(raw.id, 120);
+  const title = cleanText(raw.title, 120);
+  if (!id || id !== raw.id || !title) return null;
+
+  let url = new URL('/work', origin);
+  try {
+    const link = new URL(raw.url, origin);
+    if (link.origin === origin && link.pathname === '/work' && !link.username && !link.password) url = link;
+  } catch {}
+  const daily = String(raw.reminderKind || raw.eventKind || '').startsWith('daily') || !!raw.workDate;
+  return {
+    key: 'work:' + id, id, title, url: url.href,
+    category: daily ? '日报' : raw.taskId ? '任务' : '工作提醒',
+    text: cleanText(raw.card?.summary, 300) || cleanText(raw.text, 300),
+    button: cleanText(raw.button, 16) || '查看详情',
+  };
+}
+
+class Reminders {
+  constructor({ origin, fetch, getSession, filename, onChange, now = Date.now }) {
+    Object.assign(this, { origin, fetch, getSession, filename, onChange, now });
+    this.scope = { session: null, account: null };
+    this.items = new Map();
+    this.current = null;
+    this.pending = null;
+    this.timer = null;
+    this.registered = false;
+    this.hasDesktopFeed = true;
+    this.dispositions = {};
+    try {
+      const saved = JSON.parse(fs.readFileSync(filename, 'utf8'));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) this.dispositions = saved;
+    } catch {}
+  }
+
+  start() {
+    this.timer = setInterval(() => this.poll(), POLL_MS);
+    this.poll();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.scope = { session: null, account: null };
+  }
+
+  sessionChanged() {
+    this.resetAccount(null, null);
+    this.refreshSoon();
+  }
+
+  refreshSoon() {
+    if (this.pending) void this.pending.then(() => this.poll());
+    else void this.poll();
+  }
+
+  resetAccount(session, account) {
+    this.scope = { session, account };
+    this.registered = false;
+    for (const [key, item] of this.items) if (item.id) this.items.delete(key);
+    if (this.current?.id) this.current = null;
+    this.render();
+  }
+
+  poll() {
+    if (this.pending) return this.pending;
+    this.pending = this.refresh().catch(() => {}).finally(() => {
+      this.pending = null;
+    });
+    return this.pending;
+  }
+
+  async request(route, body) {
+    return this.fetch(new URL(route, this.origin).href, {
+      method: body ? 'POST' : 'GET', redirect: 'manual', credentials: 'include', cache: 'no-store',
+      headers: body ? { 'content-type': 'application/json', 'x-xm-desktop': '1' } : { accept: 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(12000),
+    });
+  }
+
+  async refresh() {
+    const initial = this.scope;
+    const session = await this.getSession();
+    if (this.scope !== initial) return;
+    if (session !== this.scope.session) this.resetAccount(session, null);
+    if (!session) return this.render();
+
+    let scope = this.scope;
+    let response = await this.request(BASE + '/notices/desktop');
+    if (response.status === 404) {
+      this.hasDesktopFeed = false;
+      response = await this.request(BASE);
+    } else if (response.ok) {
+      this.hasDesktopFeed = true;
+    }
+    if (this.scope !== scope) return;
+    if ([0, 301, 302, 303, 307, 308, 401, 403].includes(response.status)) {
+      if (scope.account) this.resetAccount(session, null);
+      return;
+    }
+    if (!response.ok || !response.headers.get('content-type')?.includes('json')) return;
+    const payload = await response.json();
+    if (this.scope !== scope || !payload.ok || !Array.isArray(payload.notices)) return;
+    const account = String(payload.account ?? payload.me?.id ?? '');
+    if (!account) return;
+    if (account !== this.scope.account) this.resetAccount(session, account);
+    scope = this.scope;
+    for (const raw of payload.notices) {
+      const item = workNotice(raw, this.origin);
+      if (item && !this.items.has(item.key)) this.items.set(item.key, { ...item, account });
+    }
+    this.render();
+    if (this.hasDesktopFeed && !this.registered) {
+      const activated = await this.request(BASE + '/notices/desktop', { account });
+      if (this.scope === scope && activated.ok) this.registered = true;
+    }
+    await this.flushAcknowledgments(scope);
+  }
+
+  dispositionKey(item) {
+    return JSON.stringify([item.account || '', item.key]);
+  }
+
+  record(key, value) {
+    const next = { ...this.dispositions };
+    if (value) next[key] = value;
+    else delete next[key];
+    fs.mkdirSync(path.dirname(this.filename), { recursive: true });
+    const temp = this.filename + '.tmp';
+    fs.writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
+    fs.renameSync(temp, this.filename);
+    this.dispositions = next;
+  }
+
+  async flushAcknowledgments(scope) {
+    const pending = Object.entries(this.dispositions).filter(([, value]) => value.id && value.account === scope.account);
+    for (const [key, value] of pending.slice(0, 50)) {
+      if (this.scope !== scope) return;
+      const result = await this.request(BASE + '/notices/read', { id: value.id, account: value.account });
+      if (this.scope !== scope) return;
+      if (result.ok || result.status === 404) {
+        this.items.delete(value.key);
+        this.record(key, null);
+      }
+    }
+    this.render();
+  }
+
+  offer(item) {
+    if (!this.items.has(item.key)) this.items.set(item.key, item);
+    this.render();
+  }
+
+  render() {
+    const available = [...this.items.values()].filter(item => {
+      const choice = this.dispositions[this.dispositionKey(item)];
+      return !choice?.dismissed && !(choice?.until > this.now());
+    });
+    this.current = available.find(item => item.key === this.current?.key) || available[0] || null;
+    this.onChange(this.current, available.length);
+  }
+
+  act(key, action) {
+    const item = this.current;
+    if (!item || item.key !== key || !['open', 'confirm', 'later'].includes(action)) return null;
+    let choice = { dismissed: true };
+    if (action === 'later') choice = { until: this.now() + SNOOZE_MS };
+    else if (item.id) choice = { ...choice, id: item.id, account: item.account, key: item.key };
+    this.record(this.dispositionKey(item), choice);
+    if (action !== 'later') this.items.delete(item.key);
+    this.render();
+    if (choice.id) this.refreshSoon();
+    return item;
+  }
+}
+
+function updateNotice(state) {
+  const version = state.update?.version;
+  if (state.status === 'available' && version) {
+    return { key: 'update:available:' + version, category: '软件更新', title: '发现新版本 ' + version,
+      text: state.update.notes?.[0] || '打开 App 更新查看版本说明并下载。', button: '查看更新', update: true };
+  }
+  if (state.status === 'error' && ['download', 'install'].includes(state.phase)) {
+    return { key: 'update:error:' + (version || state.currentVersion), category: '软件更新',
+      title: '更新未完成', text: state.message || '打开 App 更新重试。', button: '查看更新', update: true };
+  }
+  return null;
+}
+
+function reminderBounds(area) {
+  const width = Math.min(384, area.width);
+  const height = Math.min(224, area.height);
+  return { width, height, x: Math.max(area.x, area.x + area.width - width - 16),
+    y: Math.max(area.y, area.y + area.height - height - 16) };
+}
+
+module.exports = { Reminders, reminderBounds, updateNotice, workNotice };

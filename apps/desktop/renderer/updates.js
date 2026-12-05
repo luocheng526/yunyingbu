@@ -11,14 +11,11 @@
   panel.setAttribute('aria-labelledby','xd-update-title');
   panel.innerHTML = '<button type="button" class="xd-update-close" aria-label="关闭版本更新">×</button><p class="xd-update-eyebrow">甄选未来 · APP</p><h2 id="xd-update-title">App 版本更新</h2><p class="xd-update-version"></p><div class="xd-update-status" role="status" aria-live="polite"></div><ul class="xd-update-notes"></ul><div class="xd-update-progress"><progress max="100" value="0" aria-label="更新下载进度"></progress><span></span></div><p class="xd-update-hint"></p><div class="xd-update-actions"><button type="button" class="xd-update-check">检查更新</button><button type="button" class="xd-update-cancel">取消下载</button><button type="button" class="xd-update-primary">下载更新</button></div>';
   document.body.appendChild(panel);
-  const toast = document.createElement('button'); toast.type='button'; toast.className='xd-update-toast'; toast.hidden=true;
-  document.body.appendChild(toast);
   const find = selector => panel.querySelector(selector);
   const primary = find('.xd-update-primary'), check = find('.xd-update-check'), cancel = find('.xd-update-cancel');
-  let state, notifiedVersion, toastTimer;
-  const show = () => { toast.hidden=true; if(!panel.open) panel.showModal(); };
+  let state;
+  const show = () => { if(!panel.open) panel.showModal(); };
   entry.addEventListener('click',()=>{show(); if(state && ['idle','current','error'].includes(state.status)) run(()=>api.check());});
-  toast.addEventListener('click',show);
   find('.xd-update-close').addEventListener('click',()=>panel.close());
   panel.addEventListener('close',()=>entry.focus());
   check.addEventListener('click',()=>run(()=>api.check()));
@@ -51,17 +48,9 @@
     primary.hidden=!available || ['checking','downloading'].includes(status);
     primary.disabled=status==='installing';
     primary.textContent=status==='ready'?'重启并更新':status==='installing'?'正在更新…':status==='error'&&state.phase==='download'?'重新下载':'下载更新';
-    if(status==='available' && update.version!==notifiedVersion) {
-      notifiedVersion=update.version;
-      let seen=false;
-      try { seen=localStorage.getItem('xm-app-update-notified')===update.version; localStorage.setItem('xm-app-update-notified',update.version); } catch {}
-      if(!seen && !panel.open) {
-        toast.textContent='App 有新版本 '+update.version+' · 查看更新'; toast.hidden=false;
-        clearTimeout(toastTimer); toastTimer=setTimeout(()=>{toast.hidden=true;},12000);
-      }
-    }
   }
   const unsubscribe = api.onState(render);
-  window.addEventListener('pagehide',()=>{unsubscribe();clearTimeout(toastTimer);},{once:true});
+  const unsubscribeOpen = api.onOpen(show);
+  window.addEventListener('pagehide',()=>{unsubscribe();unsubscribeOpen();},{once:true});
   run(()=>api.state());
 })();

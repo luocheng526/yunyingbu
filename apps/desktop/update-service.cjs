@@ -26,8 +26,9 @@ async function verifyFile(filename, update) {
 }
 
 class UpdateService {
-  constructor({ currentVersion, supported, cacheDir, fetch, onState = () => {}, onError = () => {} }) {
+  constructor({ currentVersion, supported, installer = false, cacheDir, fetch, onState = () => {}, onError = () => {} }) {
     this.cacheDir = cacheDir; this.fetch = fetch; this.onState = onState; this.onError = onError;
+    this.installer = installer;
     this.state = { status: supported ? 'idle' : 'unsupported', currentVersion, supported, update: null, progress: 0, message: '', checkedAt: null };
     this.pending = null; this.file = null; this.controller = null; this.lastCheck = 0;
   }
@@ -45,8 +46,10 @@ class UpdateService {
     try {
       const response = await this.fetch(FEED_URL + '?t=' + Date.now(), { cache:'no-store', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error(response.status === 404 ? '更新服务正在准备中，请稍后再试' : '暂时无法检查更新，请稍后重试');
-      const update = validateManifest(JSON.parse(await limitedText(response, 65536)));
-      const available = newerVersion(update.version, this.state.currentVersion);
+      const manifest = JSON.parse(await limitedText(response, 65536));
+      const release = validateManifest(manifest);
+      const available = newerVersion(release.version, this.state.currentVersion);
+      const update = available && this.installer ? validateManifest(manifest, { installer: true }) : release;
       return this.emit({ status:available?'available':'current', update:available?update:null, checkedAt:Date.now(), message:'', progress:0 });
     } catch (error) {
       this.onError(error);

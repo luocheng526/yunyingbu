@@ -1,0 +1,115 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Reminders, reminderBounds, updateNotice, workNotice } = require('../reminders.cjs');
+const { validateManifest } = require('../update-policy.cjs');
+
+const origin = 'https://zx.xingmaierp.cc';
+const task = { id: 'event:one', title: '新任务', text: '准备日报', taskId: '42', url: origin + '/work?tab=taskMine&task=42' };
+const report = { id: 'reminder:one', title: '今天的日报还没提交', workDate: '2026-12-05' };
+const read = (data, status = 200) => Response.json(data, { status });
+
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-reminders-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let session = 'A', latest, activated, now = 100, count = 0, available = [task, report], outage = false;
+  const calls = [];
+  const setup = () => new Reminders({
+    origin, filename: path.join(dir, 'actions.json'), now: () => now,
+    getSession: async () => session,
+    onChange: (item, size) => { latest = item; count = size; },
+    fetch: async (url, options) => {
+      const pathname = new URL(url).pathname;
+      const body = options.body && JSON.parse(options.body);
+      calls.push({ pathname, body });
+      if (pathname.endsWith('/read')) {
+        if (outage) return read({}, 503);
+        available = available.filter(row => row.id !== body.id);
+        return read({ ok: true });
+      }
+      if (options.method === 'POST') {
+        activated = body.account;
+        return read({ ok: true });
+      }
+      return read({ ok: true, account: session, notices: session === 'A' ? available : [] });
+    },
+  });
+  return { setup, calls, latest: () => latest, count: () => count, activated: () => activated,
+    advance: ms => { now += ms; }, changeAccount: value => { session = value; },
+    outage: value => { outage = value; }, replaceNotices: value => { available = value; } };
+}
+
+test('holds the visible task across polling and queues the daily report until a click', async t => {
+  const fixtureState = fixture(t);
+  const client = fixtureState.setup();
+  await client.poll();
+  assert.equal(fixtureState.activated(), 'A');
+  assert.equal(fixtureState.latest().title, task.title);
+  assert.equal(fixtureState.count(), 2);
+  fixtureState.replaceNotices([report]);
+  fixtureState.advance(3600000);
+  await client.poll();
+  assert.equal(fixtureState.latest().id, task.id);
+  assert.equal(client.act(fixtureState.latest().key, 'confirm').id, task.id);
+  await client.poll();
+  assert.equal(fixtureState.latest().id, report.id);
+  assert.deepEqual(fixtureState.calls.find(call => call.pathname.endsWith('/read')).body, { id: task.id, account: 'A' });
+});
+
+test('keeps an offline acknowledgment after restarting and retries only for the matching account', async t => {
+  const state = fixture(t);
+  const client = state.setup();
+  await client.poll();
+  state.outage(true);
+  client.act(state.latest().key, 'confirm');
+  await client.poll();
+  state.changeAccount('B');
+  const restarted = state.setup();
+  state.calls.length = 0;
+  await restarted.poll();
+  assert.equal(state.latest(), null);
+  assert.equal(state.calls.some(call => call.pathname.endsWith('/read')), false);
+  state.changeAccount('A');
+  state.outage(false);
+  await restarted.poll();
+  assert.equal(state.latest().id, report.id);
+  assert.equal(state.calls.find(call => call.pathname.endsWith('/read')).body.account, 'A');
+  state.changeAccount(null);
+  await restarted.poll();
+  assert.equal(state.latest(), null);
+});
+
+test('snoozing an update brings it back without dismissing or acknowledging a work reminder', async t => {
+  const state = fixture(t);
+  const client = state.setup();
+  const update = updateNotice({ status: 'available', update: { version: '0.2.7', notes: ['新版说明'] } });
+  client.offer(update);
+  assert.equal(state.latest().title, '发现新版本 0.2.7');
+  client.act(update.key, 'later');
+  assert.equal(state.latest(), null);
+  state.advance(30 * 60000);
+  await client.poll();
+  assert.equal(state.latest().key, update.key);
+  assert.equal(state.calls.some(call => call.pathname.endsWith('/read')), false);
+});
+
+test('keeps work navigation on the company work route and the window inside the Windows work area', () => {
+  assert.equal(workNotice({ ...task, url: 'https://example.com/work' }, origin).url, origin + '/work');
+  assert.equal(workNotice({ ...task, url: origin + '/work-admin' }, origin).url, origin + '/work');
+  assert.equal(workNotice({ ...report, deliveryStatus: 'cancelled' }, origin), null);
+  assert.deepEqual(reminderBounds({ x: -1920, y: 40, width: 1920, height: 1040 }),
+    { x: -400, y: 840, width: 384, height: 224 });
+});
+
+test('installed Windows clients require the source and checksum of the matching setup executable', () => {
+  const root = 'https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.7/';
+  const portable = { url: root + 'ZhenxuanFuture-0.2.7-win-x64.exe', sha256: 'a'.repeat(64), size: 1500 };
+  const installer = { url: root + 'ZhenxuanFuture-Setup-0.2.7-win-x64.exe', sha256: 'b'.repeat(64), size: 2500 };
+  const feed = { schema: 1, version: '0.2.7', notes: [], platforms: { 'win32-x64': portable } };
+  assert.throws(() => validateManifest(feed, { installer: true }));
+  feed.platforms['win32-x64-setup'] = installer;
+  assert.equal(validateManifest(feed, { installer: true }).sha256, installer.sha256);
+  assert.equal(validateManifest(feed).sha256, portable.sha256);
+});

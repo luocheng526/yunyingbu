@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>甄选未来提醒</title>
+<link rel="stylesheet" href="reminder.css">
+<main>
+  <header><img src="../assets/logo-transparent.png" alt=""><span id="category"></span><span id="count"></span></header>
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <footer>
+    <span id="status" role="status"></span>
+    <button type="button" data-action="later">稍后提醒</button>
+    <button type="button" data-action="confirm">确认收到</button>
+    <button type="button" data-action="open" id="open">查看详情</button>
+  </footer>
+</main>
+<script src="reminder.js"></script>
+</html>
