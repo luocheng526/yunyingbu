@@ -11,17 +11,36 @@ app.setPath('userData', scratch);
 const task = { id: 'event:smoke', title: '新的工作任务', taskId: 'sample', url: '/work?tab=taskMine&task=sample' };
 const daily = { id: 'reminder:smoke', title: '请提交日报', workDate: '2026-12-05', url: '/work?tab=reports' };
 const unread = [task, daily];
-const acknowledged = [];
+const acknowledged = new Set();
 let enabled = false;
 let update;
+let updateState = {status:'idle',currentVersion:'0.2.7',supported:true};
+let replacementCount = 0;
 
 const api = require.resolve('../update-service.cjs');
 require(api);
 require.cache[api].exports.UpdateService = class {
-  constructor({onState}) { update = onState; }
+  constructor({onState, cacheDir}) {
+    this.cacheDir = cacheDir;
+    update = patch => {
+      updateState = { ...updateState, ...patch };
+      onState(updateState);
+    };
+  }
   check() { return this.snapshot(); }
-  snapshot() { return { status:'idle', currentVersion:'0.2.6', supported:true }; }
+  snapshot() { return updateState; }
+  get state() { return this.snapshot(); }
+  emit(state) { update(state); return this.snapshot(); }
+  async verifiedPackage() { return { file: path.join(this.cacheDir, 'verified.exe'), update: updateState.update }; }
   cancel() {}
+};
+const replacement = require.resolve('../portable-update.cjs');
+require(replacement);
+require.cache[replacement].exports.startReplacement = async args => {
+  assert.equal(path.basename(args.staged), 'verified.exe');
+  assert.equal(args.update.version, '0.2.8');
+  replacementCount++;
+  return {cancel() {}};
 };
 
 const server = http.createServer(async (req, res) => {
@@ -40,8 +59,9 @@ const server = http.createServer(async (req, res) => {
     const body = JSON.parse(raw);
     assert.equal(body.account, '1');
     if (req.url.endsWith('/read')) {
-      acknowledged.push(body.id);
-      unread.splice(unread.findIndex(item => item.id === body.id), 1);
+      acknowledged.add(body.id);
+      const index = unread.findIndex(item => item.id === body.id);
+      if (index >= 0) unread.splice(index, 1);
     } else {
       enabled = true;
     }
@@ -87,12 +107,37 @@ server.listen(0, '127.0.0.1', async () => {
       await popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'second queued notification');
     await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
     await waitFor(() => main.webContents.getURL().includes('/work?tab=reports'), 'report deep link');
-    await waitFor(() => acknowledged.length === 2, 'server acknowledgment');
-    update({ status:'available', update:{ version:'0.2.7', notes:['版本说明'] } });
-    await waitFor(async () => popup.isVisible() && (await title()).includes('0.2.7'), 'desktop update notification');
+    await waitFor(() => acknowledged.size === 2, 'server acknowledgment');
+    update({ status:'available', update:{ version:'0.2.8', notes:['版本说明'] } });
+    assert.equal(popup.isVisible(),false);
+    update({ status:'ready', progress:100 });
+    await waitFor(async () => popup.isVisible() && (await title()) === '新版已就绪', 'verified desktop update notification');
     assert.equal(popup.isAlwaysOnTop(), true);
-    assert.deepEqual(acknowledged, [task.id, daily.id]);
-    console.log('Windows smoke passed: task, daily, update, foreground-independent positioning, click-only dismissal.');
+    assert.equal(popup.getBounds().height,116);
+    assert.equal(await popup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.8');
+    await waitFor(() => popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'active update button');
+    await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
+    const versionWindow = await waitFor(() => BrowserWindow.getAllWindows().find(w => w.getTitle() === '甄选未来 · 版本更新' && w.isVisible()), 'independent version window');
+    const versionUI = () => versionWindow.webContents.executeJavaScript(`({
+      title:document.querySelector('h1').textContent, version:document.querySelector('#next-version').textContent,
+      status:document.querySelector('#status').textContent, notes:document.querySelector('#notes').textContent,
+      button:document.querySelector('#primary').textContent, fits:document.body.scrollHeight <= innerHeight
+    })`);
+    await waitFor(async () => (await versionUI()).title === '新版已就绪', 'version window reads ready state');
+    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.8',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true});
+    assert.equal(popup.isVisible(),false);
+    assert.deepEqual([...acknowledged], [task.id, daily.id]);
+    const quit = app.quit.bind(app);
+    let restart = 0;
+    try {
+      app.quit = () => { restart++; };
+      await versionWindow.webContents.executeJavaScript("document.querySelector('#primary').click()");
+      await waitFor(() => restart === 1, 'one-click confirmed restart');
+      assert.equal(replacementCount, 1);
+    } finally {
+      app.quit = quit;
+    }
+    console.log('Windows smoke passed: task, daily, persistent popup, verified-update popup and the independent version window.');
     server.close();
     app.quit();
   } catch (error) {

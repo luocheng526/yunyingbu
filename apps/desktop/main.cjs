@@ -15,14 +15,14 @@ const installedWindows = windows && app.isPackaged && !portablePath;
 const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
 const material = backgroundFor(process.platform, os.release());
 let mainWindow, updater, updateTimer, updateStartTimer, replacementJob, confirmingUpdate = false;
-let reminders, reminderWindow, tray, reminderReady = false, quitting = false, showUpdatePanel = false;
-const cssFiles = ['desktop.css', 'modules.css', 'layout.css', 'updates.css'];
+let reminders, reminderWindow, updateWindow, tray, reminderReady = false, quitting = false;
+const cssFiles = ['desktop.css', 'modules.css', 'layout.css', 'update-entry.css'];
 const logo = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'logo-transparent.png')).toString('base64');
 function rendererSource() {
   return fs.readFileSync(path.join(__dirname, 'renderer', 'shortcut-model.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(__dirname, 'renderer', 'desktop.js'), 'utf8').replace('__XM_APP_ICON__', JSON.stringify(logo)) + '\n' +
     fs.readFileSync(path.join(__dirname, 'renderer', 'layout.js'), 'utf8') + '\n' +
-    fs.readFileSync(path.join(__dirname, 'renderer', 'updates.js'), 'utf8');
+    fs.readFileSync(path.join(__dirname, 'renderer', 'update-entry.js'), 'utf8');
 }
 
 app.setName('甄选未来');
@@ -56,6 +56,7 @@ function setupReminders() {
   tray.on('double-click', openMain);
   const refreshMenu = () => tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开甄选未来', click: openMain },
+    { label: 'App 版本更新', click: openUpdates },
     { label: '随 Windows 登录启动', type: 'checkbox', enabled: installedWindows,
       checked: installedWindows && app.getLoginItemSettings({ args: ['--background'] }).openAtLogin,
       click: ({ checked }) => { app.setLoginItemSettings({ openAtLogin: checked, args: ['--background'] }); refreshMenu(); } },
@@ -80,7 +81,7 @@ function setupReminders() {
     onChange: syncReminderWindow,
   });
   website.cookies.on('changed', (_event, cookie) => {
-    if (cookie.name === 'mk_sid' && cookie.domain.replace(/^\./, '') === new URL(origin).hostname) reminders.sessionChanged();
+    if (cookie.name === 'mk_sid' && cookie.domain?.replace(/^\./, '') === new URL(origin).hostname) reminders.sessionChanged();
   });
   powerMonitor.on('resume', () => reminders.poll());
   screen.on('display-metrics-changed', repositionReminder);
@@ -91,7 +92,7 @@ function setupReminders() {
 
 function repositionReminder() {
   if (reminderWindow && !reminderWindow.isDestroyed()) {
-    reminderWindow.setBounds(reminderBounds(screen.getPrimaryDisplay().workArea));
+    reminderWindow.setBounds(reminderBounds(screen.getPrimaryDisplay().workArea, reminders.current?.today));
   }
 }
 
@@ -103,10 +104,10 @@ function syncReminderWindow(item, count) {
   }
   if (!reminderWindow) {
     reminderWindow = new BrowserWindow({
-      ...reminderBounds(screen.getPrimaryDisplay().workArea), show: false,
+      ...reminderBounds(screen.getPrimaryDisplay().workArea, item.today), show: false,
       title: '甄选未来提醒', frame: false, resizable: false, minimizable: false,
       maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
-      autoHideMenuBar: true, backgroundColor: '#f9fcfa',
+      autoHideMenuBar: true, backgroundColor: '#f7faf7',
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
         preload: path.join(__dirname, 'reminder-preload.cjs') },
     });
@@ -120,8 +121,9 @@ function syncReminderWindow(item, count) {
     reminderWindow.loadFile(path.join(__dirname, 'renderer', 'reminder.html')).catch(console.error);
   }
   if (!reminderReady) return;
-  const { key, title, text, category, button, update } = item;
-  reminderWindow.webContents.send('xm:reminder:notice', { key, title, text, category, button, update, count });
+  repositionReminder();
+  const { key, title, text, category, button, update, version, today } = item;
+  reminderWindow.webContents.send('xm:reminder:notice', { key, title, text, category, button, update, version, today, count });
   if (!reminderWindow.isVisible()) reminderWindow.showInactive();
 }
 
@@ -131,11 +133,8 @@ ipcMain.handle('xm:reminder:action', (event, key, action) => {
   const item = reminders.act(key, action);
   if (!item) return false;
   if (action === 'open') {
-    if (item.update) {
-      showUpdatePanel = true;
-      openMain();
-      openUpdates();
-    } else {
+    if (item.update) openUpdates();
+    else {
       openMain();
       mainWindow.loadURL(item.url).catch(() => {});
     }
@@ -143,12 +142,47 @@ ipcMain.handle('xm:reminder:action', (event, key, action) => {
   return true;
 });
 
-function openUpdates(injected = false) {
-  if (!showUpdatePanel || !mainWindow || (!injected && mainWindow.webContents.isLoadingMainFrame())) return;
-  const contents = mainWindow.webContents;
-  if (!allowedUrl(contents.getURL(), origin)) return;
-  contents.send('xm:update-open');
-  showUpdatePanel = false;
+function openUpdates() {
+  if (!updater || quitting) return;
+  if (updateWindow) {
+    updateWindow.show();
+    updateWindow.focus();
+    return;
+  }
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const width = Math.min(520, area.width - 24);
+  const height = Math.min(486, area.height - 24);
+  const panel = new BrowserWindow({
+    x: area.x + Math.floor((area.width - width) / 2),
+    y: area.y + Math.floor((area.height - height) / 2),
+    width, height, title: '甄选未来 · 版本更新', show: false, autoHideMenuBar: true,
+    maximizable: false, minimizable: false, resizable: false, fullscreenable: false,
+    backgroundColor: '#f7faf7', icon: path.join(__dirname, 'assets', 'icon.ico'),
+    webPreferences: {
+      sandbox: true, contextIsolation: true, nodeIntegration: false,
+      preload: path.join(__dirname, 'update-window-preload.cjs'),
+    },
+  });
+  updateWindow = panel;
+  panel.webContents.setWindowOpenHandler(() => ({action:'deny'}));
+  panel.webContents.on('will-navigate', event => event.preventDefault());
+  panel.once('ready-to-show', () => panel.show());
+  panel.once('closed', () => {
+    updateWindow = null;
+    const notice = updateNotice(updater.snapshot());
+    if (!quitting && !confirmingUpdate && notice?.today) {
+      try { reminders?.defer(notice, Date.now() + 30 * 60000); }
+      catch (error) { console.error('无法保留更新提醒', error.message); }
+    }
+  });
+  panel.loadFile(path.join(__dirname, 'renderer', 'update-window.html')).catch(console.error);
+  if (['idle','current'].includes(updater.snapshot().status)) void checkAndPrepareUpdate();
+}
+
+async function checkAndPrepareUpdate() {
+  const state = await updater.check();
+  if (!quitting && state.status === 'available' && !state.message) void updater.download();
+  return updater.snapshot();
 }
 
 function setupUpdates() {
@@ -162,6 +196,7 @@ function setupUpdates() {
       if (notice) reminders?.offer(notice);
       const contents=mainWindow?.webContents;
       if(contents && !contents.isDestroyed() && allowedUrl(contents.getURL(),origin)) contents.send('xm:update-state',state);
+      if (updateWindow && !updateWindow.isDestroyed()) updateWindow.webContents.send('xm:update-state',state);
     }});
   try {
     const result=JSON.parse(fs.readFileSync(path.join(cacheDir,'last-result.json'),'utf8'));
@@ -172,27 +207,26 @@ function setupUpdates() {
     });
     fs.rmSync(path.join(cacheDir,'last-result.json'), { force: true });
   } catch {}
-  updateStartTimer=setTimeout(()=>updater.check(),10000+Math.random()*10000); updateStartTimer.unref();
-  updateTimer=setInterval(()=>updater.check(),6*60*60*1000); updateTimer.unref();
+  updateStartTimer=setTimeout(checkAndPrepareUpdate,10000+Math.random()*10000); updateStartTimer.unref();
+  updateTimer=setInterval(checkAndPrepareUpdate,6*60*60*1000); updateTimer.unref();
 }
 
 function trustedSender(event) {
   return mainWindow && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame && allowedUrl(event.senderFrame.url,origin);
 }
 ipcMain.handle('xm:update',async(event,action)=>{
-  if(!trustedSender(event) || !updater) throw new Error('Update request denied');
+  const local = updateWindow && event.sender === updateWindow.webContents && event.senderFrame === updateWindow.webContents.mainFrame;
+  if ((!local && !trustedSender(event)) || !updater) throw new Error('Update request denied');
   if(action==='state') return updater.snapshot();
-  if(action==='check') return updater.check();
+  if (action === 'open') { openUpdates(); return updater.snapshot(); }
+  if (!local) throw new Error('Update control must originate from the version window');
+  if (action === 'close') { updateWindow.close(); return updater.snapshot(); }
+  if(action==='check') return checkAndPrepareUpdate();
   if(action==='download') return updater.download();
   if(action==='cancel') return updater.cancel();
   if(action!=='install' || confirmingUpdate || updater.state.status!=='ready') return updater.snapshot();
   confirmingUpdate=true;
   try {
-    const {response}=await dialog.showMessageBox(mainWindow,{type:'question',title:'重启并更新 App',
-      message:'现在重启并更新到 '+updater.state.update.version+'？',
-      detail:'请先保存正在编辑的内容。更新将关闭并重新打开 App，账号和快捷菜单设置会保留。',
-      buttons:['稍后更新','重启并更新'],defaultId:0,cancelId:0,noLink:true});
-    if(response!==1) return updater.snapshot();
     const {file,update}=await updater.verifiedPackage();
     updater.emit({status:'installing',message:''});
     replacementJob=await startReplacement({target:portablePath || process.execPath,staged:file,update,cacheDir:updater.cacheDir,installer:installedWindows});
@@ -229,6 +263,7 @@ function createWindow() {
     if(replacementJob && updater.state.status==='installing') {
       replacementJob.cancel(); replacementJob=null; quitting=false;
       updater.emit({status:'ready',message:'页面阻止了关闭，请保存工作后再重启更新'});
+      setImmediate(openUpdates);
     }
   });
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -247,7 +282,6 @@ function createWindow() {
     if (!allowedUrl(contents.getURL(), origin)) return;
     await contents.insertCSS(cssFiles.map(file => fs.readFileSync(path.join(__dirname, 'renderer', file), 'utf8')).join('\n'));
     await contents.executeJavaScript(rendererSource());
-    openUpdates(true);
   });
   let loadErrorOpen = false;
   contents.on('did-fail-load', async (_event, code, _description, _url, isMainFrame) => {

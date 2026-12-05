@@ -84,9 +84,11 @@ test('keeps an offline acknowledgment after restarting and retries only for the 
 test('snoozing an update brings it back without dismissing or acknowledging a work reminder', async t => {
   const state = fixture(t);
   const client = state.setup();
-  const update = updateNotice({ status: 'available', update: { version: '0.2.7', notes: ['新版说明'] } });
+  assert.equal(updateNotice({ status: 'available', update: { version: '0.2.7' } }), null);
+  const update = updateNotice({ status: 'ready', update: { version: '0.2.7', notes: ['新版说明'] } });
   client.offer(update);
-  assert.equal(state.latest().title, '发现新版本 0.2.7');
+  assert.equal(state.latest().title, '新版已就绪');
+  assert.equal(state.latest().version, '0.2.7');
   client.act(update.key, 'later');
   assert.equal(state.latest(), null);
   state.advance(30 * 60000);
@@ -95,12 +97,31 @@ test('snoozing an update brings it back without dismissing or acknowledging a wo
   assert.equal(state.calls.some(call => call.pathname.endsWith('/read')), false);
 });
 
+test('today dismissal expires at local midnight and leaves task reminders available', async t => {
+  const state = fixture(t);
+  const client = state.setup();
+  const start = new Date(2026, 11, 5, 23, 40).getTime();
+  state.advance(start - 100);
+  const update = updateNotice({ status: 'ready', update: { version: '0.2.8' } });
+  client.offer(update);
+  client.act(update.key, 'today');
+  await client.poll();
+  assert.equal(state.latest().id, task.id);
+  const choice = client.dispositions[client.dispositionKey(update)];
+  assert.equal(choice.until, new Date(2026, 11, 6).getTime());
+  state.advance(20 * 60000);
+  client.act(state.latest().key, 'confirm');
+  if (state.latest()?.id === report.id) client.act(state.latest().key, 'confirm');
+  assert.equal(state.latest()?.key, update.key);
+});
+
 test('keeps work navigation on the company work route and the window inside the Windows work area', () => {
   assert.equal(workNotice({ ...task, url: 'https://example.com/work' }, origin).url, origin + '/work');
   assert.equal(workNotice({ ...task, url: origin + '/work-admin' }, origin).url, origin + '/work');
   assert.equal(workNotice({ ...report, deliveryStatus: 'cancelled' }, origin), null);
   assert.deepEqual(reminderBounds({ x: -1920, y: 40, width: 1920, height: 1040 }),
-    { x: -400, y: 840, width: 384, height: 224 });
+    { x: -396, y: 880, width: 380, height: 184 });
+  assert.equal(reminderBounds({ x: 0, y: 0, width: 1920, height: 1040 }, true).height, 116);
 });
 
 test('installed Windows clients require the source and checksum of the matching setup executable', () => {

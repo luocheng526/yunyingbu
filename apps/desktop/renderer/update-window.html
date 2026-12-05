@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>甄选未来 · 版本更新</title>
+<link rel="stylesheet" href="update-window.css">
+<main>
+  <header>
+    <div class="identity">
+      <img src="../assets/logo-transparent.png" alt="" width="32" height="32">
+      <span>甄选未来 <span class="identity-separator"></span> 桌面版</span>
+    </div>
+    <h1 id="headline">正在检查版本</h1>
+    <div class="versions" aria-label="版本">
+      <span class="version version-current"><span>当前</span><strong id="current-version">—</strong></span>
+      <span id="next-arrow" aria-hidden="true" hidden>→</span>
+      <span class="version version-next" id="next-version-chip" hidden><span>新版</span><strong id="next-version"></strong></span>
+    </div>
+  </header>
+  <section class="details" aria-labelledby="notes-heading">
+    <h2 id="notes-heading">本次更新</h2>
+    <div class="notes-scroll" id="notes-scroll" tabindex="0">
+      <ul id="notes"></ul>
+      <p class="muted" id="no-notes">取得新版后，这里会显示更新说明。</p>
+    </div>
+    <div class="progress-row" id="progress-row" hidden>
+      <progress id="progress" max="100" value="0" aria-label="更新下载进度"></progress>
+      <span id="percent">0%</span>
+    </div>
+  </section>
+  <footer>
+    <div class="result">
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <p id="save-hint" class="save-hint" hidden>更新会重新打开 App，请先保存工作。</p>
+    </div>
+    <div class="actions">
+      <button id="later" type="button">稍后</button>
+      <button id="secondary" type="button" hidden>取消下载</button>
+      <button id="primary" type="button" class="primary" hidden>更新并重启</button>
+    </div>
+  </footer>
+</main>
+<script src="update-window.js"></script>
+</html>

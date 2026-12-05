@@ -50,6 +50,16 @@ class UpdateService {
       const release = validateManifest(manifest);
       const available = newerVersion(release.version, this.state.currentVersion);
       const update = available && this.installer ? validateManifest(manifest, { installer: true }) : release;
+      if (available) {
+        const cached = this.cachedPath(update);
+        try {
+          await verifyFile(cached, update);
+          this.file = cached;
+          return this.emit({status:'ready',update,checkedAt:Date.now(),message:'',progress:100});
+        } catch (error) {
+          if (error.code !== 'ENOENT') await fs.rm(cached, {force:true}).catch(() => {});
+        }
+      }
       return this.emit({ status:available?'available':'current', update:available?update:null, checkedAt:Date.now(), message:'', progress:0 });
     } catch (error) {
       this.onError(error);
@@ -61,6 +71,9 @@ class UpdateService {
     if (!this.state.supported || !this.state.update || ['ready','installing'].includes(this.state.status)) return Promise.resolve(this.snapshot());
     this.pending = this.downloadNow().finally(() => { this.pending = null; this.controller = null; });
     return this.pending;
+  }
+  cachedPath(update) {
+    return path.join(this.cacheDir, 'ready-' + update.sha256 + '.exe');
   }
   async downloadNow() {
     const update = this.state.update; let handle, directory;
@@ -94,8 +107,9 @@ class UpdateService {
       }
       await handle.close(); handle = null;
       await verifyFile(partial,update);
-      this.file = path.join(directory,'update.exe');
+      this.file = this.cachedPath(update);
       await fs.rename(partial,this.file);
+      await fs.rmdir(directory).catch(() => {});
       return this.emit({status:'ready',progress:100,message:''});
     } catch (error) {
       this.onError(error);

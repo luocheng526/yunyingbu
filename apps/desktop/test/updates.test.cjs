@@ -80,6 +80,22 @@ test('offline checks and unavailable feeds stay recoverable without affecting th
   updater.lastCheck=0;updater.fetch=async()=>new Response('',{status:404});await updater.check();assert.match(updater.state.message,/准备/);
   updater.lastCheck=0;updater.fetch=async()=>Response.json(manifest());await updater.check();assert.equal(updater.state.status,'available');
 });
+test('a ready package is checked again and reused after app restart', async t => {
+  let requests = 0;
+  const updater = await service(t, async url => {
+    requests++;
+    return url.startsWith(FEED_URL) ? Response.json(manifest()) : new Response(bytes);
+  });
+  await updater.check();
+  await updater.download();
+  const restarted = new UpdateService({
+    currentVersion: '0.2.2', supported: true, cacheDir: updater.cacheDir, fetch: updater.fetch,
+  });
+  await restarted.check();
+  assert.equal(restarted.state.status, 'ready');
+  assert.equal(requests, 3);
+  assert.equal((await restarted.verifiedPackage()).file, updater.file);
+});
 test('update helper cannot receive a staged executable outside its own cache',()=>{
   const cacheDir=path.resolve('fixture-updates'),target=path.resolve('fixture-app.exe');
   assert.throws(()=>makeReplacementConfig({target,staged:path.resolve('outside.exe'),cacheDir,update:validateManifest(manifest())}));

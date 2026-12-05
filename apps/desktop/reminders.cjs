@@ -57,8 +57,12 @@ class Reminders {
   }
 
   sessionChanged() {
-    this.resetAccount(null, null);
-    this.refreshSoon();
+    const scope = this.scope;
+    void this.getSession().then(session => {
+      if (this.scope !== scope) return;
+      if (session !== scope.session) this.resetAccount(session, null);
+      this.refreshSoon();
+    }).catch(() => {});
   }
 
   refreshSoon() {
@@ -76,7 +80,7 @@ class Reminders {
 
   poll() {
     if (this.pending) return this.pending;
-    this.pending = this.refresh().catch(() => {}).finally(() => {
+    this.pending = this.refresh().catch(() => this.render()).finally(() => {
       this.pending = null;
     });
     return this.pending;
@@ -164,6 +168,12 @@ class Reminders {
     this.render();
   }
 
+  defer(item, until) {
+    const key = this.dispositionKey(item);
+    this.record(key, { until: Math.max(until, this.dispositions[key]?.until || 0) });
+    this.offer(item);
+  }
+
   render() {
     const available = [...this.items.values()].filter(item => {
       const choice = this.dispositions[this.dispositionKey(item)];
@@ -175,12 +185,19 @@ class Reminders {
 
   act(key, action) {
     const item = this.current;
-    if (!item || item.key !== key || !['open', 'confirm', 'later'].includes(action)) return null;
+    if (!item || item.key !== key || !['open', 'confirm', 'later', 'today'].includes(action)) return null;
+    if (action === 'today' && !item.today) return null;
+    if (action === 'later' || action === 'today') {
+      const until = action === 'today'
+        ? new Date(this.now()).setHours(24, 0, 0, 0)
+        : this.now() + SNOOZE_MS;
+      this.defer(item, until);
+      return item;
+    }
     let choice = { dismissed: true };
-    if (action === 'later') choice = { until: this.now() + SNOOZE_MS };
-    else if (item.id) choice = { ...choice, id: item.id, account: item.account, key: item.key };
+    if (item.id) choice = { ...choice, id: item.id, account: item.account, key: item.key };
     this.record(this.dispositionKey(item), choice);
-    if (action !== 'later') this.items.delete(item.key);
+    this.items.delete(item.key);
     this.render();
     if (choice.id) this.refreshSoon();
     return item;
@@ -189,9 +206,9 @@ class Reminders {
 
 function updateNotice(state) {
   const version = state.update?.version;
-  if (state.status === 'available' && version) {
-    return { key: 'update:available:' + version, category: '软件更新', title: '发现新版本 ' + version,
-      text: state.update.notes?.[0] || '打开 App 更新查看版本说明并下载。', button: '查看更新', update: true };
+  if (state.status === 'ready' && version) {
+    return { key: 'update:ready:' + version, category: '软件更新', title: '新版已就绪',
+      version, text: '', button: '查看版本', update: true, today: true };
   }
   if (state.status === 'error' && ['download', 'install'].includes(state.phase)) {
     return { key: 'update:error:' + (version || state.currentVersion), category: '软件更新',
@@ -200,9 +217,9 @@ function updateNotice(state) {
   return null;
 }
 
-function reminderBounds(area) {
-  const width = Math.min(384, area.width);
-  const height = Math.min(224, area.height);
+function reminderBounds(area, compact = false) {
+  const width = Math.min(380, area.width);
+  const height = Math.min(compact ? 116 : 184, area.height);
   return { width, height, x: Math.max(area.x, area.x + area.width - width - 16),
     y: Math.max(area.y, area.y + area.height - height - 16) };
 }

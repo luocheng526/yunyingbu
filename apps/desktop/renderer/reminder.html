@@ -6,10 +6,11 @@
 <link rel="stylesheet" href="reminder.css">
 <main>
   <header><img src="../assets/logo-transparent.png" alt=""><span id="category"></span><span id="count"></span></header>
-  <h1 id="title"></h1>
+  <div class="heading"><h1 id="title"></h1><span id="version" hidden></span></div>
   <p id="text"></p>
   <footer>
     <span id="status" role="status"></span>
+    <button type="button" class="quiet" data-action="today" hidden>今日不再提醒</button>
     <button type="button" data-action="later">稍后提醒</button>
     <button type="button" data-action="confirm">确认收到</button>
     <button type="button" data-action="open" id="open">查看详情</button>

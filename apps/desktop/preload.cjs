@@ -11,15 +11,7 @@ contextBridge.exposeInMainWorld('XmDesktop', Object.freeze({
   center: () => ipcRenderer.send('xm:window', 'center'),
   updates: Object.freeze({
     state: () => ipcRenderer.invoke('xm:update','state'),
-    check: () => ipcRenderer.invoke('xm:update','check'),
-    download: () => ipcRenderer.invoke('xm:update','download'),
-    cancel: () => ipcRenderer.invoke('xm:update','cancel'),
-    install: () => ipcRenderer.invoke('xm:update','install'),
-    onOpen: callback => {
-      const listener = () => callback();
-      ipcRenderer.on('xm:update-open', listener);
-      return () => ipcRenderer.removeListener('xm:update-open', listener);
-    },
+    open: () => ipcRenderer.invoke('xm:update','open'),
     onState: callback => {
       if (typeof callback !== 'function') return () => {};
       const listener = (_event,state) => callback(state);
