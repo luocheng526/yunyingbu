@@ -1,17 +1,21 @@
 {
   "schema": 1,
-  "version": "0.2.5",
-  "publishedAt": "2026-11-23T06:26:18.021Z",
+  "version": "0.2.6",
+  "publishedAt": "2026-12-05T06:38:32.843Z",
   "notes": [
-    "修复首页鼠标悬停时趋势浮层背景透明、与后方数据重叠的问题。",
-    "趋势详情、指标说明及首页设置浮层使用不透明背景，文字与图表更清晰。",
-    "主界面保留毛玻璃效果，账号、业务数据和个人快捷菜单设置保持不变。"
+    "新增 Windows 安装版，关闭主窗口后仍可从系统托盘接收桌面提醒。",
+    "任务、日报和 App 更新在桌面右下角提醒，点击后关闭，可选择稍后提醒。"
   ],
   "platforms": {
     "win32-x64": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.5/ZhenxuanFuture-0.2.5-win-x64.exe",
-      "size": 111844106,
-      "sha256": "62c602e9ee6b85c8dd82c9388488a18cbfca6318722aa82612ae375e4ede570a"
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.6/ZhenxuanFuture-0.2.6-win-x64.exe",
+      "size": 111776382,
+      "sha256": "94053e53211054d0fa5f1956717ba2a6deea7e7edd144348a4ee712e2bf61226"
+    },
+    "win32-x64-setup": {
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.6/ZhenxuanFuture-Setup-0.2.6-win-x64.exe",
+      "size": 122733922,
+      "sha256": "ff8d76321bebdd0bc9c2e0ee36865191c2313056d7c406f9b21e1c2934b9ae9b"
     }
   }
 }

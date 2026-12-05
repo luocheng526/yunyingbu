@@ -4,11 +4,15 @@
   if (window.__xmAppExperience) return;
   window.__xmAppExperience = true;
   var ASSET = "glass-20261123-1";
-  var WINDOWS_APP = "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.5/ZhenxuanFuture-0.2.5-win-x64.exe";
+  var WINDOWS_FEED = "/shared/app/desktop-update.json.js";
+  var WINDOWS_RELEASES = "https://github.com/luocheng526/yunyingbu/releases/download/";
+  var windowsReleaseRequest = null;
   var root = document.documentElement;
   var query = new URLSearchParams(location.search);
   var standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   var installPrompt = null;
+  var installed = standalone;
+  var installBusy = false;
   var dialog = null;
   var lastFocus = null;
   var previousTheme = root.getAttribute("data-theme");
@@ -105,11 +109,8 @@
   });
   window.addEventListener("appinstalled", function () {
     installPrompt = null;
-    if (dialog && dialog.open) {
-      dialog.querySelector(".xg-install-status").textContent = "安装完成，可以从桌面或应用列表打开星脉甄选。";
-      var nativeButton = dialog.querySelector("[data-install-native]");
-      if (nativeButton) nativeButton.hidden = true;
-    }
+    installed = true;
+    if (dialog && dialog.open) renderInstall();
   });
 
   function platform() {
@@ -121,11 +122,66 @@
   }
   var platforms = {
     ios: { label: "iPhone / iPad", steps: ["使用 Safari 打开本网站并登录。", "点分享按钮，选择“添加到主屏幕”。", "如有“作为网页 App 打开”，将它开启，再点“添加”。"] },
-    android: { label: "安卓", steps: ["使用 Chrome 或支持安装应用的浏览器打开本网站并登录。", "点“立即安装”；若未出现按钮，打开浏览器菜单，选择“安装应用”或“添加到主屏幕”。", "安装后，从手机桌面打开星脉甄选。"] },
+    android: { label: "安卓", steps: ["使用手机浏览器打开 HTTPS 安装链接；若在微信、钉钉或 QQ 内，请先用右上角菜单选择“在浏览器中打开”。", "点击“安装到手机桌面”；若浏览器未提供安装弹窗，请打开浏览器菜单，找“安装应用”“添加到主屏幕”或“添加到桌面”。", "确认添加后，从手机桌面打开星脉甄选，使用原网站账号登录。若菜单没有添加入口，可换用 Chrome 或 Edge。"] },
     mac: { label: "Mac", steps: ["在 macOS Sonoma 14 或更新版本中，用 Safari 打开本网站并登录。", "打开 Safari 的“文件”菜单或分享菜单，选择“添加到程序坞”。", "也可使用 Chrome / Edge 的安装应用功能。"] },
-    windows: { label: "Windows", steps: ["点击下方“下载 Windows App”，保存到电脑。", "双击下载的 EXE 即可打开，使用原网站账号登录。", "可将左侧菜单拖入底部快捷栏，拖动排序，右键移除。Windows 11 22H2 及以上支持真实桌面玻璃效果。"] }
+    windows: { label: "Windows", steps: ["下载 Windows App 安装包。", "双击安装包，安装后用原网站账号登录。", "关闭主窗口后，App 仍可在系统托盘接收桌面提醒。"] }
   };
   var selectedPlatform = platform();
+
+  function installUrl() {
+    var url = new URL("/home?install=1", location.origin);
+    if (url.hostname !== "localhost" && url.hostname !== "127.0.0.1") url.protocol = "https:";
+    return url.href;
+  }
+  function embeddedBrowser() {
+    return /MicroMessenger|DingTalk|\bQQ\/|; wv\)/i.test(navigator.userAgent);
+  }
+
+  function latestWindowsRelease() {
+    if (!windowsReleaseRequest) {
+      windowsReleaseRequest = fetch(WINDOWS_FEED, { cache: "no-store" }).then(async function (response) {
+        if (!response.ok) throw new Error("版本清单暂不可用");
+        var release = await response.json();
+        var version = release?.version;
+        if (release?.schema !== 1 || typeof version !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+          throw new Error("版本清单有误");
+        }
+        var installer = release.platforms?.["win32-x64-setup"];
+        var expected = WINDOWS_RELEASES + "desktop-v" + version + "/ZhenxuanFuture-Setup-" + version + "-win-x64.exe";
+        if (installer?.url !== expected || !/^[a-f0-9]{64}$/.test(installer.sha256) || !Number.isSafeInteger(installer.size) || installer.size <= 0) {
+          throw new Error("Windows 安装包暂不可用");
+        }
+        return { version: version, url: expected };
+      }).finally(function () { windowsReleaseRequest = null; });
+    }
+    return windowsReleaseRequest;
+  }
+
+  function addWindowsDownload(actions, status) {
+    var download = document.createElement("a");
+    download.className = "xg-button xg-button-primary";
+    download.target = "_blank";
+    download.rel = "noopener noreferrer";
+    download.style.textDecoration = "none";
+    var retry = makeButton("重试", "xg-button");
+
+    async function load() {
+      retry.remove();
+      status.textContent = "正在查看 Windows App 最新版本…";
+      try {
+        var release = await latestWindowsRelease();
+        download.href = release.url;
+        download.textContent = "下载 Windows App " + release.version;
+        actions.prepend(download);
+        status.textContent = "Windows x64 安装版";
+      } catch (_) {
+        status.textContent = "暂时无法获取 Windows 安装包，请重试。";
+        actions.prepend(retry);
+      }
+    }
+    retry.addEventListener("click", load);
+    load();
+  }
 
   function renderInstall() {
     var body = dialog.querySelector(".xg-install-body");
@@ -150,38 +206,45 @@
     var status = document.createElement("p");
     status.className = "xg-install-status";
     status.setAttribute("role", "status");
-    status.textContent = selectedPlatform === "windows" ? "Windows 独立版 · 免安装 · 与网站共用账号、权限和数据，使用时需要联网。" : (isLogin ? "请先使用原网站账号登录，再完成安装。" : "当前提供网页版 App，与网站共用账号、权限和数据。业务操作需要联网。");
+    status.textContent = isLogin ? "请先使用原网站账号登录，再完成安装。" : "当前提供网页版 App，与网站共用账号、权限和数据。业务操作需要联网。";
+    if (selectedPlatform === "android") {
+      status.textContent = "安卓当前提供添加到桌面的网页版 App，暂无 APK 安装包；使用时需要联网。";
+      if (installed && platform() === "android") status.textContent = "已安装，可以从手机桌面或应用列表打开星脉甄选。";
+      else if (embeddedBrowser()) status.textContent += " 当前在应用内打开，请复制下方安装链接到手机浏览器。";
+      else if (!window.isSecureContext) status.textContent += " 当前网页不是安全连接，请先打开下方 HTTPS 安装页。";
+      else if (!installPrompt) status.textContent += " 浏览器尚未提供安装弹窗，请按上方第 2 步从浏览器菜单添加。";
+    }
     body.appendChild(status);
     var actions = document.createElement("div");
     actions.className = "xg-install-actions";
-    if (selectedPlatform === "windows") {
-      var download = document.createElement("a");
-      download.className = "xg-button xg-button-primary";
-      download.href = WINDOWS_APP;
-      download.target = "_blank";
-      download.rel = "noopener noreferrer";
-      download.textContent = "下载 Windows App";
-      download.style.textDecoration = "none";
-      actions.appendChild(download);
+    if (selectedPlatform === "windows") addWindowsDownload(actions, status);
+    if (selectedPlatform === "android" && !installed && !window.isSecureContext) {
+      var secure = document.createElement("a");
+      secure.className = "xg-button xg-button-primary";
+      secure.href = installUrl();
+      secure.textContent = "打开 HTTPS 安装页";
+      actions.appendChild(secure);
     }
-    if (installPrompt && !isLogin && selectedPlatform === platform() && selectedPlatform !== "windows") {
-      var install = makeButton("立即安装", "xg-button xg-button-primary");
+    if (installPrompt && !installed && !installBusy && window.isSecureContext && selectedPlatform === platform() && selectedPlatform !== "windows") {
+      var install = makeButton(selectedPlatform === "android" ? "安装到手机桌面" : "立即安装", "xg-button xg-button-primary");
       install.dataset.installNative = "1";
       install.addEventListener("click", async function () {
         var pending = installPrompt;
-        if (!pending) return;
+        if (!pending || installBusy) return;
         installPrompt = null;
+        installBusy = true;
         install.disabled = true;
         try {
           await pending.prompt();
           var choice = await pending.userChoice;
           status.textContent = choice.outcome === "accepted" ? "已接受安装，请在桌面或应用列表查看。" : "已取消安装，仍可按上方步骤安装。";
         } catch (_) { status.textContent = "请使用浏览器菜单中的安装入口。"; }
+        installBusy = false;
         install.hidden = true;
       });
       actions.appendChild(install);
     }
-    var preview = makeButton(selectedPlatform === "windows" ? "预览网页版界面" : (enabled ? "进入 App 界面" : "体验 App 界面"), selectedPlatform === "windows" ? "xg-button" : "xg-button xg-button-primary");
+    var preview = makeButton(selectedPlatform === "android" ? "预览网页版（不安装）" : (selectedPlatform === "windows" ? "预览网页版界面" : (enabled ? "进入 App 界面" : "体验 App 界面")), selectedPlatform === "windows" || selectedPlatform === "android" ? "xg-button" : "xg-button xg-button-primary");
     preview.addEventListener("click", function () { setMode(true); dialog.close(); if (isLogin) document.querySelector("#username")?.focus(); });
     actions.appendChild(preview);
     if (enabled && !standalone) {
@@ -192,7 +255,7 @@
     body.appendChild(actions);
     var copy = makeButton("复制安装链接", "xg-copy-link");
     copy.addEventListener("click", async function () {
-      var url = location.origin + "/home?install=1";
+      var url = installUrl();
       try { await navigator.clipboard.writeText(url); copy.textContent = "安装链接已复制"; }
       catch (_) { status.textContent = "安装链接：" + url; }
     });
