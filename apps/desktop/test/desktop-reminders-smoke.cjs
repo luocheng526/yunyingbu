@@ -129,7 +129,8 @@ server.listen(0, '127.0.0.1', async () => {
     }
     const popup = await waitFor(() => BrowserWindow.getAllWindows().find(w => w.getTitle() === '甄选未来提醒' && w.isVisible()), 'native popup');
     const title = () => popup.webContents.executeJavaScript("document.querySelector('h1').textContent");
-    assert.equal(await title(), task.title);
+    await waitFor(async () => await title() === task.title &&
+      await popup.webContents.executeJavaScript("!document.querySelector('[data-action=confirm]').disabled"), 'task reminder rendered');
     assert.equal(popup.isAlwaysOnTop(), true);
     const area = screen.getPrimaryDisplay().workArea;
     const bounds = popup.getBounds();
