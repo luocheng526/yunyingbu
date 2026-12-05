@@ -1,0 +1,75 @@
+name: Build macOS desktop app
+
+on:
+  push:
+    branches: [codex/macos-desktop-reminders]
+    paths:
+      - 'apps/desktop/**'
+      - '.github/workflows/build-macos-desktop.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install desktop dependencies
+        run: |
+          npm install --global pnpm@10
+          pnpm install --frozen-lockfile --ignore-scripts
+          node node_modules/electron/install.js
+      - name: Test desktop reminders
+        run: |
+          pnpm test
+          pnpm exec electron test/desktop-reminders-smoke.cjs
+      - name: Build universal DMG
+        id: build
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -n "$CSC_LINK" && -n "$APPLE_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" && -n "$APPLE_TEAM_ID" ]]; then
+            pnpm pack:mac -c.forceCodeSigning=true -c.mac.notarize=true
+            echo "kind=notarized" >> "$GITHUB_OUTPUT"
+          else
+            env -u CSC_LINK -u CSC_KEY_PASSWORD pnpm pack:mac -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
+            echo "kind=preview" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify the installation image
+        env:
+          PACKAGE_KIND: ${{ steps.build.outputs.kind }}
+        run: |
+          shopt -s failglob
+          images=(dist/ZhenxuanFuture-*-mac-universal.dmg)
+          test "${#images[@]}" -eq 1
+          mount="$(mktemp -d)"
+          hdiutil verify "${images[0]}"
+          hdiutil attach "${images[0]}" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/甄选未来.app"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$executable"
+          codesign --verify --deep --strict "$app"
+          test "$(readlink "$mount/Applications")" = /Applications
+          if [[ "$PACKAGE_KIND" == notarized ]]; then
+            xcrun stapler validate "$app"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZhenxuanFuture-mac-universal-${{ steps.build.outputs.kind }}
+          path: apps/desktop/dist/ZhenxuanFuture-*-mac-universal.dmg
+          if-no-files-found: error
