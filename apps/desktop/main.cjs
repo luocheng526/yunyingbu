@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { centeredBounds, allowedUrl, desktopOrigin } = require('./window-policy.cjs');
@@ -9,9 +9,12 @@ const { newerVersion } = require('./update-policy.cjs');
 const { subscribeToReleases } = require('./release-events.cjs');
 const { Reminders, reminderBounds, updateNotice } = require('./reminders.cjs');
 const windows = process.platform === 'win32';
+const mac = process.platform === 'darwin';
+const supportsReminders = windows || mac;
 const partition = 'persist:zhenxuan-native';
 const portablePath = process.env.PORTABLE_EXECUTABLE_FILE;
 const installedWindows = windows && app.isPackaged && !portablePath;
+const loginItemOptions = windows ? { args: ['--background'] } : {};
 
 const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
 let mainWindow, updater, releaseEvents, replacementJob, confirmingUpdate = false;
@@ -39,9 +42,10 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => openMain());
   app.whenReady().then(() => {
-    if (windows) setupReminders();
+    if (supportsReminders) setupReminders();
     setupUpdates();
-    if (!process.argv.includes('--background')) createWindow();
+    const backgroundLogin = mac && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
+    if (!mainWindow && !backgroundLogin && !process.argv.includes('--background')) createWindow();
   });
 }
 
@@ -54,16 +58,26 @@ function openMain() {
 }
 
 function setupReminders() {
-  const icon = path.join(__dirname, 'assets', 'icon.ico');
+  const icon = mac
+    ? nativeImage.createFromPath(path.join(__dirname, 'assets', 'logo-transparent.png')).resize({ height: 18 })
+    : path.join(__dirname, 'assets', 'icon.ico');
   tray = new Tray(icon);
   tray.setToolTip('甄选未来 · 桌面提醒');
-  tray.on('double-click', openMain);
+  if (windows) tray.on('double-click', openMain);
+  const canSetLoginItem = installedWindows || (mac && app.isPackaged);
   const refreshMenu = () => tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开甄选未来', click: openMain },
     { label: 'App 版本更新', click: openUpdates },
-    { label: '随 Windows 登录启动', type: 'checkbox', enabled: installedWindows,
-      checked: installedWindows && app.getLoginItemSettings({ args: ['--background'] }).openAtLogin,
-      click: ({ checked }) => { app.setLoginItemSettings({ openAtLogin: checked, args: ['--background'] }); refreshMenu(); } },
+    { label: mac ? '随 macOS 登录启动' : '随 Windows 登录启动', type: 'checkbox', enabled: canSetLoginItem,
+      checked: canSetLoginItem && app.getLoginItemSettings(loginItemOptions).openAtLogin,
+      click: ({ checked }) => {
+        try {
+          app.setLoginItemSettings({ ...loginItemOptions, openAtLogin: checked });
+        } catch (error) {
+          console.error('无法更改登录启动设置：', error.message);
+        }
+        refreshMenu();
+      } },
     { type: 'separator' },
     { label: '退出甄选未来', click: () => app.quit() },
   ]));
@@ -131,6 +145,7 @@ function syncReminderWindow(slot, item, count, windowTitle) {
         preload: path.join(__dirname, 'reminder-preload.cjs') },
     });
     slot.window = popup;
+    if (mac) popup.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     popup.on('close', event => { if (!quitting) event.preventDefault(); });
     popup.on('page-title-updated', event => event.preventDefault());
     popup.once('closed', () => { slot.window = null; slot.ready = false; slot.payload = null; });
@@ -288,7 +303,7 @@ ipcMain.handle('xm:update',async(event,action)=>{
 });
 
 function createWindow() {
-  Menu.setApplicationMenu(null);
+  if (!mac) Menu.setApplicationMenu(null);
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const bounds = centeredBounds(area);
   mainWindowIsLogin = false;
@@ -375,7 +390,7 @@ function createWindow() {
     loadErrorOpen = false;
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (response === 0) mainWindow.loadURL(target.href).catch(() => {});
-    else if (windows) mainWindow.hide();
+    else if (supportsReminders) mainWindow.hide();
     else mainWindow.close();
   });
   window.once('ready-to-show', async () => {
@@ -383,7 +398,7 @@ function createWindow() {
     if (!window.isDestroyed()) window.show();
   });
   mainWindow.on('close', event => {
-    if (!windows || quitting) return;
+    if (!supportsReminders || quitting) return;
     event.preventDefault();
     mainWindow.hide();
   });
@@ -404,6 +419,6 @@ ipcMain.on('xm:window', (event, action) => {
   }
 });
 app.on('activate', openMain);
-app.on('window-all-closed', () => { if (!windows && process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => { if (!supportsReminders) app.quit(); });
 app.on('before-quit', () => { quitting = true; updater?.pause(); });
 app.on('will-quit', () => { reminders?.stop(); releaseEvents?.stop(); });

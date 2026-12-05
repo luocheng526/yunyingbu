@@ -9,7 +9,7 @@
     "dev": "electron .",
     "test": "node --test test/*.test.cjs",
     "pack:win": "node scripts/pack-win.cjs",
-    "pack:mac": "electron-builder --mac zip --universal"
+    "pack:mac": "electron-builder --mac dmg --universal --publish never"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -34,7 +34,7 @@
       "icon": "assets/icon.ico"
     },
     "mac": {
-      "target": "zip",
+      "target": "dmg",
       "icon": "assets/icon.icns",
       "category": "public.app-category.business",
       "hardenedRuntime": true

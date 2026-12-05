@@ -6,7 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'zx-windows-reminders-'));
+const windows = process.platform === 'win32';
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'zx-desktop-reminders-'));
 app.setPath('userData', scratch);
 app.on('browser-window-created', (_event, window) => {
   window.setOpacity(0);
@@ -14,7 +15,7 @@ app.on('browser-window-created', (_event, window) => {
 });
 const task = { id: 'event:smoke', title: '新的工作任务', taskId: 'sample', url: '/work?tab=taskMine&task=sample' };
 const daily = { id: 'reminder:smoke', title: '请提交日报', workDate: '2026-12-05', url: '/work?tab=reports' };
-const unread = [task, daily];
+const unread = windows ? [task, daily] : [];
 const acknowledged = new Set();
 let enabled = false;
 let update;
@@ -23,36 +24,40 @@ let publishedRelease;
 let downloads = 0;
 let replacementCount = 0;
 
-const api = require.resolve('../update-service.cjs');
-require(api);
-require.cache[api].exports.UpdateService = class {
-  constructor({onState, cacheDir}) {
-    this.cacheDir = cacheDir;
-    update = patch => {
-      updateState = { ...updateState, ...patch };
-      onState(updateState);
-    };
-  }
-  check() {
-    if (publishedRelease && !updateState.update) update({status:'available',update:publishedRelease});
-    return this.snapshot();
-  }
-  async download() { downloads++; return this.emit({status:'downloading'}); }
-  snapshot() { return updateState; }
-  get state() { return this.snapshot(); }
-  emit(state) { update(state); return this.snapshot(); }
-  async verifiedPackage() { return { file: path.join(this.cacheDir, 'verified.exe'), update: updateState.update }; }
-  cancel() {}
-  pause() {}
-};
-const replacement = require.resolve('../portable-update.cjs');
-require(replacement);
-require.cache[replacement].exports.startReplacement = async args => {
-  assert.equal(path.basename(args.staged), 'verified.exe');
-  assert.equal(args.update.version, '0.2.11');
-  replacementCount++;
-  return {cancel() {}};
-};
+if (windows) mockWindowsUpdater();
+
+function mockWindowsUpdater() {
+  const api = require.resolve('../update-service.cjs');
+  require(api);
+  require.cache[api].exports.UpdateService = class {
+    constructor({onState, cacheDir}) {
+      this.cacheDir = cacheDir;
+      update = patch => {
+        updateState = { ...updateState, ...patch };
+        onState(updateState);
+      };
+    }
+    check() {
+      if (publishedRelease && !updateState.update) update({status:'available',update:publishedRelease});
+      return this.snapshot();
+    }
+    async download() { downloads++; return this.emit({status:'downloading'}); }
+    snapshot() { return updateState; }
+    get state() { return this.snapshot(); }
+    emit(state) { update(state); return this.snapshot(); }
+    async verifiedPackage() { return { file: path.join(this.cacheDir, 'verified.exe'), update: updateState.update }; }
+    cancel() {}
+    pause() {}
+  };
+  const replacement = require.resolve('../portable-update.cjs');
+  require(replacement);
+  require.cache[replacement].exports.startReplacement = async args => {
+    assert.equal(path.basename(args.staged), 'verified.exe');
+    assert.equal(args.update.version, '0.2.11');
+    replacementCount++;
+    return {cancel() {}};
+  };
+}
 
 const manifest = path.join(scratch, 'desktop-update.json.js');
 const writeManifest = (file, version) => fs.writeFileSync(file, JSON.stringify({ schema: 1, version }));
@@ -114,8 +119,15 @@ server.listen(0, '127.0.0.1', async () => {
     process.env.XM_DESKTOP_PREVIEW = 'http://127.0.0.1:' + server.address().port;
     require('../main.cjs');
     await app.whenReady();
+    const main = await waitFor(() => BrowserWindow.getAllWindows().find(w =>
+      w.getTitle() === '甄选未来' && w.isVisible()), 'signed-in window');
+    if (!windows) {
+      await waitFor(() => enabled, 'desktop reminders enabled');
+      main.close();
+      assert.equal(main.isVisible(), false);
+      unread.push(task, daily);
+    }
     const popup = await waitFor(() => BrowserWindow.getAllWindows().find(w => w.getTitle() === '甄选未来提醒' && w.isVisible()), 'native popup');
-    const main = BrowserWindow.getAllWindows().find(w => w !== popup);
     const title = () => popup.webContents.executeJavaScript("document.querySelector('h1').textContent");
     assert.equal(await title(), task.title);
     assert.equal(popup.isAlwaysOnTop(), true);
@@ -123,6 +135,15 @@ server.listen(0, '127.0.0.1', async () => {
     const bounds = popup.getBounds();
     assert.equal(bounds.x + bounds.width, area.x + area.width - 16);
     assert.equal(bounds.y + bounds.height, area.y + area.height - 16);
+    if (!windows) {
+      assert.equal(popup.isVisibleOnAllWorkspaces(), true);
+      assert.equal(main.isVisible(), false);
+      await verifyWorkActions(main, popup, title);
+      console.log('Mac smoke passed: closing the main window keeps task and daily reminders active.');
+      server.close();
+      app.quit();
+      return;
+    }
     main.close();
     assert.equal(main.isVisible(), false);
     await waitFor(() => releaseConnected, 'release stream connected');
@@ -145,13 +166,7 @@ server.listen(0, '127.0.0.1', async () => {
     assert.equal(acknowledged.size, 0);
     assert.equal(await title(), task.title);
     assert.equal(enabled, true);
-    await popup.webContents.executeJavaScript("document.querySelector('[data-action=confirm]').click()");
-    await waitFor(async () => await title() === daily.title &&
-      await popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'second queued notification');
-    await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
-    await waitFor(() => main.webContents.getURL().includes('/work?tab=reports'), 'report deep link');
-    await waitFor(() => acknowledged.size === 2, 'server acknowledgment');
-    assert.equal(popup.isVisible(),false);
+    await verifyWorkActions(main, popup, title);
     update({ status:'ready', progress:100 });
     await waitFor(async () => releasePopup.isVisible() && (await releaseTitle()) === '新版已就绪', 'verified desktop update notification');
     assert.equal(releasePopup.isAlwaysOnTop(), true);
@@ -188,3 +203,13 @@ server.listen(0, '127.0.0.1', async () => {
     app.exit(1);
   }
 });
+
+async function verifyWorkActions(main, popup, title) {
+  await popup.webContents.executeJavaScript("document.querySelector('[data-action=confirm]').click()");
+  await waitFor(async () => await title() === daily.title &&
+    await popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'second queued notification');
+  await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
+  await waitFor(() => main.isVisible() && main.webContents.getURL().includes('/work?tab=reports'), 'report deep link');
+  await waitFor(() => acknowledged.size === 2, 'server acknowledgment');
+  assert.equal(popup.isVisible(), false);
+}

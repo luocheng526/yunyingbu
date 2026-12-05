@@ -32,8 +32,10 @@ pnpm pack:win
 ```
 
 Windows x64 安装版为 `dist/ZhenxuanFuture-Setup-<版本>-win-x64.exe`，免安装版为 `dist/ZhenxuanFuture-<版本>-win-x64.exe`。
-开发环境可运行 `node_modules/.bin/electron test/windows-reminders-smoke.cjs`，用本地模拟站点检查置顶、任务、日报与更新弹窗。
-Mac 包须在 macOS 上执行 `pnpm pack:mac`，正式分发需要公司的 Apple 签名和公证配置；未在 Mac 真机上验证。
+Windows 和 macOS 可运行 `pnpm exec electron test/desktop-reminders-smoke.cjs`，用本地模拟站点检查任务和日报置顶弹窗、确认和跳转。Windows 额外检查更新弹窗。
+在 macOS 上运行 `pnpm pack:mac`，生成 `dist/ZhenxuanFuture-<版本>-mac-universal.dmg`，Apple 芯片和 Intel 芯片的 Mac 共用。Mac 版登录后会接收任务和日报提醒。关闭主窗口后可从菜单栏重新打开，退出应用后停止接收。用户可在菜单栏设置随 macOS 登录启动。
+
+GitHub Actions 在 `codex/macos-desktop-reminders` 构建并验证 DMG。配置 `MAC_CSC_LINK`、`MAC_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID` 后生成 Developer ID 签名和 Apple 公证的安装包。缺少公司签名或公证配置时生成临时签名预览包，供内部测试。
 此目录不生成 Android 或 iOS 原生包。
 
 开发可设置 `XM_DESKTOP_PREVIEW=http://127.0.0.1:端口` 使用本地服务；预览使用独立用户目录，不干扰员工正在使用的 App。`XM_DESKTOP_LOGIN_PREVIEW=1` 打开登录页。打包后的应用忽略这些环境变量，固定连接正式公司站点。不要在客户端中加入管理员密码或会话。
