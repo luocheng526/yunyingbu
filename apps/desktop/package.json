@@ -1,6 +1,6 @@
 {
   "name": "zhenxuan-future-desktop",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "甄选未来员工桌面应用，使用真实系统毛玻璃窗口",
   "author": "甄选未来",
@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "electron .",
     "test": "node --test test/*.test.cjs",
-    "pack:win": "electron-builder --win portable nsis --x64",
+    "pack:win": "node scripts/pack-win.cjs",
     "pack:mac": "electron-builder --mac zip --universal"
   },
   "devDependencies": {

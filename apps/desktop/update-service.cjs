@@ -1,7 +1,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { FEED_URL, newerVersion, validateManifest, allowedDownloadRedirect } = require('./update-policy.cjs');
+const { FEED_URL, newerVersion, releaseAssetUrl, validateManifest, allowedDownloadRedirect } = require('./update-policy.cjs');
+const { assembleUpdate, writeChunks } = require('./differential-update.cjs');
 
 async function limitedText(response, maxBytes) {
   const chunks = []; let bytes = 0;
@@ -25,10 +26,31 @@ async function verifyFile(filename, update) {
   } finally { await handle.close(); }
 }
 
+function createAssetFetcher(fetch) {
+  const resolved = new Map();
+  return async (initialUrl, options) => {
+    let url = resolved.get(initialUrl) || initialUrl;
+    for (let hops = 0; hops <= 5; hops++) {
+      if (!allowedDownloadRedirect(url)) throw new Error('更新包跳转来源不正确');
+      const response = await fetch(url, { ...options, credentials:'omit', redirect:'manual' });
+      if (![301,302,303,307,308].includes(response.status)) {
+        if (response.ok) resolved.set(initialUrl, url);
+        return response;
+      }
+      const next = response.headers.get('location');
+      await response.body?.cancel();
+      if (!next) break;
+      url = new URL(next, url).href;
+    }
+    throw new Error('更新下载地址无效');
+  };
+}
+
 class UpdateService {
-  constructor({ currentVersion, supported, installer = false, cacheDir, fetch, onState = () => {}, onError = () => {} }) {
+  constructor({ currentVersion, supported, installer = false, baseFile, cacheDir, fetch, onState = () => {}, onError = () => {} }) {
     this.cacheDir = cacheDir; this.fetch = fetch; this.onState = onState; this.onError = onError;
     this.installer = installer;
+    this.baseFile = baseFile;
     this.state = { status: supported ? 'idle' : 'unsupported', currentVersion, supported, update: null, progress: 0, message: '', checkedAt: null };
     this.pending = null; this.file = null; this.controller = null; this.lastCheck = 0;
   }
@@ -76,44 +98,63 @@ class UpdateService {
     return path.join(this.cacheDir, 'ready-' + update.sha256 + '.exe');
   }
   async downloadNow() {
-    const update = this.state.update; let handle, directory;
+    const update = this.state.update;
+    let directory;
     this.controller = new AbortController();
     const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(15 * 60 * 1000)]);
-    this.emit({status:'downloading',phase:'download',message:'',progress:0});
-    try {
-      let url = update.url, response;
-      for (let hops = 0; hops <= 5; hops++) {
-        if (!allowedDownloadRedirect(url)) throw new Error('更新包跳转来源不正确');
-        response = await this.fetch(url, { credentials:'omit', redirect:'manual', signal });
-        if (![301,302,303,307,308].includes(response.status)) break;
-        const next = response.headers.get('location'); await response.body?.cancel();
-        if (!next) throw new Error('更新下载地址无效');
-        url = new URL(next,url).href;
+    const fetchAsset = createAssetFetcher(this.fetch);
+    const tryDifferential = !!(this.baseFile && update.blockMap);
+    this.emit({status:'downloading',phase:'download',message:'',progress:0,
+      downloadMode:tryDifferential ? 'differential' : 'full'});
+    let lastEmit = 0;
+    const progress = bytes => {
+      if (Date.now()-lastEmit > 200) {
+        lastEmit = Date.now();
+        this.emit({progress:Math.min(99,Math.floor(bytes/update.size*100))});
       }
-      if (!response?.ok) throw new Error('更新下载失败，请检查网络后重试');
+    };
+    try {
       await fs.mkdir(this.cacheDir,{recursive:true});
       directory = await fs.mkdtemp(path.join(this.cacheDir,'download-'));
       const partial = path.join(directory,'package.partial');
-      handle = await fs.open(partial,'wx');
-      let received = 0, lastEmit = 0;
-      for await (const chunk of response.body) {
-        if (signal.aborted) throw signal.reason;
-        received += chunk.length;
-        if (received > update.size) throw new Error('更新包大小校验失败，请重新下载');
-        // FileHandle.write may write fewer bytes than requested.
-        let offset = 0;
-        while (offset < chunk.length) { const result = await handle.write(chunk,offset,chunk.length-offset); offset += result.bytesWritten; }
-        if (Date.now()-lastEmit > 200) { lastEmit = Date.now(); this.emit({progress:Math.min(99,Math.floor(received/update.size*100))}); }
+      let verified = false;
+      if (tryDifferential) {
+        try {
+          const assembled = await assembleUpdate({
+            baseFile:this.baseFile, baseUrl:releaseAssetUrl(this.state.currentVersion,this.installer),
+            update, destination:partial, fetchAsset, signal, onProgress:progress,
+          });
+          if (assembled) {
+            await verifyFile(partial,update);
+            verified = true;
+          }
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error.code !== 'ENOENT') this.onError(error);
+        }
       }
-      await handle.close(); handle = null;
-      await verifyFile(partial,update);
+      if (!verified) {
+        if (tryDifferential) this.emit({downloadMode:'full',progress:0});
+        const handle = await fs.open(partial,'w');
+        try {
+          const response = await fetchAsset(update.url,{signal});
+          if (response.status !== 200 || !response.body) {
+            await response.body?.cancel();
+            throw new Error('更新下载失败，请检查网络后重试');
+          }
+          await writeChunks(handle,response.body,update.size,signal,progress);
+        } finally {
+          await handle.close();
+        }
+        await verifyFile(partial,update);
+      }
+      signal.throwIfAborted();
       this.file = this.cachedPath(update);
       await fs.rename(partial,this.file);
       await fs.rmdir(directory).catch(() => {});
       return this.emit({status:'ready',progress:100,message:''});
     } catch (error) {
       this.onError(error);
-      if (handle) await handle.close();
       if (directory) { await fs.rm(path.join(directory,'package.partial'),{force:true}); await fs.rmdir(directory).catch(()=>{}); }
       this.file = null;
       if (this.controller.signal.aborted) return this.emit({status:'available',progress:0,message:'已取消下载'});

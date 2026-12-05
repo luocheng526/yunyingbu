@@ -7,6 +7,7 @@ function createUpdateFetch(net) {
     // update policy before issuing the next request, without forwarding cookies.
     return new Promise((resolve,reject)=>{
       const request=net.request({url,method:'GET',redirect:'manual',credentials:'omit',useSessionCookies:false,cache:'no-store'});
+      for (const [name, value] of Object.entries(options.headers || {})) request.setHeader(name, value);
       let response;
       const abort=()=>{request.abort();const error=options.signal?.reason||new Error('Download cancelled');response?.destroy(error);reject(error);};
       request.on('error',error=>{response?.destroy(error);reject(error);});

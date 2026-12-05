@@ -38,7 +38,8 @@ function render(state) {
   byId('progress-row').hidden = status !== 'downloading';
   byId('progress').value = progress || 0;
   byId('percent').textContent = (progress || 0) + '%';
-  byId('status').textContent = message || descriptions[status] || '请稍后重试。';
+  const preparingDifference = status === 'downloading' && state.downloadMode === 'differential';
+  byId('status').textContent = message || (preparingDifference ? '正在复用已有文件，仅下载有变化的部分。' : descriptions[status]) || '请稍后重试。';
   byId('status').toggleAttribute('data-verified', status === 'ready' && !message);
   byId('save-hint').hidden = status !== 'ready';
   later.textContent = update ? '稍后' : '关闭';

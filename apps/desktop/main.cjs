@@ -187,9 +187,13 @@ async function checkAndPrepareUpdate() {
 
 function setupUpdates() {
   const cacheDir = path.join(app.getPath('userData'),'app-updates');
+  // electron-builder saves the last NSIS installer here after each successful install.
+  const baseFile = installedWindows && process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, 'zhenxuan-future-desktop-updater', 'installer.exe')
+    : portablePath;
   updater = new UpdateService({currentVersion:app.getVersion(),
     supported:app.isPackaged && windows && process.arch === 'x64',
-    installer:installedWindows,
+    installer:installedWindows, baseFile,
     cacheDir, fetch:createUpdateFetch(net),
     onState:state=>{
       const notice = updateNotice(state);
