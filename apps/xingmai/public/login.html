@@ -2,10 +2,10 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>星脉甄选运营中心</title>
-    <link rel="icon" href="/login-logo.png" />
-    <link rel="stylesheet" href="/login.css?v=0.1.90" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/shared/tab-icon.png?v=0.1.1361-glass-app" /><link rel="shortcut icon" href="/favicon.ico?v=0.1.1361-glass-app" />
+    <link rel="stylesheet" href="/login.css?v=20261203-21" />
     <script>
       (function () {
         try {
@@ -17,22 +17,233 @@
         } catch (_) {}
       })();
     </script>
+      <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="星脉甄选" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="theme-color" content="#1677ff" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=0.1.1361-glass-app" />
+    <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
     <main class="LoginPage login-page login-split">
       <section class="login-hero" aria-label="运营中心视觉">
         <div class="hero-bg" aria-hidden="true">
-          <img class="hero-scene" src="/login-scene.jpg" width="1223" height="841" alt="" decoding="async" fetchpriority="low" />
+          <div class="hero-scene-frame">
+            <img class="hero-scene" src="/login-scene.jpg?v=20261203-3" width="1223" height="841" alt="" decoding="async" />
+            <picture class="hero-mascot">
+              <source media="(min-width: 851px) and (min-height: 541px)" srcset="/login-mascot.png" />
+              <img width="2000" height="2000" alt="" decoding="async" />
+            </picture>
+            <svg class="hero-dashboard" viewBox="0 0 1223 841" aria-hidden="true" focusable="false">
+              <defs>
+                <filter id="login-scene-sharpen" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+                  <feGaussianBlur in="SourceGraphic" stdDeviation=".9" result="soft" />
+                  <feComposite in="SourceGraphic" in2="soft" operator="arithmetic" k2="1.38" k3="-.38" />
+                </filter>
+                <linearGradient id="kpi-blue-first">
+                  <stop stop-color="#055be6" /><stop offset=".5" stop-color="#0b4bc9" /><stop offset="1" stop-color="#0743b3" />
+                </linearGradient>
+                <linearGradient id="kpi-blue">
+                  <stop stop-color="#0644b2" /><stop offset="1" stop-color="#0743b3" />
+                </linearGradient>
+                <linearGradient id="kpi-blue-right">
+                  <stop stop-color="#053da8" /><stop offset="1" stop-color="#074ac3" />
+                </linearGradient>
+                <filter id="dashboard-readout-blend" x="-10%" y="-10%" width="120%" height="120%">
+                  <feGaussianBlur stdDeviation="1.2" />
+                </filter>
+                <linearGradient id="dashboard-reflection" x2="18%" y2="100%">
+                  <stop stop-color="#58cfff" stop-opacity="0" />
+                  <stop offset=".38" stop-color="#81ddff" stop-opacity=".11" />
+                  <stop offset=".5" stop-color="#c1f3ff" stop-opacity=".52" />
+                  <stop offset=".58" stop-color="#6cd9ff" stop-opacity=".19" />
+                  <stop offset="1" stop-color="#41aaff" stop-opacity="0" />
+                </linearGradient>
+                <radialGradient id="dashboard-tip-glow">
+                  <stop stop-color="#c2f4ff" stop-opacity=".52" />
+                  <stop offset=".4" stop-color="#65d6ff" stop-opacity=".3" />
+                  <stop offset="1" stop-color="#4faeff" stop-opacity="0" />
+                </radialGradient>
+                <clipPath id="dashboard-bar-one"><path d="M915 558 944 555 967 557v49l-23 4-29-4z" /></clipPath>
+                <clipPath id="dashboard-bar-two"><path d="M975 535 1005 533 1029 535v77l-24 4-30-5z" /></clipPath>
+                <clipPath id="dashboard-bar-three"><path d="M1038 503 1071 500 1095 502v114l-24 6-33-5z" /></clipPath>
+                <clipPath id="dashboard-bar-four"><path d="M1105 458 1142 455 1166 458v164l-24 6-37-6z" /></clipPath>
+              </defs>
+              <g class="dashboard-detail" fill="none" stroke-linejoin="round">
+                <ellipse cx="994" cy="437" rx="45" ry="52" />
+                <ellipse cx="994" cy="437" rx="31" ry="36" />
+                <path d="M915 558 944 556 967 557 M944 557v51 M975 535l30-2 24 1 M1005 535v79 M1038 502l33-2 24 1 M1071 502v117 M1105 458l37-3 24 2 M1142 457v168" />
+              </g>
+              <g class="dashboard-light">
+                <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+                  <path class="dashboard-beam dashboard-trend-light" pathLength="100"
+                    d="M720 365 729 355 738 358 745 354 762 333 779 340 788 336 810 309 825 315 837 305 850 292 869 271" />
+                  <path class="dashboard-beam dashboard-trend-light dashboard-trend-glint" pathLength="100"
+                    d="M720 365 729 355 738 358 745 354 762 333 779 340 788 336 810 309 825 315 837 305 850 292 869 271" />
+                  <path class="dashboard-beam dashboard-ring-light" pathLength="100"
+                    d="M994 392a38 45 0 1 1 0 90 38 45 0 1 1 0 -90" />
+                  <path class="dashboard-beam dashboard-arrow-light" pathLength="100"
+                    d="M900 547C984 531 1067 479 1132 411L1152 378" />
+                </g>
+                <ellipse class="dashboard-arrow-glow" cx="1146" cy="388" rx="14" ry="15" fill="url(#dashboard-tip-glow)" />
+                <g fill="url(#dashboard-reflection)">
+                  <g clip-path="url(#dashboard-bar-one)">
+                    <rect class="dashboard-reflection" x="914" y="609" width="54" height="43" style="--rise:-99px;--start:.19" />
+                  </g>
+                  <g clip-path="url(#dashboard-bar-two)">
+                    <rect class="dashboard-reflection" x="974" y="615" width="56" height="46" style="--rise:-128px;--start:.2375" />
+                  </g>
+                  <g clip-path="url(#dashboard-bar-three)">
+                    <rect class="dashboard-reflection" x="1037" y="622" width="59" height="52" style="--rise:-174px;--start:.285" />
+                  </g>
+                  <g clip-path="url(#dashboard-bar-four)">
+                    <rect class="dashboard-reflection" x="1104" y="629" width="63" height="66" style="--rise:-241px;--start:.3325" />
+                  </g>
+                </g>
+              </g>
+              <g class="dashboard-values">
+                <g transform="matrix(1 -.15 0 1 916 340)">
+                  <rect x="-3" y="-43" width="66" height="66" rx="4" fill="url(#kpi-blue-first)" filter="url(#dashboard-readout-blend)" />
+                  <text class="dashboard-label" y="-21">总成交额</text>
+                  <text data-value="1268.5" data-unit="万" textLength="60" lengthAdjust="spacingAndGlyphs">1,268.5万</text>
+                  <text class="dashboard-delta" y="17">↑ 12.6%</text>
+                </g>
+                <g transform="matrix(1 -.14 0 1 1006 327)">
+                  <rect x="-3" y="-43" width="57" height="66" rx="4" fill="url(#kpi-blue)" filter="url(#dashboard-readout-blend)" />
+                  <text class="dashboard-label" y="-21">访客数</text>
+                  <text data-value="86.2" data-unit="万" textLength="50" lengthAdjust="spacingAndGlyphs">86.2万</text>
+                  <text class="dashboard-delta" y="17">↑ 8.3%</text>
+                </g>
+                <g transform="matrix(1 -.14 0 1 1101 313)">
+                  <rect x="-3" y="-43" width="59" height="66" rx="4" fill="url(#kpi-blue-right)" filter="url(#dashboard-readout-blend)" />
+                  <text class="dashboard-label" y="-21">转化率</text>
+                  <text data-value="5.42" data-unit="%" textLength="53" lengthAdjust="spacingAndGlyphs">5.42%</text>
+                  <text class="dashboard-delta" y="17">↑ 1.8%</text>
+                </g>
+                <g transform="translate(994 445)">
+                  <rect x="-27" y="-17" width="54" height="21" rx="6" fill="#093db1" />
+                  <text text-anchor="middle" textLength="47" lengthAdjust="spacingAndGlyphs">78.6%</text>
+                </g>
+              </g>
+              <svg class="hero-slogan-writing" x="925" y="652" width="250" height="155" viewBox="0 0 250 155">
+                <defs>
+                  <g class="hero-slogan-paths">
+                  <path id="slogan-stroke-1" pathLength="1" d="M26 58Q26 74 24 88" />
+                  <path id="slogan-stroke-2" pathLength="1" d="M26 59Q43 48 44 51Q46 50 47 85L42 81" />
+                  <path id="slogan-stroke-3" pathLength="1" d="M30 68l11-6" />
+                  <path id="slogan-stroke-4" pathLength="1" d="M29 77l12-7" />
+                  <path id="slogan-stroke-5" pathLength="1" d="M36 56q1 12 1 28" />
+                  <path id="slogan-stroke-6" pathLength="1" d="M64 50l15-6" />
+                  <path id="slogan-stroke-7" pathLength="1" d="M59 63q12-7 26-12" />
+                  <path id="slogan-stroke-8" pathLength="1" d="M72 39q1 13-3 26q7-4 12-4l-6 10" />
+                  <path id="slogan-stroke-9" pathLength="1" d="M70 71q6 1 9 5" />
+                  <path id="slogan-stroke-10" pathLength="1" d="M104 39q1 11 1 21" />
+                  <path id="slogan-stroke-11" pathLength="1" d="M111 33q2 8 0 26" />
+                  <path id="slogan-stroke-12" pathLength="1" d="M96 50l4 5" />
+                  <path id="slogan-stroke-13" pathLength="1" d="M118 43q0 3-5 8" />
+                  <path id="slogan-stroke-14" pathLength="1" d="M94 65q13-5 30-10" />
+                  <path id="slogan-stroke-15" pathLength="1" d="M26 104l4 3" />
+                  <path id="slogan-stroke-16" pathLength="1" d="M23 118q5-5 6-5l-1 15 6-10" />
+                  <path id="slogan-stroke-17" pathLength="1" d="M40 100q2 2 1 21" />
+                  <path id="slogan-stroke-18" pathLength="1" d="M41 111l7-5" />
+                  <path id="slogan-stroke-19" pathLength="1" d="M35 124l18-8" />
+                  <path id="slogan-stroke-20" pathLength="1" d="M61 93l-3 11" />
+                  <path id="slogan-stroke-21" pathLength="1" d="M60 100l15-6" />
+                  <path id="slogan-stroke-22" pathLength="1" d="M68 88q1 13 1 27" />
+                  <path id="slogan-stroke-23" pathLength="1" d="M62 108l12-6" />
+                  <path id="slogan-stroke-24" pathLength="1" d="M58 119l22-10" />
+                  <path id="slogan-stroke-25" pathLength="1" d="M93 77l2 3" />
+                  <path id="slogan-stroke-26" pathLength="1" d="M86 85l14-6 M89 85l2 4 M98 80l-1 7" />
+                  <path id="slogan-stroke-27" pathLength="1" d="M83 94l21-10" />
+                  <path id="slogan-stroke-28" pathLength="1" d="M90 94l2 7 M90 94l10-5 1 10" />
+                  <path id="slogan-stroke-29" pathLength="1" d="M92 97l9-4 M92 101l9-4" />
+                  <path id="slogan-stroke-30" pathLength="1" d="M89 104l-1 6" />
+                  <path id="slogan-stroke-31" pathLength="1" d="M92 105q7 7 13 0l-1-2" />
+                  <path id="slogan-stroke-32" pathLength="1" d="M98 101l2 1 M105 98l4 2" />
+                  <path id="slogan-stroke-33" pathLength="1" d="M114 75l15-6" />
+                  <path id="slogan-stroke-34" pathLength="1" d="M116 80l1 9 M116 80l14-6-2 9" />
+                  <path id="slogan-stroke-35" pathLength="1" d="M117 84l12-6 M117 89l11-7" />
+                  <path id="slogan-stroke-36" pathLength="1" d="M123 70q4 21-9 30" />
+                  <path id="slogan-stroke-37" pathLength="1" d="M115 92q11 3 24 2" />
+                  <path id="slogan-stroke-38" pathLength="1" d="M144 63l-3 8 M143 67l8-4 M147 65l2 3" />
+                  <path id="slogan-stroke-39" pathLength="1" d="M155 58l-3 9 M154 63l8-4 M157 62l2 3" />
+                  <path id="slogan-stroke-40" pathLength="1" d="M146 73l-1 2 M145 78l-1 15" />
+                  <path id="slogan-stroke-41" pathLength="1" d="M150 73l11-5q2 6 2 22l-4-3" />
+                  <path id="slogan-stroke-42" pathLength="1" d="M151 77l-1 9 M151 77l6-3 1 9 M151 80l6-2 M151 85l7-4" />
+                  <path id="slogan-stroke-43" pathLength="1" d="M175 53q2 2 0 4 M184 48q4 3-4 9" />
+                  <path id="slogan-stroke-44" pathLength="1" d="M174 63l3 7 M174 63q8-8 13-6q3 2-2 10" />
+                  <path id="slogan-stroke-45" pathLength="1" d="M176 66l11-5 M177 70l8-4" />
+                  <path id="slogan-stroke-46" pathLength="1" d="M169 79l26-11" />
+                  <path id="slogan-stroke-47" pathLength="1" d="M181 57q1 16 3 32" />
+                  <path id="slogan-stroke-48" pathLength="1" d="M37 147C97 118 164 97 237 91" />
+                  </g>
+                  <mask id="slogan-pending-ink" maskUnits="userSpaceOnUse" x="0" y="0" width="250" height="155">
+                    <rect width="250" height="155" fill="#fff" />
+                    <g class="hero-slogan-strokes" fill="none" stroke="#000" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+                    <use href="#slogan-stroke-1" style="--start:0.0747;--duration:0.0244" />
+                    <use href="#slogan-stroke-2" style="--start:0.0901;--duration:0.0244" />
+                    <use href="#slogan-stroke-3" style="--start:0.1054;--duration:0.0244" />
+                    <use href="#slogan-stroke-4" style="--start:0.1208;--duration:0.0244" />
+                    <use href="#slogan-stroke-5" style="--start:0.1362;--duration:0.0244" />
+                    <use href="#slogan-stroke-6" style="--start:0.1605;--duration:0.0244" />
+                    <use href="#slogan-stroke-7" style="--start:0.1768;--duration:0.0244" />
+                    <use href="#slogan-stroke-8" style="--start:0.1931;--duration:0.0244" />
+                    <use href="#slogan-stroke-9" style="--start:0.2092;--duration:0.0244" />
+                    <use href="#slogan-stroke-10" style="--start:0.235;--duration:0.0244" />
+                    <use href="#slogan-stroke-11" style="--start:0.249;--duration:0.0244" />
+                    <use href="#slogan-stroke-12" style="--start:0.263;--duration:0.0244" />
+                    <use href="#slogan-stroke-13" style="--start:0.277;--duration:0.0244" />
+                    <use href="#slogan-stroke-14" style="--start:0.291;--duration:0.0244" />
+                    <use href="#slogan-stroke-15" style="--start:0.3185;--duration:0.0244" />
+                    <use href="#slogan-stroke-16" style="--start:0.3309;--duration:0.0244" />
+                    <use href="#slogan-stroke-17" style="--start:0.3433;--duration:0.0244" />
+                    <use href="#slogan-stroke-18" style="--start:0.3558;--duration:0.0244" />
+                    <use href="#slogan-stroke-19" style="--start:0.3682;--duration:0.0244" />
+                    <use href="#slogan-stroke-20" style="--start:0.3841;--duration:0.0244" />
+                    <use href="#slogan-stroke-21" style="--start:0.3965;--duration:0.0244" />
+                    <use href="#slogan-stroke-22" style="--start:0.4089;--duration:0.0244" />
+                    <use href="#slogan-stroke-23" style="--start:0.4212;--duration:0.0244" />
+                    <use href="#slogan-stroke-24" style="--start:0.4336;--duration:0.0244" />
+                    <use href="#slogan-stroke-25" style="--start:0.4473;--duration:0.0244" />
+                    <use href="#slogan-stroke-26" style="--start:0.4567;--duration:0.0244" />
+                    <use href="#slogan-stroke-27" style="--start:0.4662;--duration:0.0244" />
+                    <use href="#slogan-stroke-28" style="--start:0.4756;--duration:0.0244" />
+                    <use href="#slogan-stroke-29" style="--start:0.4852;--duration:0.0244" />
+                    <use href="#slogan-stroke-30" style="--start:0.4946;--duration:0.0244" />
+                    <use href="#slogan-stroke-31" style="--start:0.5041;--duration:0.0244" />
+                    <use href="#slogan-stroke-32" style="--start:0.5136;--duration:0.0244" />
+                    <use href="#slogan-stroke-33" style="--start:0.5308;--duration:0.0244" />
+                    <use href="#slogan-stroke-34" style="--start:0.5407;--duration:0.0244" />
+                    <use href="#slogan-stroke-35" style="--start:0.5506;--duration:0.0244" />
+                    <use href="#slogan-stroke-36" style="--start:0.5606;--duration:0.0244" />
+                    <use href="#slogan-stroke-37" style="--start:0.5704;--duration:0.0244" />
+                    <use href="#slogan-stroke-38" style="--start:0.5895;--duration:0.0244" />
+                    <use href="#slogan-stroke-39" style="--start:0.5989;--duration:0.0244" />
+                    <use href="#slogan-stroke-40" style="--start:0.6085;--duration:0.0244" />
+                    <use href="#slogan-stroke-41" style="--start:0.6179;--duration:0.0244" />
+                    <use href="#slogan-stroke-42" style="--start:0.6274;--duration:0.0313" />
+                    <use href="#slogan-stroke-43" style="--start:0.6503;--duration:0.0244" />
+                    <use href="#slogan-stroke-44" style="--start:0.6607;--duration:0.0244" />
+                    <use href="#slogan-stroke-45" style="--start:0.6711;--duration:0.0244" />
+                    <use href="#slogan-stroke-46" style="--start:0.6815;--duration:0.0244" />
+                    <use href="#slogan-stroke-47" style="--start:0.6919;--duration:0.0244" />
+                    <use href="#slogan-stroke-48" style="--start:0.7272;--duration:0.1207" />
+                    </g>
+                  </mask>
+                </defs>
+                <g mask="url(#slogan-pending-ink)">
+                  <image data-slogan-floor width="250" height="155" />
+                </g>
+              </svg>
+            </svg>
+          </div>
         </div>
 
         <header class="hero-top">
           <div class="hero-brand">
             <img class="hero-logo" src="/login-logo.png" alt="星脉甄选" />
           </div>
-          <p class="hero-slogan">
-            <span>聚焦数据 · 精细运营 · 共创增长</span>
-            <small>BETTER DATA  BETTER OPERATION  BETTER GROWTH</small>
-          </p>
         </header>
 
         <div class="hero-body">
@@ -42,10 +253,8 @@
               <span class="hero-line">用数据驱动运营</span>
               <span class="hero-line">让每一份努力都有回报</span>
             </h2>
-            <p class="hero-pills">更高效 ｜ 更专业 ｜ 更有结果</p>
 
-            <div class="hero-lower">
-            <ul class="hero-cards">
+            <ul class="hero-cards hero-lower">
               <li>
                 <b class="card-ico" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="30" height="30" focusable="false">
@@ -60,7 +269,6 @@
                   <strong>数据中心</strong>
                   <span>经营数据 · 实时洞察 · 决策支持</span>
                 </div>
-                <i aria-hidden="true"></i>
               </li>
               <li>
                 <b class="card-ico" aria-hidden="true">
@@ -76,7 +284,6 @@
                   <strong>运营中心</strong>
                   <span>工单管理 · 流程审批 · 高效协同</span>
                 </div>
-                <i aria-hidden="true"></i>
               </li>
               <li>
                 <b class="card-ico" aria-hidden="true">
@@ -94,58 +301,68 @@
                   <strong>组织中心</strong>
                   <span>组织架构 · 权责管理 · 人才发展</span>
                 </div>
-                <i aria-hidden="true"></i>
               </li>
             </ul>
-            <div class="hero-visual" aria-hidden="true"></div>
-            </div>
           </div>
         </div>
 
-        <p class="hero-foot">
-          <span>星脉甄选 × 京东生态 × 共创电商新未来</span>
-          <small>TOGETHER FOR A BRIGHTER FUTURE</small>
-        </p>
+        <p class="hero-foot">星脉甄选 × 京东生态</p>
       </section>
 
       <section class="login-pane">
         <form id="login-form" class="login-card" method="post" action="/api/auth/login" autocomplete="on" novalidate>
           <h1>星脉管理系统</h1>
-          <p class="login-lead">欢迎使用星脉甄选运营中心</p>
+          <p class="login-lead" data-login-lead>使用星脉账号登录</p>
+          <div data-password-step>
+            <label class="field-label" for="username">账号</label>
+            <div class="field">
+              <input id="username" name="username" type="text" autocomplete="username" required placeholder="请输入账号" />
+            </div>
+            <p class="field-error" id="username-error" hidden>请输入账号。</p>
 
-          <label class="field">
-            <span class="field-ico" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z" /></svg>
-            </span>
-            <input id="username" name="username" type="text" autocomplete="username" required placeholder="请输入账号" />
-          </label>
+            <label class="field-label" for="password">密码</label>
+            <div class="field">
+              <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="请输入密码" />
+              <button class="eye" type="button" data-toggle-password aria-controls="password" aria-label="显示密码"></button>
+            </div>
+            <p class="field-error" id="password-error" hidden>请输入密码。</p>
 
-          <label class="field">
-            <span class="field-ico" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M17 9h-1V7a4 4 0 0 0-8 0v2H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-7-2a2 2 0 0 1 4 0v2h-4zm7 12H7v-8h10z" /></svg>
-            </span>
-            <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="请输入密码" />
-            <button class="eye" type="button" data-toggle-password aria-label="显示密码"></button>
-          </label>
-
-          <div class="login-row">
-            <label class="remember">
-              <input id="remember" name="remember" type="checkbox" />
-              记住我
-            </label>
-            <button class="forgot" type="button" data-forgot>忘记密码？</button>
+            <div class="login-row">
+              <label class="remember">
+                <input id="remember" name="remember" type="checkbox" />
+                记住我
+              </label>
+              <button class="forgot" type="button" data-forgot>忘记密码？</button>
+            </div>
           </div>
 
-          <button class="submit" type="submit" data-submit>登 录</button>
-          <p class="error" data-error hidden></p>
-          <p class="hint">演示账号 luocheng / ChangeMe123!</p>
+          <div data-verification-step hidden>
+            <label class="field-label" for="login-code">邮箱验证码</label>
+            <div class="field">
+              <input id="login-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="邮箱验证码" placeholder="输入 6 位邮箱验证码" />
+            </div>
+            <p class="field-error" id="login-code-error" hidden>请输入 6 位邮箱验证码。</p>
+            <div class="login-row">
+              <button class="forgot" type="button" data-verification-back>返回登录</button>
+              <button class="forgot" type="button" data-verification-resend>重新发送</button>
+            </div>
+          </div>
+
+          <button class="submit" type="submit" data-submit>登录</button>
+          <p class="sr-only" data-login-status role="status"></p>
+          <p class="error" data-error role="alert" hidden></p>
+          <details class="hint">
+            <summary>演示账号</summary>
+            <p>luocheng / ChangeMe123!</p>
+          </details>
         </form>
 
-        <p class="login-foot">
-          <span>数据 · 运营 · 组织 · 人才 · 增长</span>
-          <small>DATA · OPERATION · ORGANIZATION · TALENT · GROWTH</small>
-        </p>
-        <div class="login-wave" aria-hidden="true"></div>
+        <section class="login-card" data-security-notice aria-labelledby="login-security-title" hidden>
+          <h1 id="login-security-title" tabindex="-1">异地登录提醒</h1>
+          <p class="login-lead" data-security-detail></p>
+          <button class="submit" type="button" data-security-continue>继续进入</button>
+          <div class="login-security-actions"><a class="forgot" href="/me?tab=devices">查看登录设备</a></div>
+        </section>
       </section>
     </main>
 
@@ -160,10 +377,21 @@
         var password = document.getElementById("password");
         var remember = document.getElementById("remember");
         var error = document.querySelector("[data-error]");
+        var status = document.querySelector("[data-login-status]");
         var submit = document.querySelector("[data-submit]");
         var toggle = document.querySelector("[data-toggle-password]");
         var themeBtn = document.querySelector("[data-login-theme]");
         var forgot = document.querySelector("[data-forgot]");
+        var loginLead = document.querySelector("[data-login-lead]");
+        var passwordStep = document.querySelector("[data-password-step]");
+        var verificationStep = document.querySelector("[data-verification-step]");
+        var verificationBack = document.querySelector("[data-verification-back]");
+        var resend = document.querySelector("[data-verification-resend]");
+        var loginCode = document.getElementById("login-code");
+        var securityNotice = document.querySelector("[data-security-notice]");
+        var securityContinue = document.querySelector("[data-security-continue]");
+        var challengeId = "";
+        var submitLabel = submit.textContent;
 
         function applyTheme(theme) {
           document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
@@ -188,15 +416,92 @@
           toggle.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
         });
 
-        forgot.addEventListener("click", function () {
-          error.textContent = "请联系管理员开通或重置密码。";
+        function showMessage(message, information) {
+          error.classList.toggle("is-information", Boolean(information));
+          error.textContent = message;
           error.hidden = false;
+        }
+
+        function setInvalid(input, invalid) {
+          var feedback = document.getElementById(input.id + "-error");
+          feedback.hidden = !invalid;
+          if (invalid) {
+            input.setAttribute("aria-invalid", "true");
+            input.setAttribute("aria-describedby", feedback.id);
+          } else {
+            input.removeAttribute("aria-invalid");
+            input.removeAttribute("aria-describedby");
+          }
+        }
+
+        [username, password, loginCode].forEach(function (input) {
+          input.addEventListener("input", function () {
+            if (input.hasAttribute("aria-invalid")) setInvalid(input, false);
+            error.hidden = true;
+          });
         });
 
-        form.addEventListener("submit", async function (event) {
-          event.preventDefault();
+        forgot.addEventListener("click", function () {
+          showMessage("请联系管理员开通或重置密码。", true);
+        });
+
+        function showVerification(nextChallenge, recipientType) {
+          challengeId = nextChallenge;
+          passwordStep.hidden = true;
+          verificationStep.hidden = false;
+          loginLead.textContent = recipientType === "self"
+            ? "验证码已发送到你的验证邮箱，5 分钟内有效。"
+            : "验证码已发送到对应经理的邮箱，5 分钟内有效。";
+          submitLabel = "验证并登录";
+          loginCode.value = "";
+          setInvalid(loginCode, false);
+          loginCode.focus();
+        }
+
+        verificationBack.addEventListener("click", function () {
+          challengeId = "";
+          verificationStep.hidden = true;
+          passwordStep.hidden = false;
+          loginLead.textContent = "使用星脉账号登录";
+          submitLabel = "登录";
+          submit.textContent = submitLabel;
           error.hidden = true;
+          setInvalid(loginCode, false);
+          password.value = "";
+          loginCode.value = "";
+          password.focus();
+        });
+
+        async function logIn(sendNewCode) {
+          if (submit.disabled) return;
+          error.hidden = true;
+          var verifying = !sendNewCode && challengeId;
+          if (passwordStep.hidden) {
+            if (verifying && !/^[0-9]{6}$/.test(loginCode.value.trim())) {
+              setInvalid(loginCode, true);
+              loginCode.focus();
+              return;
+            }
+          } else {
+            var missingUsername = !username.value.trim();
+            var missingPassword = !password.value;
+            setInvalid(username, missingUsername);
+            setInvalid(password, missingPassword);
+            if (missingUsername || missingPassword) {
+              (missingUsername ? username : password).focus();
+              return;
+            }
+          }
+          var startingControl = document.activeElement;
+          var pendingLabel = passwordStep.hidden
+            ? (verifying ? "正在验证…" : "正在发送验证码…")
+            : "正在登录…";
           submit.disabled = true;
+          submit.setAttribute("data-pending", "");
+          submit.textContent = pendingLabel;
+          status.textContent = pendingLabel;
+          resend.disabled = true;
+          verificationBack.disabled = true;
           try {
             var res = await fetch("/api/auth/login", {
               method: "POST",
@@ -204,24 +509,186 @@
               body: JSON.stringify({
                 username: username.value.trim(),
                 password: password.value,
-                remember: remember.checked
+                remember: remember.checked,
+                challengeId: verifying || undefined,
+                code: verifying ? loginCode.value.trim() : undefined
               })
             });
             var data = await res.json();
-            if (!res.ok) throw new Error(data.error || "登录失败");
+            if (res.status === 202 && data.verificationRequired && data.challengeId) {
+              showVerification(data.challengeId, data.recipientType);
+              return;
+            }
+            if (data.restartVerification) {
+              challengeId = "";
+              loginCode.value = "";
+              setInvalid(loginCode, false);
+              submitLabel = "获取新验证码";
+              loginLead.textContent = "请重新获取邮箱验证码。";
+            }
+            if (!res.ok || !data.ok) {
+              throw new Error(data.retryAfter ? "请在 " + data.retryAfter + " 秒后重新发送验证码。" : data.error || "登录失败");
+            }
             if (remember.checked) localStorage.setItem(KEY, username.value.trim());
             else localStorage.removeItem(KEY);
             var back = location.pathname + location.search;
-            window.location.replace(back.indexOf("/work") === 0 ? back : (data.user && data.user.home) || "/data");
+            var next = back.indexOf("/work") === 0 ? back : (data.user && data.user.home) || "/data";
+            if (data.securityNotice) {
+              securityNotice.querySelector("[data-security-detail]").textContent =
+                data.securityNotice.time + "　" + data.securityNotice.detail;
+              securityContinue.onclick = function () { window.location.replace(next); };
+              form.hidden = true;
+              securityNotice.hidden = false;
+              securityNotice.querySelector("h1").focus();
+              return;
+            }
+            window.location.replace(next);
           } catch (err) {
-            error.textContent = err.message || "连不上服务器。请确认地址是 https://zx.xingmaierp.cc/login。";
-            error.hidden = false;
+            showMessage(err.message || "连不上服务器。请确认地址是 https://zx.xingmaierp.cc/login。");
           } finally {
             submit.disabled = false;
+            submit.removeAttribute("data-pending");
+            submit.textContent = submitLabel;
+            status.textContent = "";
+            resend.disabled = false;
+            verificationBack.disabled = false;
+            if (!form.hidden && document.activeElement === document.body &&
+                (startingControl === submit || startingControl === resend)) {
+              startingControl.focus();
+            }
           }
+        }
+
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          logIn(false);
         });
+        resend.addEventListener("click", function () { logIn(true); });
       })();
     </script>
-    <script src="/shared/app/app-experience.js?v=glass-20261123-1"></script>
+    <script>
+      (() => {
+        const hero = document.querySelector(".login-hero");
+        const chart = hero.querySelector(".hero-dashboard");
+        const image = hero.querySelector(".hero-scene");
+        const motion = matchMedia("(prefers-reduced-motion: no-preference) and (min-width: 851px) and (min-height: 541px)");
+        const counters = Array.from(chart.querySelectorAll("[data-value]"), node => {
+          const digits = node.dataset.value.split(".")[1].length;
+          const format = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+          return { node, target: Number(node.dataset.value), format, complete: node.textContent };
+        });
+        let frame = 0;
+        let floorRequested = false;
+
+        function finishCounters() {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          for (const { node, complete } of counters) node.textContent = complete;
+        }
+
+        function prepareSloganFloor() {
+          if (floorRequested || !motion.matches || !image.naturalWidth) return;
+          const patch = chart.querySelector(".hero-slogan-writing");
+          const { x, y, width, height } = patch.viewBox.baseVal;
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext("2d");
+          if (!context) return;
+          floorRequested = true;
+          chart.removeAttribute("data-ready");
+
+          // Remove the baked lettering and its edges only inside the traced strokes.
+          context.lineWidth = 13;
+          context.lineCap = "round";
+          context.lineJoin = "round";
+          for (const stroke of patch.querySelectorAll(".hero-slogan-paths path")) {
+            context.stroke(new Path2D(stroke.getAttribute("d")));
+          }
+          const mask = context.getImageData(x, y, width, height).data;
+          context.clearRect(0, 0, width, height);
+          context.drawImage(image, patch.x.baseVal.value, patch.y.baseVal.value, width, height, 0, 0, width, height);
+          const texture = context.getImageData(0, 0, width, height);
+          const colors = new Float32Array(texture.data);
+          const covered = [];
+
+          // Sample both sides of each stroke so the surrounding blue reflections meet evenly.
+          for (let pixel = 0; pixel < width * height; pixel++) {
+            const offset = pixel * 4;
+            if (!mask[offset + 3]) {
+              texture.data[offset + 3] = 0;
+              continue;
+            }
+            covered.push(offset);
+            let left = pixel - 1, right = pixel + 1, above = pixel - width, below = pixel + width;
+            while (mask[left * 4 + 3]) left--;
+            while (mask[right * 4 + 3]) right++;
+            while (mask[above * 4 + 3]) above -= width;
+            while (mask[below * 4 + 3]) below += width;
+            for (let channel = 0; channel < 3; channel++) {
+              const horizontal = (texture.data[left * 4 + channel] * (right - pixel) + texture.data[right * 4 + channel] * (pixel - left)) / (right - left);
+              const vertical = (texture.data[above * 4 + channel] * (below - pixel) + texture.data[below * 4 + channel] * (pixel - above)) / (below - above);
+              colors[offset + channel] = (horizontal + 2 * vertical) / 3;
+            }
+          }
+
+          const stride = width * 4;
+          for (let pass = 0; pass < 72; pass++) {
+            for (const offset of covered) {
+              for (let channel = 0; channel < 3; channel++) {
+                const pixel = offset + channel;
+                colors[pixel] = (colors[pixel - 4] + colors[pixel + 4] + 2 * (colors[pixel - stride] + colors[pixel + stride])) / 6;
+              }
+            }
+          }
+          for (const offset of covered) {
+            texture.data.set(colors.subarray(offset, offset + 3), offset);
+          }
+
+          context.putImageData(texture, 0, 0);
+          const floor = patch.querySelector("[data-slogan-floor]");
+          floor.addEventListener("load", () => {
+            chart.setAttribute("data-slogan-ready", "");
+            chart.setAttribute("data-ready", "");
+          }, { once: true });
+          floor.addEventListener("error", () => chart.setAttribute("data-ready", ""), { once: true });
+          floor.setAttribute("href", canvas.toDataURL());
+        }
+
+        function begin() {
+          chart.setAttribute("data-ready", "");
+          prepareSloganFloor();
+          if (!motion.matches || document.hidden) return;
+
+          const start = performance.now();
+          function draw(now) {
+            const elapsed = now - start;
+            counters.forEach(({ node, target, format }, index) => {
+              const progress = Math.min(1, Math.max(0, (elapsed - index * 90) / 1450));
+              const value = format.format(target * (1 - (1 - progress) ** 2)) + node.dataset.unit;
+              if (node.textContent !== value) node.textContent = value;
+            });
+            if (elapsed < 1630) frame = requestAnimationFrame(draw);
+            else finishCounters();
+          }
+          draw(start);
+        }
+
+        function syncVisibility() {
+          chart.toggleAttribute("data-paused", document.hidden);
+          if (document.hidden) finishCounters();
+        }
+
+        motion.addEventListener("change", () => {
+          finishCounters();
+          prepareSloganFloor();
+        });
+        document.addEventListener("visibilitychange", syncVisibility);
+        syncVisibility();
+        if (image.complete && image.naturalWidth) begin();
+        else image.addEventListener("load", begin, { once: true });
+      })();
+    </script>
+    <script src="/shared/app/app-experience.js?v=windows-install-20261205-1"></script>
   </body>
 </html>
