@@ -14,6 +14,109 @@
   const field=(label,name,type='text',value='',full=false,extra='')=>`<label class="wc-field ${full?'full':''}"><span>${esc(label)}</span>${type==='textarea'?`<textarea name="${esc(name)}" ${extra}>${esc(value)}</textarea>`:`<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}>`}</label>`;
   const opts=(rows,value='',blank='全部')=>`${blank!=null?`<option value="">${esc(blank)}</option>`:''}${rows.map(r=>{const id=typeof r==='string'?r:r.id,label=typeof r==='string'?r:r.name;return `<option value="${esc(id)}" ${String(value)===String(id)?'selected':''}>${esc(label)}</option>`;}).join('')}`;
   const select=(label,name,rows,value='',blank='请选择',full=false)=>`<label class="wc-field ${full?'full':''}"><span>${esc(label)}</span><select name="${name}" aria-label="${esc(label)}">${opts(rows,value,blank)}</select></label>`;
+  function assigneePicker(people){
+    return `<div class="wc-field">
+      <label for="wc-assignee-search">负责人 *</label>
+      <div class="wc-assignee-picker">
+        <input id="wc-assignee-search" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="wc-assignee-options" placeholder="输入姓名搜索" autocomplete="off" required>
+        <input type="hidden" name="assignee">
+        <div class="wc-people-panel wc-assignee-panel" hidden>
+          <div id="wc-assignee-options" class="wc-people-options" role="listbox" aria-label="可选负责人">
+            ${people.map((p,index)=>`<div id="wc-assignee-option-${index}" class="wc-people-option" role="option" aria-selected="false" data-id="${esc(p.id)}" data-name="${esc(p.name)}">${esc(p.name)}${p.teamName?' · '+esc(p.teamName):''}</div>`).join('')}
+          </div>
+          <div class="wc-people-empty" role="status" hidden>${people.length?'没有找到匹配的人员':'暂无可选负责人'}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+  function bindAssigneePicker(form){
+    const search=form.querySelector('#wc-assignee-search'),assignee=form.elements.assignee;
+    const panel=form.querySelector('.wc-assignee-panel'),emptyMessage=panel.querySelector('.wc-people-empty');
+    const options=[...panel.querySelectorAll('[role=option]')];
+    let matches=[],active=null;
+    const query=()=>search.value.trim().toLocaleLowerCase();
+    function highlight(option){
+      active?.setAttribute('aria-selected','false');
+      active=option;
+      if(active){
+        active.setAttribute('aria-selected','true');
+        search.setAttribute('aria-activedescendant',active.id);
+        active.scrollIntoView({block:'nearest'});
+      }else search.removeAttribute('aria-activedescendant');
+    }
+    function open(){
+      const term=assignee.value?'':query();
+      matches=options.filter(option=>{
+        option.hidden=!option.dataset.name.toLocaleLowerCase().includes(term);
+        return !option.hidden;
+      });
+      highlight(null);
+      emptyMessage.hidden=matches.length>0;
+      panel.hidden=false;
+      search.setAttribute('aria-expanded','true');
+    }
+    function close(){
+      highlight(null);
+      panel.hidden=true;
+      search.setAttribute('aria-expanded','false');
+    }
+    function setAssignee(id){
+      if(assignee.value===id)return;
+      assignee.value=id;
+      assignee.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    function choose(option){
+      search.value=option.textContent;
+      search.setCustomValidity('');
+      setAssignee(option.dataset.id);
+      close();
+    }
+    function exactMatch(){
+      const term=query();
+      const exact=matches.filter(option=>option.dataset.name.toLocaleLowerCase()===term);
+      return exact.length===1?exact[0]:null;
+    }
+    function openForEditing(){
+      if(assignee.value)search.select();
+      open();
+    }
+    search.addEventListener('focus',openForEditing);
+    search.addEventListener('click',()=>{if(panel.hidden)openForEditing();});
+    search.addEventListener('input',()=>{
+      setAssignee('');
+      search.setCustomValidity(search.value?'请从候选名单中选择负责人':'');
+      open();
+    });
+    search.addEventListener('blur',()=>{
+      const option=!panel.hidden&&!assignee.value&&exactMatch();
+      if(option)choose(option);
+      else close();
+    });
+    panel.addEventListener('mousedown',event=>{if(event.target.closest('[role=option]'))event.preventDefault();});
+    panel.addEventListener('click',event=>{
+      const option=event.target.closest('[role=option]');
+      if(option)choose(option);
+    });
+    search.addEventListener('keydown',event=>{
+      if(event.isComposing||event.keyCode===229)return;
+      if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+        event.preventDefault();
+        if(panel.hidden)open();
+        if(!matches.length)return;
+        const step=event.key==='ArrowDown'?1:-1;
+        const index=active?matches.indexOf(active)+step:step>0?0:matches.length-1;
+        highlight(matches[Math.max(0,Math.min(index,matches.length-1))]);
+      }else if(event.key==='Escape'&&!panel.hidden){
+        event.preventDefault();
+        close();
+      }else if(event.key==='Enter'&&!panel.hidden){
+        event.preventDefault();
+        const option=active||exactMatch()||(!assignee.value&&query()&&matches.length===1&&matches[0]);
+        if(option)choose(option);
+        else if(assignee.value)close();
+      }
+    });
+  }
   function collaboratorPicker(people){
     return `<div class="wc-field wc-collaborators"><div class="wc-people-label">协作人 <span>可选 · 可多选</span></div><details class="wc-people-picker"><summary aria-label="选择协作人"><span class="wc-people-value is-empty">不添加协作人</span><svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="wc-people-panel"><div class="wc-people-search"><input type="search" aria-label="搜索协作人" placeholder="搜索姓名或团队" autocomplete="off"></div><div class="wc-people-options" role="group" aria-label="可选协作人">${people.map(p=>`<label class="wc-people-option" data-search="${esc((p.name+' '+(p.teamName||'')).toLocaleLowerCase())}"><span class="wc-person"><span class="wc-avatar" aria-hidden="true">${esc(p.name.slice(-2))}</span><span class="wc-people-person"><strong>${esc(p.name)}</strong><small>${esc(p.teamName||p.role||'')}</small></span></span><input type="checkbox" name="collaborators" value="${esc(p.id)}" data-name="${esc(p.name)}" aria-label="${esc(p.name)}"></label>`).join('')}<div class="wc-people-empty" ${people.length?'hidden':''}>${people.length?'没有找到匹配的人员':'暂无可选协作人'}</div></div><div class="wc-people-footer"><span class="wc-people-count" aria-live="polite">已选 0 人</span><button type="button" class="wc-people-clear" disabled>清空</button><button type="button" class="wc-people-done">完成</button></div></div></details></div>`;
   }
@@ -965,7 +1068,7 @@
         <div class="wc-note">${parent?'父任务：'+esc(parent.title)+'。子任务完成后，父任务仍需单独验收。':'所属团队按负责人自动记录；实际发布人始终保留。'}</div>
         <form class="wc-form" data-form="publish" data-key="${crypto.randomUUID()}" data-parent="${esc(parent?.id||'')}">
           ${field('任务标题 *','title','text','',true,'required maxlength="200"')}
-          ${select('负责人 *','assignee',data.options.assignees.map(p=>({id:p.id,name:p.name+' · '+p.teamName})))}
+          ${assigneePicker(data.options.assignees)}
           ${select('验收人 *','reviewer',data.options.reviewers,data.me.id,null)}
           ${select('关联店铺','shop_id',data.options.shops,'','不关联店铺')}
           ${select('优先级','priority',['普通','高','紧急','低'],'普通',null)}
@@ -978,14 +1081,16 @@
           ${fileInput()}${formEnd('发布任务')}
         </form>`);
       const form=dialog.querySelector('form');
+      bindAssigneePicker(form);
       bindCollaboratorPicker(form);
       setupFiles(form);
       window.XmWorkRich.bind(form);
       form.elements.assignee.addEventListener('change',()=>{
-        const p=data.options.assignees.find(x=>x.id===form.assignee.value);
-        const reviewers=data.options.reviewers.filter(r=>p?.reviewerIds.includes(r.id));
+        const p=data.options.assignees.find(x=>String(x.id)===form.assignee.value);
+        const reviewers=p?data.options.reviewers.filter(r=>p.reviewerIds.includes(r.id)):data.options.reviewers;
+        const shops=p?data.options.shops.filter(s=>p.shops.includes(s.name)):data.options.shops;
         form.reviewer.innerHTML=opts(reviewers,data.me.id,null);
-        form.shop_id.innerHTML=opts(data.options.shops.filter(s=>p?.shops.includes(s.name)),'','不关联店铺');
+        form.shop_id.innerHTML=opts(shops,'','不关联店铺');
       });
     }
     const taskImageMime=/^image\/(?:png|jpeg|gif|webp|bmp)$/i;

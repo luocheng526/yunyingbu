@@ -12,6 +12,12 @@ html[data-theme=dark] .wc .wc-people-picker>summary,html[data-theme=dark] .wc-pe
 .wc-compose-saved{display:inline-flex;width:140px;height:110px;margin:6px 10px 10px 0;padding:6px;border:1px solid var(--wc-line);border-radius:8px;background:var(--wc-bg);vertical-align:top;cursor:zoom-in}.wc-compose-saved img{max-width:100%;max-height:100%;object-fit:contain;margin:auto}.wc input[type=text],.wc input[type=search],.wc textarea{user-select:text;-webkit-user-select:text}
 
 .wc-nav-count:not([hidden]){display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;min-width:18px;height:18px;padding:0 5px;margin-inline-start:6px;border-radius:999px;background:#c6283a;color:#fff;font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.wc-assignee-picker { position:relative; min-width:0; }
+.wc-assignee-panel .wc-people-options { padding:5px; }
+.wc-assignee-panel .wc-people-option[aria-selected="true"] {
+  outline:2px solid var(--wc-blue);
+  outline-offset:-2px;
+}
 .wc-task-section{margin:18px 0;padding:0 0 16px;border-bottom:1px solid var(--wc-line)}
 .wc-task-section h3,.wc-task-execution h4{margin:0 0 6px}
 .wc-task-section .wc-text,.wc-task-execution .wc-text{margin:8px 0;overflow-wrap:anywhere}
