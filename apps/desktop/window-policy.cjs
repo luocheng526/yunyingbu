@@ -25,4 +25,14 @@ function desktopOrigin(packaged, developmentUrl) {
   return url.origin;
 }
 
-module.exports = { PRODUCTION_ORIGIN, centeredBounds, allowedUrl, desktopOrigin };
+function updateWindowChrome(platform) {
+  const backgroundColor = '#131b2e';
+  if (platform !== 'win32') return { backgroundColor };
+  return {
+    backgroundColor,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: backgroundColor, symbolColor: '#dbe7ff', height: 33 },
+  };
+}
+
+module.exports = { PRODUCTION_ORIGIN, centeredBounds, allowedUrl, desktopOrigin, updateWindowChrome };

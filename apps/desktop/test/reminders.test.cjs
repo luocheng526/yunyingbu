@@ -126,7 +126,7 @@ test('keeps work navigation on the company work route and the window inside the 
   assert.equal(workNotice({ ...task, url: origin + '/work-admin' }, origin).url, origin + '/work');
   assert.equal(workNotice({ ...report, deliveryStatus: 'cancelled' }, origin), null);
   assert.deepEqual(reminderBounds({ x: -1920, y: 40, width: 1920, height: 1040 }),
-    { x: -396, y: 880, width: 380, height: 184 });
+    { x: -396, y: 898, width: 380, height: 166 });
   assert.equal(reminderBounds({ x: 0, y: 0, width: 1920, height: 1040 }, true).height, 116);
 });
 

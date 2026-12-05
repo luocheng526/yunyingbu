@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, Menu, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { centeredBounds, allowedUrl, desktopOrigin } = require('./window-policy.cjs');
+const { centeredBounds, allowedUrl, desktopOrigin, updateWindowChrome } = require('./window-policy.cjs');
 const { UpdateService } = require('./update-service.cjs');
 const { startReplacement } = require('./portable-update.cjs');
 const { createUpdateFetch } = require('./update-network.cjs');
@@ -119,6 +119,7 @@ function syncReminderWindows(work, count, update) {
 function syncReminderWindow(slot, item, count, windowTitle) {
   if (!item) {
     slot.window?.hide();
+    slot.payload = slot.key = null;
     return;
   }
   if (!slot.window) {
@@ -126,14 +127,14 @@ function syncReminderWindow(slot, item, count, windowTitle) {
       ...reminderBounds(screen.getPrimaryDisplay().workArea, item.today), show: false,
       title: windowTitle, frame: false, resizable: false, minimizable: false,
       maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
-      autoHideMenuBar: true, backgroundColor: '#f7faf7',
+      autoHideMenuBar: true, backgroundColor: '#101b35',
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
         preload: path.join(__dirname, 'reminder-preload.cjs') },
     });
     slot.window = popup;
     popup.on('close', event => { if (!quitting) event.preventDefault(); });
     popup.on('page-title-updated', event => event.preventDefault());
-    popup.once('closed', () => { slot.window = null; slot.ready = false; slot.payload = null; });
+    popup.once('closed', () => { slot.window = null; slot.ready = false; slot.payload = slot.key = null; });
     popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     popup.webContents.on('will-navigate', event => event.preventDefault());
     popup.webContents.once('did-finish-load', () => {
@@ -148,7 +149,9 @@ function syncReminderWindow(slot, item, count, windowTitle) {
   const signature = JSON.stringify(payload);
   if (slot.payload !== signature) {
     slot.payload = signature;
-    slot.window.webContents.send('xm:reminder:notice', payload);
+    const animate = slot.key !== key;
+    slot.key = key;
+    slot.window.webContents.send('xm:reminder:notice', { ...payload, animate });
   }
 }
 
@@ -178,14 +181,14 @@ function openUpdates() {
     return;
   }
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const width = Math.min(520, area.width - 24);
-  const height = Math.min(486, area.height - 24);
+  const width = Math.min(524, area.width - 24);
+  const height = Math.min(410, area.height - 24);
   const panel = new BrowserWindow({
     x: area.x + Math.floor((area.width - width) / 2),
     y: area.y + Math.floor((area.height - height) / 2),
     width, height, title: '甄选未来 · 版本更新', show: false, autoHideMenuBar: true,
     maximizable: false, minimizable: false, resizable: false, fullscreenable: false,
-    backgroundColor: '#f7faf7', icon: path.join(__dirname, 'assets', 'icon.ico'),
+    ...updateWindowChrome(process.platform), icon: path.join(__dirname, 'assets', 'icon.ico'),
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false,
       preload: path.join(__dirname, 'update-window-preload.cjs'),
@@ -203,7 +206,8 @@ function openUpdates() {
       catch (error) { console.error('无法保留更新提醒', error.message); }
     }
   });
-  panel.loadFile(path.join(__dirname, 'renderer', 'update-window.html')).catch(console.error);
+  const options = windows ? { query: { chrome: 'overlay' } } : undefined;
+  panel.loadFile(path.join(__dirname, 'renderer', 'update-window.html'), options).catch(console.error);
   if (['idle','current'].includes(updater.snapshot().status)) void checkAndPrepareUpdate();
 }
 

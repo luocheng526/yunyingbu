@@ -118,6 +118,16 @@ server.listen(0, '127.0.0.1', async () => {
     const main = BrowserWindow.getAllWindows().find(w => w !== popup);
     const title = () => popup.webContents.executeJavaScript("document.querySelector('h1').textContent");
     assert.equal(await title(), task.title);
+    await waitFor(() => popup.webContents.executeJavaScript(`document.body.dataset.kind === 'task' &&
+      document.querySelector('.notice-brand img').naturalWidth > 0`), 'task popup shows the company logo');
+    const motion = await popup.webContents.executeJavaScript(`({
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      name: getComputedStyle(document.querySelector('.heading')).animationName,
+      scrollbarFree: document.documentElement.clientWidth === innerWidth &&
+        document.documentElement.clientHeight === innerHeight,
+    })`);
+    assert.equal(motion.name, motion.reduced ? 'none' : 'notice-enter');
+    assert.equal(motion.scrollbarFree, true);
     assert.equal(popup.isAlwaysOnTop(), true);
     const area = screen.getPrimaryDisplay().workArea;
     const bounds = popup.getBounds();
@@ -148,12 +158,14 @@ server.listen(0, '127.0.0.1', async () => {
     await popup.webContents.executeJavaScript("document.querySelector('[data-action=confirm]').click()");
     await waitFor(async () => await title() === daily.title &&
       await popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'second queued notification');
+    assert.equal(await popup.webContents.executeJavaScript("document.body.dataset.kind"), 'daily');
     await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
     await waitFor(() => main.webContents.getURL().includes('/work?tab=reports'), 'report deep link');
     await waitFor(() => acknowledged.size === 2, 'server acknowledgment');
     assert.equal(popup.isVisible(),false);
     update({ status:'ready', progress:100 });
     await waitFor(async () => releasePopup.isVisible() && (await releaseTitle()) === '新版已就绪', 'verified desktop update notification');
+    await waitFor(() => releasePopup.webContents.executeJavaScript("document.querySelector('.notice-brand img').naturalWidth > 0"), 'update popup shows the company logo');
     assert.equal(releasePopup.isAlwaysOnTop(), true);
     assert.equal(releasePopup.getBounds().height,116);
     assert.equal(await releasePopup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.11');
@@ -163,18 +175,49 @@ server.listen(0, '127.0.0.1', async () => {
     const versionUI = () => versionWindow.webContents.executeJavaScript(`({
       title:document.querySelector('h1').textContent, version:document.querySelector('#next-version').textContent,
       status:document.querySelector('#status').textContent, notes:document.querySelector('#notes').textContent,
-      button:document.querySelector('#primary').textContent, fits:document.body.scrollHeight <= innerHeight
+      button:document.querySelector('#primary').textContent, fits:document.body.scrollHeight <= innerHeight,
+      chrome:!document.querySelector('#window-bar').hidden,
     })`);
     await waitFor(async () => (await versionUI()).title === '新版已就绪', 'version window reads ready state');
-    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.11',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true});
+    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.11',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true,chrome:true});
+    const activityUI = () => versionWindow.webContents.executeJavaScript(`({
+      visible: !document.querySelector('#update-sweep').hidden,
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      names: document.getAnimations().map(animation => animation.animationName).sort(),
+    })`);
+    const readyActivity = await activityUI();
+    assert.equal(readyActivity.visible, false);
+    assert.deepEqual(readyActivity.names, readyActivity.reduced ? [] : ['detail-light']);
     assert.equal(releasePopup.isVisible(),false);
     assert.deepEqual([...acknowledged], [task.id, daily.id]);
+    update({ status:'downloading', progress:64 });
+    await waitFor(() => versionWindow.webContents.executeJavaScript(`document.querySelector('#percent').textContent === '64%' &&
+      document.querySelector('#step-package').getAttribute('aria-current') === 'step'`), 'download progress uses the update state');
+    const downloadingActivity = await activityUI();
+    assert.equal(downloadingActivity.visible, true);
+    assert.deepEqual(downloadingActivity.names, downloadingActivity.reduced
+      ? [] : ['detail-light', 'step-spin', 'update-sweep']);
+    await versionWindow.webContents.executeJavaScript("document.querySelector('#notes-toggle').click()");
+    assert.equal(await versionWindow.webContents.executeJavaScript("document.querySelector('#notes-scroll').hidden"), false);
+    update({ status:'error', progress:64, resumable:true, message:'连接中断' });
+    await waitFor(async () => (await versionUI()).button === '继续下载', 'paused download can be resumed');
+    const pausedActivity = await activityUI();
+    assert.equal(pausedActivity.visible, false);
+    assert.deepEqual(pausedActivity.names, []);
+    update({ status:'ready', progress:100, resumable:false, message:'' });
+    await waitFor(async () => (await versionUI()).title === '新版已就绪', 'verified package returns to details');
     const quit = app.quit.bind(app);
     let restart = 0;
     try {
       app.quit = () => { restart++; };
       await versionWindow.webContents.executeJavaScript("document.querySelector('#primary').click()");
       await waitFor(() => restart === 1, 'one-click confirmed restart');
+      await waitFor(() => versionWindow.webContents.executeJavaScript(`document.querySelector('#step-install').getAttribute('aria-current') === 'step' &&
+        document.querySelector('#step-package').dataset.step === 'done'`), 'installation progress uses the update state');
+      const installingActivity = await activityUI();
+      assert.equal(installingActivity.visible, true);
+      assert.deepEqual(installingActivity.names, installingActivity.reduced
+        ? [] : ['detail-light', 'step-spin', 'update-sweep']);
       assert.equal(replacementCount, 1);
     } finally {
       app.quit = quit;

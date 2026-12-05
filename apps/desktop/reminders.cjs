@@ -235,7 +235,7 @@ function updateNotice(state) {
 
 function reminderBounds(area, compact = false, bottomOffset = 0) {
   const width = Math.min(380, area.width);
-  const height = Math.min(compact ? 116 : 184, area.height);
+  const height = Math.min(compact ? 116 : 166, area.height);
   return { width, height, x: Math.max(area.x, area.x + area.width - width - 16),
     y: Math.max(area.y, area.y + area.height - height - 16 - bottomOffset) };
 }
