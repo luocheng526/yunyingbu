@@ -120,7 +120,7 @@ server.listen(0, '127.0.0.1', async () => {
     require('../main.cjs');
     await app.whenReady();
     const main = await waitFor(() => BrowserWindow.getAllWindows().find(w =>
-      w.getTitle() === '甄选未来' && w.isVisible()), 'signed-in window');
+      w.webContents.getURL() === process.env.XM_DESKTOP_PREVIEW + '/home' && w.isVisible()), 'signed-in window');
     if (!windows) {
       await waitFor(() => enabled, 'desktop reminders enabled');
       main.close();
