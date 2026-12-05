@@ -14,8 +14,11 @@ const installedWindows = windows && app.isPackaged && !portablePath;
 
 const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
 const material = backgroundFor(process.platform, os.release());
-let mainWindow, updater, updateTimer, updateStartTimer, replacementJob, confirmingUpdate = false;
-let reminders, reminderWindow, updateWindow, tray, reminderReady = false, quitting = false;
+let mainWindow, updater, updateTimer, replacementJob, confirmingUpdate = false;
+let reminders, updateWindow, tray, quitting = false;
+const workReminder = {};
+const releaseReminder = {};
+const UPDATE_CHECK_INTERVAL = 15000;
 const cssFiles = ['desktop.css', 'modules.css', 'layout.css', 'update-entry.css'];
 const logo = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'logo-transparent.png')).toString('base64');
 function rendererSource() {
@@ -78,12 +81,15 @@ function setupReminders() {
     origin, filename: path.join(app.getPath('userData'), 'reminder-actions.json'),
     fetch: (url, options) => website.fetch(url, options),
     getSession: async () => (await website.cookies.get({ url: origin, name: 'mk_sid' }))[0]?.value || null,
-    onChange: syncReminderWindow,
+    onChange: syncReminderWindows,
   });
   website.cookies.on('changed', (_event, cookie) => {
     if (cookie.name === 'mk_sid' && cookie.domain?.replace(/^\./, '') === new URL(origin).hostname) reminders.sessionChanged();
   });
-  powerMonitor.on('resume', () => reminders.poll());
+  powerMonitor.on('resume', () => {
+    reminders.poll();
+    void checkAndPrepareUpdate(true);
+  });
   screen.on('display-metrics-changed', repositionReminder);
   screen.on('display-added', repositionReminder);
   screen.on('display-removed', repositionReminder);
@@ -91,45 +97,66 @@ function setupReminders() {
 }
 
 function repositionReminder() {
-  if (reminderWindow && !reminderWindow.isDestroyed()) {
-    reminderWindow.setBounds(reminderBounds(screen.getPrimaryDisplay().workArea, reminders.current?.today));
+  const area = screen.getPrimaryDisplay().workArea;
+  const workBounds = reminderBounds(area);
+  if (workReminder.window) workReminder.window.setBounds(workBounds);
+  if (releaseReminder.window) {
+    const offset = reminders.current ? workBounds.height + 12 : 0;
+    releaseReminder.window.setBounds(reminderBounds(area, reminders.updateCurrent?.today, offset));
   }
 }
 
-function syncReminderWindow(item, count) {
+function syncReminderWindows(work, count, update) {
   if (quitting) return;
+  syncReminderWindow(workReminder, work, count, '甄选未来提醒');
+  syncReminderWindow(releaseReminder, update, 1, '甄选未来 · 更新提醒');
+  repositionReminder();
+  if (work && workReminder.ready && !workReminder.window.isVisible()) workReminder.window.showInactive();
+  if (update && releaseReminder.ready && !releaseReminder.window.isVisible()) releaseReminder.window.showInactive();
+}
+
+function syncReminderWindow(slot, item, count, windowTitle) {
   if (!item) {
-    if (reminderReady) reminderWindow.hide();
+    slot.window?.hide();
     return;
   }
-  if (!reminderWindow) {
-    reminderWindow = new BrowserWindow({
+  if (!slot.window) {
+    const popup = new BrowserWindow({
       ...reminderBounds(screen.getPrimaryDisplay().workArea, item.today), show: false,
-      title: '甄选未来提醒', frame: false, resizable: false, minimizable: false,
+      title: windowTitle, frame: false, resizable: false, minimizable: false,
       maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
       autoHideMenuBar: true, backgroundColor: '#f7faf7',
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
         preload: path.join(__dirname, 'reminder-preload.cjs') },
     });
-    reminderWindow.on('close', event => { if (!quitting) event.preventDefault(); });
-    reminderWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    reminderWindow.webContents.on('will-navigate', event => event.preventDefault());
-    reminderWindow.webContents.once('did-finish-load', () => {
-      reminderReady = true;
+    slot.window = popup;
+    popup.on('close', event => { if (!quitting) event.preventDefault(); });
+    popup.on('page-title-updated', event => event.preventDefault());
+    popup.once('closed', () => { slot.window = null; slot.ready = false; slot.payload = null; });
+    popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    popup.webContents.on('will-navigate', event => event.preventDefault());
+    popup.webContents.once('did-finish-load', () => {
+      slot.ready = true;
       reminders.render();
     });
-    reminderWindow.loadFile(path.join(__dirname, 'renderer', 'reminder.html')).catch(console.error);
+    popup.loadFile(path.join(__dirname, 'renderer', 'reminder.html')).catch(console.error);
   }
-  if (!reminderReady) return;
-  repositionReminder();
+  if (!slot.ready) return;
   const { key, title, text, category, button, update, version, today } = item;
-  reminderWindow.webContents.send('xm:reminder:notice', { key, title, text, category, button, update, version, today, count });
-  if (!reminderWindow.isVisible()) reminderWindow.showInactive();
+  const payload = { key, title, text, category, button, update, version, today, count };
+  const signature = JSON.stringify(payload);
+  if (slot.payload !== signature) {
+    slot.payload = signature;
+    slot.window.webContents.send('xm:reminder:notice', payload);
+  }
 }
 
 ipcMain.handle('xm:reminder:action', (event, key, action) => {
-  if (!reminderWindow || event.sender !== reminderWindow.webContents ||
-      event.senderFrame !== reminderWindow.webContents.mainFrame) return false;
+  const belongsTo = slot => slot.window && event.sender === slot.window.webContents &&
+    event.senderFrame === slot.window.webContents.mainFrame;
+  const active = belongsTo(workReminder) ? reminders.current :
+    belongsTo(releaseReminder) ? reminders.updateCurrent : null;
+  if (active?.key !== key) return false;
   const item = reminders.act(key, action);
   if (!item) return false;
   if (action === 'open') {
@@ -179,8 +206,9 @@ function openUpdates() {
   if (['idle','current'].includes(updater.snapshot().status)) void checkAndPrepareUpdate();
 }
 
-async function checkAndPrepareUpdate() {
-  const state = await updater.check();
+async function checkAndPrepareUpdate(force = false) {
+  if (!updater || quitting || confirmingUpdate) return updater?.snapshot();
+  const state = await updater.check(force);
   if (!quitting && state.status === 'available' && !state.message) void updater.download();
   return updater.snapshot();
 }
@@ -198,6 +226,7 @@ function setupUpdates() {
     onState:state=>{
       const notice = updateNotice(state);
       if (notice) reminders?.offer(notice);
+      else if (state.status === 'current') reminders?.clearRelease();
       const contents=mainWindow?.webContents;
       if(contents && !contents.isDestroyed() && allowedUrl(contents.getURL(),origin)) contents.send('xm:update-state',state);
       if (updateWindow && !updateWindow.isDestroyed()) updateWindow.webContents.send('xm:update-state',state);
@@ -211,8 +240,9 @@ function setupUpdates() {
     });
     fs.rmSync(path.join(cacheDir,'last-result.json'), { force: true });
   } catch {}
-  updateStartTimer=setTimeout(checkAndPrepareUpdate,10000+Math.random()*10000); updateStartTimer.unref();
-  updateTimer=setInterval(checkAndPrepareUpdate,6*60*60*1000); updateTimer.unref();
+  void checkAndPrepareUpdate();
+  updateTimer=setInterval(() => void checkAndPrepareUpdate(),UPDATE_CHECK_INTERVAL);
+  updateTimer.unref();
 }
 
 function trustedSender(event) {
@@ -225,7 +255,7 @@ ipcMain.handle('xm:update',async(event,action)=>{
   if (action === 'open') { openUpdates(); return updater.snapshot(); }
   if (!local) throw new Error('Update control must originate from the version window');
   if (action === 'close') { updateWindow.close(); return updater.snapshot(); }
-  if(action==='check') return checkAndPrepareUpdate();
+  if(action==='check') return checkAndPrepareUpdate(true);
   if(action==='download') return updater.download();
   if(action==='cancel') return updater.cancel();
   if(action!=='install' || confirmingUpdate || updater.state.status!=='ready') return updater.snapshot();
@@ -329,4 +359,4 @@ ipcMain.on('xm:window', (event, action) => {
 app.on('activate', openMain);
 app.on('window-all-closed', () => { if (!windows && process.platform !== 'darwin') app.quit(); });
 app.on('before-quit', () => { quitting = true; updater?.cancel(); });
-app.on('will-quit', () => { reminders?.stop(); clearTimeout(updateStartTimer); clearInterval(updateTimer); });
+app.on('will-quit', () => { reminders?.stop(); clearInterval(updateTimer); });

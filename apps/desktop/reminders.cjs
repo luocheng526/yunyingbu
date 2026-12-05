@@ -35,6 +35,7 @@ class Reminders {
     this.scope = { session: null, account: null };
     this.items = new Map();
     this.current = null;
+    this.updateCurrent = null;
     this.pending = null;
     this.timer = null;
     this.registered = false;
@@ -164,7 +165,19 @@ class Reminders {
   }
 
   offer(item) {
-    if (!this.items.has(item.key)) this.items.set(item.key, item);
+    if (item.update) {
+      for (const [key, previous] of this.items) {
+        if (previous.update && key !== item.key) this.items.delete(key);
+      }
+    }
+    this.items.set(item.key, item);
+    this.render();
+  }
+
+  clearRelease() {
+    for (const [key, item] of this.items) {
+      if (item.update && item.today) this.items.delete(key);
+    }
     this.render();
   }
 
@@ -179,13 +192,15 @@ class Reminders {
       const choice = this.dispositions[this.dispositionKey(item)];
       return !choice?.dismissed && !(choice?.until > this.now());
     });
-    this.current = available.find(item => item.key === this.current?.key) || available[0] || null;
-    this.onChange(this.current, available.length);
+    const work = available.filter(item => !item.update);
+    this.current = work.find(item => item.key === this.current?.key) || work[0] || null;
+    this.updateCurrent = available.find(item => item.update) || null;
+    this.onChange(this.current, work.length, this.updateCurrent);
   }
 
   act(key, action) {
-    const item = this.current;
-    if (!item || item.key !== key || !['open', 'confirm', 'later', 'today'].includes(action)) return null;
+    const item = [this.current, this.updateCurrent].find(candidate => candidate?.key === key);
+    if (!item || !['open', 'confirm', 'later', 'today'].includes(action)) return null;
     if (action === 'today' && !item.today) return null;
     if (action === 'later' || action === 'today') {
       const until = action === 'today'
@@ -206,8 +221,9 @@ class Reminders {
 
 function updateNotice(state) {
   const version = state.update?.version;
-  if (state.status === 'ready' && version) {
-    return { key: 'update:ready:' + version, category: '软件更新', title: '新版已就绪',
+  if (version && ['available', 'downloading', 'ready'].includes(state.status)) {
+    return { key: 'update:ready:' + version, category: '软件更新',
+      title: state.status === 'ready' ? '新版已就绪' : '发现新版',
       version, text: '', button: '查看版本', update: true, today: true };
   }
   if (state.status === 'error' && ['download', 'install'].includes(state.phase)) {
@@ -217,11 +233,11 @@ function updateNotice(state) {
   return null;
 }
 
-function reminderBounds(area, compact = false) {
+function reminderBounds(area, compact = false, bottomOffset = 0) {
   const width = Math.min(380, area.width);
   const height = Math.min(compact ? 116 : 184, area.height);
   return { width, height, x: Math.max(area.x, area.x + area.width - width - 16),
-    y: Math.max(area.y, area.y + area.height - height - 16) };
+    y: Math.max(area.y, area.y + area.height - height - 16 - bottomOffset) };
 }
 
 module.exports = { Reminders, reminderBounds, updateNotice, workNotice };

@@ -11,6 +11,12 @@ const bytes=Buffer.concat([Buffer.from('MZ'),Buffer.alloc(2048,7)]);
 function manifest() { return {schema:1,version:'0.2.3',notes:['更新说明 <script> remains text'],platforms:{'win32-x64':{
   url:'https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.3/ZhenxuanFuture-0.2.3-win-x64.exe',
   size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}}}; }
+function nextManifest() {
+  const next = manifest();
+  next.version = '0.2.4';
+  next.platforms['win32-x64'].url = next.platforms['win32-x64'].url.replaceAll('0.2.3','0.2.4');
+  return next;
+}
 async function service(t,fetch) {
   const cacheDir=await fs.mkdtemp(path.join(os.tmpdir(),'xm-update-test-'));
   t.after(()=>fs.rm(cacheDir,{recursive:true,force:true}));
@@ -95,6 +101,56 @@ test('a ready package is checked again and reused after app restart', async t =>
   assert.equal(restarted.state.status, 'ready');
   assert.equal(requests, 3);
   assert.equal((await restarted.verifiedPackage()).file, updater.file);
+});
+test('conditional checks detect a new release while the current update is ready', async t => {
+  let published = manifest();
+  let etag = '"release-a"';
+  let unchanged = 0;
+  const updater = await service(t, async (url, options) => {
+    if (url !== FEED_URL) return new Response(bytes);
+    if (options.headers?.['If-None-Match'] === etag) {
+      unchanged++;
+      return new Response(null, {status:304});
+    }
+    return Response.json(published, {headers:{etag}});
+  });
+  await updater.check();
+  await updater.download();
+  await updater.check(true);
+  assert.equal(unchanged,1);
+  assert.equal(updater.state.status,'ready');
+  etag = '"release-b"';
+  published = nextManifest();
+  await updater.check(true);
+  assert.equal(updater.state.status,'ready');
+  assert.equal(updater.state.update.version,'0.2.4');
+});
+
+test('a new feed version can replace an active download and clear a withdrawn release', async t => {
+  let published = manifest();
+  let downloadStarted;
+  const started = new Promise(resolve => { downloadStarted = resolve; });
+  const updater = await service(t, async (url, options) => {
+    if (url === FEED_URL) return Response.json(published);
+    downloadStarted();
+    return new Response(new ReadableStream({start(controller) {
+      options.signal.addEventListener('abort', () => controller.error(options.signal.reason), {once:true});
+    }}));
+  });
+  await updater.check();
+  const downloading = updater.download();
+  await started;
+  published = nextManifest();
+  await updater.check(true);
+  await downloading;
+  assert.equal(updater.state.status,'available');
+  assert.equal(updater.state.update.version,'0.2.4');
+  published = manifest();
+  published.version = updater.state.currentVersion;
+  published.platforms['win32-x64'].url = published.platforms['win32-x64'].url.replaceAll('0.2.3',published.version);
+  await updater.check(true);
+  assert.equal(updater.state.status,'current');
+  assert.equal(updater.state.update,null);
 });
 test('update helper cannot receive a staged executable outside its own cache',()=>{
   const cacheDir=path.resolve('fixture-updates'),target=path.resolve('fixture-app.exe');

@@ -53,38 +53,67 @@ class UpdateService {
     this.baseFile = baseFile;
     this.state = { status: supported ? 'idle' : 'unsupported', currentVersion, supported, update: null, progress: 0, message: '', checkedAt: null };
     this.pending = null; this.file = null; this.controller = null; this.lastCheck = 0;
+    this.checking = null;
+    this.feedTag = null;
   }
   snapshot() { return structuredClone(this.state); }
   emit(patch) { Object.assign(this.state, patch); this.onState(this.snapshot()); return this.snapshot(); }
-  check() {
-    if (this.pending) return this.pending;
-    if (!this.state.supported || ['ready','installing'].includes(this.state.status) || Date.now() - this.lastCheck < 10000) return Promise.resolve(this.snapshot());
+  check(force = false) {
+    if (this.checking) return this.checking;
+    if (!this.state.supported || this.state.status === 'installing' || (!force && Date.now() - this.lastCheck < 10000)) {
+      return Promise.resolve(this.snapshot());
+    }
     this.lastCheck = Date.now();
-    this.pending = this.checkNow().finally(() => { this.pending = null; });
-    return this.pending;
+    this.checking = this.checkNow().finally(() => { this.checking = null; });
+    return this.checking;
   }
   async checkNow() {
-    this.emit({status:'checking',message:''});
+    if (this.state.status === 'idle') this.emit({status:'checking',message:''});
     try {
-      const response = await this.fetch(FEED_URL + '?t=' + Date.now(), { cache:'no-store', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(20000) });
+      const headers = this.feedTag ? { 'If-None-Match': this.feedTag } : undefined;
+      const response = await this.fetch(FEED_URL, {
+        headers, cache:'no-store', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(12000),
+      });
+      if (response.status === 304 && this.feedTag) return this.snapshot();
       if (!response.ok) throw new Error(response.status === 404 ? '更新服务正在准备中，请稍后再试' : '暂时无法检查更新，请稍后重试');
       const manifest = JSON.parse(await limitedText(response, 65536));
       const release = validateManifest(manifest);
       const available = newerVersion(release.version, this.state.currentVersion);
       const update = available && this.installer ? validateManifest(manifest, { installer: true }) : release;
+      if (this.state.status === 'installing') return this.snapshot();
+      const tag = response.headers.get('etag');
+      const previous = this.state.update;
+      if ((available && previous?.version === update.version && previous.sha256 === update.sha256) ||
+          (!available && this.state.status === 'current')) {
+        this.feedTag = tag;
+        return this.snapshot();
+      }
+      if (this.pending) {
+        this.cancel();
+        await this.pending;
+      }
+      if (this.state.status === 'installing') return this.snapshot();
+      const previousFile = this.file;
+      this.file = null;
+      if (previousFile && (!available || previousFile !== this.cachedPath(update))) {
+        await fs.rm(previousFile, {force:true}).catch(() => {});
+      }
       if (available) {
         const cached = this.cachedPath(update);
         try {
           await verifyFile(cached, update);
           this.file = cached;
+          this.feedTag = tag;
           return this.emit({status:'ready',update,checkedAt:Date.now(),message:'',progress:100});
         } catch (error) {
           if (error.code !== 'ENOENT') await fs.rm(cached, {force:true}).catch(() => {});
         }
       }
+      this.feedTag = tag;
       return this.emit({ status:available?'available':'current', update:available?update:null, checkedAt:Date.now(), message:'', progress:0 });
     } catch (error) {
       this.onError(error);
+      if (this.state.update || this.state.status === 'current') return this.snapshot();
       return this.emit({status:'error',phase:'check',message:/^更新|^暂时/.test(error.message)?error.message:'网络连接失败，请稍后重试'});
     }
   }
@@ -163,9 +192,13 @@ class UpdateService {
   }
   cancel() { if (this.state.status === 'downloading') this.controller?.abort(); return this.snapshot(); }
   async verifiedPackage() {
-    if (this.state.status !== 'ready' || !this.file) throw new Error('请先下载更新');
-    await verifyFile(this.file,this.state.update);
-    return { file:this.file, update:this.state.update };
+    const file = this.file, update = this.state.update;
+    if (this.state.status !== 'ready' || !file) throw new Error('请先下载更新');
+    await verifyFile(file,update);
+    if (this.state.status !== 'ready' || this.file !== file || this.state.update !== update) {
+      throw new Error('更新版本已变化，请稍后重试');
+    }
+    return { file, update };
   }
 }
 module.exports = { UpdateService, verifyFile };

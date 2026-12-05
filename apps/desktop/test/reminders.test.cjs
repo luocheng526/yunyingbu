@@ -14,12 +14,12 @@ const read = (data, status = 200) => Response.json(data, { status });
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-reminders-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  let session = 'A', latest, activated, now = 100, count = 0, available = [task, report], outage = false;
+  let session = 'A', latest, latestUpdate, activated, now = 100, count = 0, available = [task, report], outage = false;
   const calls = [];
   const setup = () => new Reminders({
     origin, filename: path.join(dir, 'actions.json'), now: () => now,
     getSession: async () => session,
-    onChange: (item, size) => { latest = item; count = size; },
+    onChange: (item, size, update) => { latest = item; count = size; latestUpdate = update; },
     fetch: async (url, options) => {
       const pathname = new URL(url).pathname;
       const body = options.body && JSON.parse(options.body);
@@ -36,7 +36,7 @@ function fixture(t) {
       return read({ ok: true, account: session, notices: session === 'A' ? available : [] });
     },
   });
-  return { setup, calls, latest: () => latest, count: () => count, activated: () => activated,
+  return { setup, calls, latest: () => latest, latestUpdate: () => latestUpdate, count: () => count, activated: () => activated,
     advance: ms => { now += ms; }, changeAccount: value => { session = value; },
     outage: value => { outage = value; }, replaceNotices: value => { available = value; } };
 }
@@ -84,16 +84,22 @@ test('keeps an offline acknowledgment after restarting and retries only for the 
 test('snoozing an update brings it back without dismissing or acknowledging a work reminder', async t => {
   const state = fixture(t);
   const client = state.setup();
-  assert.equal(updateNotice({ status: 'available', update: { version: '0.2.7' } }), null);
+  await client.poll();
+  const discovery = updateNotice({ status: 'available', update: { version: '0.2.7' } });
+  client.offer(discovery);
+  assert.equal(state.latest().id, task.id);
+  assert.equal(state.latestUpdate().title, '发现新版');
   const update = updateNotice({ status: 'ready', update: { version: '0.2.7', notes: ['新版说明'] } });
   client.offer(update);
-  assert.equal(state.latest().title, '新版已就绪');
-  assert.equal(state.latest().version, '0.2.7');
+  assert.equal(discovery.key, update.key);
+  assert.equal(state.latestUpdate().title, '新版已就绪');
+  assert.equal(state.latestUpdate().version, '0.2.7');
   client.act(update.key, 'later');
-  assert.equal(state.latest(), null);
+  assert.equal(state.latestUpdate(), null);
+  assert.equal(state.latest().id, task.id);
   state.advance(30 * 60000);
   await client.poll();
-  assert.equal(state.latest().key, update.key);
+  assert.equal(state.latestUpdate().key, update.key);
   assert.equal(state.calls.some(call => call.pathname.endsWith('/read')), false);
 });
 
@@ -112,7 +118,7 @@ test('today dismissal expires at local midnight and leaves task reminders availa
   state.advance(20 * 60000);
   client.act(state.latest().key, 'confirm');
   if (state.latest()?.id === report.id) client.act(state.latest().key, 'confirm');
-  assert.equal(state.latest()?.key, update.key);
+  assert.equal(state.latestUpdate()?.key, update.key);
 });
 
 test('keeps work navigation on the company work route and the window inside the Windows work area', () => {

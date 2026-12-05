@@ -8,13 +8,19 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'zx-windows-reminders-'));
 app.setPath('userData', scratch);
+app.on('browser-window-created', (_event, window) => {
+  window.setOpacity(0);
+  window.setIgnoreMouseEvents(true);
+});
 const task = { id: 'event:smoke', title: '新的工作任务', taskId: 'sample', url: '/work?tab=taskMine&task=sample' };
 const daily = { id: 'reminder:smoke', title: '请提交日报', workDate: '2026-12-05', url: '/work?tab=reports' };
 const unread = [task, daily];
 const acknowledged = new Set();
 let enabled = false;
 let update;
-let updateState = {status:'idle',currentVersion:'0.2.7',supported:true};
+let updateState = {status:'idle',currentVersion:'0.2.9',supported:true};
+let publishedRelease;
+let downloads = 0;
 let replacementCount = 0;
 
 const api = require.resolve('../update-service.cjs');
@@ -27,7 +33,11 @@ require.cache[api].exports.UpdateService = class {
       onState(updateState);
     };
   }
-  check() { return this.snapshot(); }
+  check() {
+    if (publishedRelease && !updateState.update) update({status:'available',update:publishedRelease});
+    return this.snapshot();
+  }
+  async download() { downloads++; return this.emit({status:'downloading'}); }
   snapshot() { return updateState; }
   get state() { return this.snapshot(); }
   emit(state) { update(state); return this.snapshot(); }
@@ -38,7 +48,7 @@ const replacement = require.resolve('../portable-update.cjs');
 require(replacement);
 require.cache[replacement].exports.startReplacement = async args => {
   assert.equal(path.basename(args.staged), 'verified.exe');
-  assert.equal(args.update.version, '0.2.8');
+  assert.equal(args.update.version, '0.2.10');
   replacementCount++;
   return {cancel() {}};
 };
@@ -73,13 +83,17 @@ const server = http.createServer(async (req, res) => {
 });
 
 async function waitFor(check, explanation) {
-  const timeout = Date.now() + 15000;
+  const timeout = Date.now() + 30000;
   while (Date.now() < timeout) {
     const result = await check();
     if (result) return result;
     await delay(50);
   }
-  throw new Error('Timed out: ' + explanation);
+  throw new Error('Timed out: ' + explanation + ' ' + JSON.stringify({
+    update: updateState.status, downloads, windows: BrowserWindow.getAllWindows().map(window => ({
+      title: window.getTitle(), visible: window.isVisible(), loading: window.webContents.isLoading(),
+    })),
+  }));
 }
 
 server.listen(0, '127.0.0.1', async () => {
@@ -98,8 +112,18 @@ server.listen(0, '127.0.0.1', async () => {
     assert.equal(bounds.y + bounds.height, area.y + area.height - 16);
     main.close();
     assert.equal(main.isVisible(), false);
-    await delay(16000);
+    publishedRelease = {version:'0.2.10',notes:['版本说明']};
+    await waitFor(() => downloads === 1, 'automatic check after publication');
+    const releasePopup = await waitFor(() => BrowserWindow.getAllWindows().find(w =>
+      w !== main && w !== popup && w.isVisible()), 'separate update alert');
+    const releaseTitle = () => releasePopup.webContents.executeJavaScript("document.querySelector('h1').textContent");
+    await waitFor(async () => await releaseTitle() === '发现新版', 'immediate publication alert');
+    assert.equal(downloads,1);
+    assert.equal(updateState.status,'downloading');
+    const alertBounds = releasePopup.getBounds();
+    assert.ok(alertBounds.y + alertBounds.height < popup.getBounds().y);
     assert.equal(popup.isVisible(), true);
+    assert.equal(acknowledged.size, 0);
     assert.equal(await title(), task.title);
     assert.equal(enabled, true);
     await popup.webContents.executeJavaScript("document.querySelector('[data-action=confirm]').click()");
@@ -108,15 +132,14 @@ server.listen(0, '127.0.0.1', async () => {
     await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
     await waitFor(() => main.webContents.getURL().includes('/work?tab=reports'), 'report deep link');
     await waitFor(() => acknowledged.size === 2, 'server acknowledgment');
-    update({ status:'available', update:{ version:'0.2.8', notes:['版本说明'] } });
     assert.equal(popup.isVisible(),false);
     update({ status:'ready', progress:100 });
-    await waitFor(async () => popup.isVisible() && (await title()) === '新版已就绪', 'verified desktop update notification');
-    assert.equal(popup.isAlwaysOnTop(), true);
-    assert.equal(popup.getBounds().height,116);
-    assert.equal(await popup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.8');
-    await waitFor(() => popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'active update button');
-    await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
+    await waitFor(async () => releasePopup.isVisible() && (await releaseTitle()) === '新版已就绪', 'verified desktop update notification');
+    assert.equal(releasePopup.isAlwaysOnTop(), true);
+    assert.equal(releasePopup.getBounds().height,116);
+    assert.equal(await releasePopup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.10');
+    await waitFor(() => releasePopup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'active update button');
+    await releasePopup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
     const versionWindow = await waitFor(() => BrowserWindow.getAllWindows().find(w => w.getTitle() === '甄选未来 · 版本更新' && w.isVisible()), 'independent version window');
     const versionUI = () => versionWindow.webContents.executeJavaScript(`({
       title:document.querySelector('h1').textContent, version:document.querySelector('#next-version').textContent,
@@ -124,8 +147,8 @@ server.listen(0, '127.0.0.1', async () => {
       button:document.querySelector('#primary').textContent, fits:document.body.scrollHeight <= innerHeight
     })`);
     await waitFor(async () => (await versionUI()).title === '新版已就绪', 'version window reads ready state');
-    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.8',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true});
-    assert.equal(popup.isVisible(),false);
+    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.10',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true});
+    assert.equal(releasePopup.isVisible(),false);
     assert.deepEqual([...acknowledged], [task.id, daily.id]);
     const quit = app.quit.bind(app);
     let restart = 0;
