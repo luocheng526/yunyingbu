@@ -1,28 +1,28 @@
 {
   "schema": 1,
-  "version": "0.2.12",
-  "publishedAt": "2026-12-05T08:49:12.665Z",
+  "version": "0.2.13",
+  "publishedAt": "2026-12-05T08:53:31.881Z",
   "notes": [
-    "桌面 App 直接使用官网登录页，保留官网插画和表单。",
-    "登录窗口默认缩小为 1040 × 660，登录后恢复工作台窗口大小。"
+    "桌面主界面改用与网页相同的浅色和深色实底。",
+    "点击右上角的太阳或月亮即可切换，App 会记住上次选择。"
   ],
   "platforms": {
     "win32-x64": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.12/ZhenxuanFuture-0.2.12-win-x64.exe",
-      "size": 159535412,
-      "sha256": "2b2bfbc0d9d80db35827896548d16f604ff9328fd967e08d2571b8a890be08eb",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.13/ZhenxuanFuture-0.2.13-win-x64.exe",
+      "size": 159616521,
+      "sha256": "f3f1605c6df880ebfaf2ff4e0ed229e3ad4c86929c578c13e1fa884f3e3460a7",
       "blockMap": {
-        "size": 168061,
-        "sha256": "ceebf8e50e08ce84004ea9aa9c67eac6daf469f91a8e5de86058e4064d43eb8c"
+        "size": 167089,
+        "sha256": "6c636b775887507c0fccfd6e96a838e307da7da94f17097ddd199665dc38ce41"
       }
     },
     "win32-x64-setup": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.12/ZhenxuanFuture-Setup-0.2.12-win-x64.exe",
-      "size": 132163516,
-      "sha256": "ebf3b1e905d03d3fac8c5890a7002cc2b874029c3ccffaa75b9fa10deca8b3dd",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.13/ZhenxuanFuture-Setup-0.2.13-win-x64.exe",
+      "size": 132242927,
+      "sha256": "ad39fef6f006e9b45c74eac4ce8daa401e6539cfd97b937b6dcd9c390f342797",
       "blockMap": {
-        "size": 139435,
-        "sha256": "13b48cd5d7b373468c9d7f3a55a430605b86199b3871dfc14a197493eb5f37d7"
+        "size": 139668,
+        "sha256": "acf4f80aef73f7bd2002608708aa48a37f0f45b34cb8463375d46964f3dc05a3"
       }
     }
   }

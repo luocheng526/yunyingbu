@@ -2,19 +2,10 @@
   'use strict';
   if (!window.XmDesktop || document.getElementById('xd-controls')) return;
   const root = document.documentElement;
+  root.classList.add('xm-native');
   const login = !!document.getElementById('login-form');
   const logo = __XM_APP_ICON__;
-  if (login) {
-    if (root.classList.contains('xm-glass-login')) window.XmAppExperience?.setMode(false);
-  } else {
-    const appUrl = new URL(location.href);
-    appUrl.searchParams.set('app', 'glass');
-    history.replaceState(history.state, '', appUrl.pathname + appUrl.search + appUrl.hash);
-    window.XmAppExperience?.setMode(true);
-    root.classList.add('xm-native', 'xm-glass');
-    root.dataset.nativeMaterial = window.XmDesktop.material;
-    document.querySelectorAll('.xm-logo img').forEach(img=>{img.src=logo;img.alt='甄选未来';img.classList.add('xd-company-logo');});
-  }
+  document.querySelectorAll('.xm-logo img').forEach(img=>{img.src=logo;img.alt='甄选未来';img.classList.add('xd-company-logo');});
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10h-6v-7H9v7H3z"/>',
     data:'<path d="M5 20V11m7 9V4m7 16V8"/>',
@@ -28,6 +19,8 @@
     close:'<path d="m6 6 12 12M6 18 18 6"/>',
     center:'<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M1 12h2m18 0h2M12 1v2m0 18v2"/>',
     edit:'<path d="m4 16 11-11 4 4-11 11H4zM13 7l4 4"/>',
+    sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+    moon:'<path d="M20.5 14A8.5 8.5 0 0 1 10 3.5 8.5 8.5 0 1 0 20.5 14Z"/>',
   };
   const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[name]+'</svg>';
   function button(name, symbol, callback) {
@@ -36,7 +29,33 @@
   const controls=document.createElement('div');controls.id='xd-controls';controls.className='xd-controls';
   controls.append(button('恢复居中大小','center',()=>window.XmDesktop.center()),button('最小化','minimize',()=>window.XmDesktop.minimize()),button('最大化或还原','maximize',()=>window.XmDesktop.maximize()),button('关闭 App','close',()=>window.XmDesktop.close()));
   const top=document.querySelector('.xm-topbar');
-  if(top) {
+  if (top || login) {
+    const themeKey = 'xm-desktop-theme';
+    let theme;
+    try { theme = localStorage.getItem(themeKey); } catch (_) {}
+    if (theme !== 'light' && theme !== 'dark') theme = root.dataset.theme === 'dark' ? 'dark' : 'light';
+    const themeButton = button('切换深浅色', 'moon', () => {
+      theme = theme === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem(themeKey, theme); } catch (_) {}
+      applyTheme();
+    });
+    themeButton.className = 'xd-theme-toggle';
+
+    function applyTheme() {
+      if (root.dataset.theme !== theme) root.dataset.theme = theme;
+      root.style.colorScheme = theme;
+      const label = theme === 'dark' ? '切换浅色' : '切换深色';
+      themeButton.title = label;
+      themeButton.setAttribute('aria-label', label);
+      themeButton.innerHTML = icon(theme === 'dark' ? 'sun' : 'moon');
+    }
+    new MutationObserver(() => {
+      if (root.dataset.theme !== theme) applyTheme();
+    }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    applyTheme();
+    controls.prepend(themeButton);
+  }
+  if (top) {
     const brand=document.createElement('img');brand.src=logo;brand.alt='甄选未来';brand.title='甄选未来 App '+window.XmDesktop.version;brand.className='xd-brand-mark';top.prepend(brand);
     top.appendChild(controls);
   }

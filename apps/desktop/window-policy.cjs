@@ -25,10 +25,4 @@ function desktopOrigin(packaged, developmentUrl) {
   return url.origin;
 }
 
-function backgroundFor(platform, release) {
-  if (platform === 'darwin') return 'vibrancy';
-  if (platform === 'win32' && Number(String(release).split('.')[2]) >= 22621) return 'acrylic';
-  return 'solid';
-}
-
-module.exports = { PRODUCTION_ORIGIN, centeredBounds, allowedUrl, desktopOrigin, backgroundFor };
+module.exports = { PRODUCTION_ORIGIN, centeredBounds, allowedUrl, desktopOrigin };

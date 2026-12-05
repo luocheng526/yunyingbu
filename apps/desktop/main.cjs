@@ -1,8 +1,7 @@
-const { app, BrowserWindow, ipcMain, Menu, screen, shell, nativeTheme, dialog, net, session, Tray, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
-const { centeredBounds, allowedUrl, desktopOrigin, backgroundFor } = require('./window-policy.cjs');
+const { centeredBounds, allowedUrl, desktopOrigin } = require('./window-policy.cjs');
 const { UpdateService } = require('./update-service.cjs');
 const { startReplacement } = require('./portable-update.cjs');
 const { createUpdateFetch } = require('./update-network.cjs');
@@ -15,13 +14,12 @@ const portablePath = process.env.PORTABLE_EXECUTABLE_FILE;
 const installedWindows = windows && app.isPackaged && !portablePath;
 
 const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
-const material = backgroundFor(process.platform, os.release());
 let mainWindow, updater, releaseEvents, replacementJob, confirmingUpdate = false;
 let mainWindowIsLogin = false;
 let reminders, updateWindow, tray, quitting = false;
 const workReminder = {};
 const releaseReminder = {};
-const cssFiles = ['desktop.css', 'modules.css', 'layout.css', 'update-entry.css'];
+const cssFiles = ['desktop.css', 'layout.css', 'update-entry.css'];
 const logo = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'logo-transparent.png')).toString('base64');
 function rendererSource() {
   return fs.readFileSync(path.join(__dirname, 'renderer', 'shortcut-model.js'), 'utf8') + '\n' +
@@ -34,7 +32,8 @@ app.setName('甄选未来');
 app.setAppUserModelId('cn.xingmai.zhenxuan.desktop');
 // Keep a read-only development preview separate from employees' running App.
 if (!app.isPackaged && (process.env.XM_DESKTOP_PREVIEW || process.env.XM_DESKTOP_LOGIN_PREVIEW === '1')) {
-  app.setPath('userData', path.join(app.getPath('userData'), 'preview'));
+  const previewName = process.env.XM_DESKTOP_PREVIEW ? new URL(origin).port || '80' : 'site';
+  app.setPath('userData', path.join(app.getPath('userData'), 'preview-' + previewName));
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -290,7 +289,6 @@ ipcMain.handle('xm:update',async(event,action)=>{
 
 function createWindow() {
   Menu.setApplicationMenu(null);
-  nativeTheme.themeSource = 'light';
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const bounds = centeredBounds(area);
   mainWindowIsLogin = false;
@@ -298,15 +296,13 @@ function createWindow() {
     ...bounds,
     minWidth: Math.min(820, bounds.width), minHeight: Math.min(580, bounds.height),
     title: '甄选未来', show: false, frame: false, icon: path.join(__dirname, 'assets', 'icon.ico'),
-    backgroundColor: material === 'solid' ? '#e5e2dc' : '#00000000',
-    ...(material === 'acrylic' ? { backgroundMaterial: 'acrylic' } : {}),
-    ...(material === 'vibrancy' ? { transparent: true, vibrancy: 'under-window', visualEffectState: 'active' } : {}),
+    backgroundColor: '#f5f7fb',
     roundedCorners: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       partition,
-      additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ platform: process.platform, material, version: app.getVersion() }))],
+      additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ platform: process.platform, version: app.getVersion() }))],
     },
   });
   const window = mainWindow;

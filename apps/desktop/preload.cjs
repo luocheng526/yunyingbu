@@ -3,7 +3,6 @@ const arg = process.argv.find(value => value.startsWith('--xm-window='));
 const environment = arg ? JSON.parse(decodeURIComponent(arg.slice('--xm-window='.length))) : {};
 contextBridge.exposeInMainWorld('XmDesktop', Object.freeze({
   platform: environment.platform,
-  material: environment.material,
   version: environment.version,
   minimize: () => ipcRenderer.send('xm:window', 'minimize'),
   maximize: () => ipcRenderer.send('xm:window', 'maximize'),
@@ -21,7 +20,5 @@ contextBridge.exposeInMainWorld('XmDesktop', Object.freeze({
   }),
 }));
 window.addEventListener('DOMContentLoaded', () => {
-  if (document.getElementById('login-form')) return;
-  document.documentElement.classList.add('xm-native', 'xm-glass');
-  document.documentElement.dataset.nativeMaterial = environment.material;
+  document.documentElement.classList.add('xm-native');
 });
