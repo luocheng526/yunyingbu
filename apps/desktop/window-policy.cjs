@@ -1,9 +1,9 @@
 const PRODUCTION_ORIGIN = 'https://zx.xingmaierp.cc';
 
-function centeredBounds(area) {
+function centeredBounds(area, login = false) {
   // All dimensions are device-independent pixels, including displays with scaling.
-  const width = Math.min(1380, Math.floor(area.width * 0.82));
-  const height = Math.min(880, Math.floor(area.height * 0.86));
+  const width = Math.min(login ? 1040 : 1380, Math.floor(area.width * 0.82));
+  const height = Math.min(login ? 660 : 880, Math.floor(area.height * 0.86));
   return {
     x: area.x + Math.floor((area.width - width) / 2),
     y: area.y + Math.floor((area.height - height) / 2),

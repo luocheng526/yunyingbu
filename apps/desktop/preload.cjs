@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('XmDesktop', Object.freeze({
   }),
 }));
 window.addEventListener('DOMContentLoaded', () => {
+  if (document.getElementById('login-form')) return;
   document.documentElement.classList.add('xm-native', 'xm-glass');
   document.documentElement.dataset.nativeMaterial = environment.material;
 });

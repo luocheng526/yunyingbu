@@ -59,7 +59,7 @@ html.xm-native.xm-glass[data-native-material].xd-menu-open .xm-menu-group.is-ope
 html.xm-native.xm-glass[data-native-material] .xd-menu-scrim{display:none}
 html.xm-native.xm-glass[data-native-material].xd-menu-open .xd-menu-scrim{display:block;position:absolute;inset:0;z-index:1201;background:#131b1230;border:0;border-radius:22px}
 html.xm-native.xm-glass[data-native-material] .xd-menu-scrim svg{display:none}
-html.xm-native.xm-glass[data-native-material] :is(.xg-dock,.xm-phone-menu,.xm-phone-mask,.xg-login-install){display:none!important}
+html.xm-native.xm-glass[data-native-material] :is(.xg-dock,.xm-phone-menu,.xm-phone-mask),body:has(>.xd-controls-floating) .xg-login-install{display:none!important}
 .xd-controls{display:flex;gap:2px;flex-shrink:0;-webkit-app-region:no-drag;app-region:no-drag}
 .xd-brand-mark{width:27px;height:27px;object-fit:contain;flex-shrink:0;filter:none}
 html.xm-native.xm-glass[data-native-material] .xd-company-logo{width:58px;height:58px;object-fit:contain;filter:none!important}
@@ -105,19 +105,5 @@ html.xd-dragging,html.xd-dragging *{user-select:none!important;cursor:grabbing!i
 .xd-shortcut-notice.is-visible{opacity:1;transform:translate(-50%,0)}
 html.xm-native.xm-glass[data-native-material] .xm-pane.is-active{animation:xd-enter .35s cubic-bezier(.2,.75,.3,1)}
 @keyframes xd-enter{from{opacity:0;transform:translateY(9px);filter:blur(4px)}to{opacity:1;transform:translateY(0);filter:blur(0)}}
-html.xm-native.xm-glass[data-native-material].xm-glass-login,html.xm-native.xm-glass[data-native-material].xm-glass-login body{height:100dvh!important;max-height:100dvh!important;min-height:0!important;overflow:auto!important}
-html.xm-native.xm-glass[data-native-material].xm-glass-login body{display:flex;align-items:center;justify-content:center;padding:48px 20px 28px!important;box-sizing:border-box}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .LoginPage{display:block!important;width:min(460px,100%)!important;margin:auto!important;min-height:0!important;max-height:none!important;flex:none;border:1px solid #ffffff80;border-radius:25px;background:linear-gradient(130deg,#ffffff75,#ffffff30)!important;backdrop-filter:blur(15px);box-shadow:0 25px 90px #10180c21}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .login-hero{display:block!important;padding:28px 32px 0!important;border:0!important;background:transparent!important}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .hero-brand{justify-content:center}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .hero-logo{max-width:145px;filter:none}
-html.xm-native.xm-glass[data-native-material].xm-glass-login :is(.hero-body,.hero-bg,.hero-slogan,.hero-foot,.login-wave){display:none!important}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .login-pane{padding:22px 36px 30px!important;background:transparent!important}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .login-pane h1{font-size:25px;text-align:center;color:#26352a}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .login-subtitle{text-align:center}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .login-pane :is(input[type=text],input[type=password]){background:#ffffff70!important;border:1px solid #ffffff9c!important;height:46px;border-radius:12px}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .login-pane button[type=submit]{background:#263b2b;border-color:#263b2b;box-shadow:0 5px 15px #21331d20}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .login-foot{margin-top:20px;color:#606c5a}
-html.xm-native.xm-glass[data-native-material].xm-glass-login .xg-login-note{text-align:center;color:#606c5a;font-size:11px}
 @media(max-width:1050px){html.xm-native.xm-glass[data-native-material] .xm-workspace{padding-right:13px!important;padding-left:72px!important}html.xm-native.xm-glass[data-native-material] .xg-heading{padding-left:78px!important}html.xm-native.xm-glass[data-native-material] :is(.xm-hm-kpis,.xm-hm-team-kpis){grid-template-columns:repeat(3,minmax(0,1fr))}.xd-rail{left:13px}html.xm-native.xm-glass[data-native-material] .xm-notice-bar{padding-left:78px}.xd-controls button{width:28px}html.xm-native.xm-glass[data-native-material] .xm-refresh{display:none}}
 @media(prefers-reduced-motion:reduce){html.xm-native.xm-glass[data-native-material] .xm-pane.is-active{animation:none}}

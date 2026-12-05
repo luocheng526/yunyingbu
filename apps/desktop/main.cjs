@@ -17,6 +17,7 @@ const installedWindows = windows && app.isPackaged && !portablePath;
 const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
 const material = backgroundFor(process.platform, os.release());
 let mainWindow, updater, releaseEvents, replacementJob, confirmingUpdate = false;
+let mainWindowIsLogin = false;
 let reminders, updateWindow, tray, quitting = false;
 const workReminder = {};
 const releaseReminder = {};
@@ -32,7 +33,7 @@ function rendererSource() {
 app.setName('甄选未来');
 app.setAppUserModelId('cn.xingmai.zhenxuan.desktop');
 // Keep a read-only development preview separate from employees' running App.
-if (!app.isPackaged && process.env.XM_DESKTOP_PREVIEW) {
+if (!app.isPackaged && (process.env.XM_DESKTOP_PREVIEW || process.env.XM_DESKTOP_LOGIN_PREVIEW === '1')) {
   app.setPath('userData', path.join(app.getPath('userData'), 'preview'));
 }
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -292,6 +293,7 @@ function createWindow() {
   nativeTheme.themeSource = 'light';
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const bounds = centeredBounds(area);
+  mainWindowIsLogin = false;
   mainWindow = new BrowserWindow({
     ...bounds,
     minWidth: Math.min(820, bounds.width), minHeight: Math.min(580, bounds.height),
@@ -307,7 +309,11 @@ function createWindow() {
       additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ platform: process.platform, material, version: app.getVersion() }))],
     },
   });
-  const contents = mainWindow.webContents;
+  const window = mainWindow;
+  const contents = window.webContents;
+  let workspaceBounds;
+  let finishInitialLayout;
+  const initialLayout = new Promise(resolve => { finishInitialLayout = resolve; });
   contents.on('will-prevent-unload',()=>{
     if(replacementJob && updater.state.status==='installing') {
       replacementJob.cancel(); replacementJob=null; quitting=false;
@@ -328,9 +334,36 @@ function createWindow() {
   contents.on('will-redirect', (event, url) => { if (!allowedUrl(url, origin)) event.preventDefault(); });
   contents.on('will-attach-webview', event => event.preventDefault());
   contents.on('dom-ready', async () => {
-    if (!allowedUrl(contents.getURL(), origin)) return;
-    await contents.insertCSS(cssFiles.map(file => fs.readFileSync(path.join(__dirname, 'renderer', file), 'utf8')).join('\n'));
-    await contents.executeJavaScript(rendererSource());
+    const url = contents.getURL();
+    try {
+      if (!allowedUrl(url, origin)) return;
+      const page = await contents.executeJavaScript(`
+        document.getElementById('login-form') ? 'login' :
+          document.querySelector('.xm-shell') ? 'workspace' : null;
+      `);
+      if (window.isDestroyed() || contents.getURL() !== url) return;
+      if (page && (page === 'login') !== mainWindowIsLogin) {
+        mainWindowIsLogin = page === 'login';
+        if (!window.isMaximized() && !window.isFullScreen() && !window.isMinimized()) {
+          const currentBounds = window.getBounds();
+          const display = screen.getDisplayMatching(currentBounds);
+          if (mainWindowIsLogin) {
+            workspaceBounds = currentBounds;
+            window.setBounds(centeredBounds(display.workArea, true));
+          } else {
+            const restore = workspaceBounds && screen.getDisplayMatching(workspaceBounds).id === display.id;
+            window.setBounds(restore ? workspaceBounds : centeredBounds(display.workArea));
+            workspaceBounds = undefined;
+          }
+        }
+      }
+      await contents.insertCSS(cssFiles.map(file => fs.readFileSync(path.join(__dirname, 'renderer', file), 'utf8')).join('\n'));
+      await contents.executeJavaScript(rendererSource());
+    } catch (error) {
+      if (!window.isDestroyed() && contents.getURL() === url) console.error('Could not apply desktop layout:', error);
+    } finally {
+      finishInitialLayout();
+    }
   });
   let loadErrorOpen = false;
   contents.on('did-fail-load', async (_event, code, _description, _url, isMainFrame) => {
@@ -349,14 +382,17 @@ function createWindow() {
     else if (windows) mainWindow.hide();
     else mainWindow.close();
   });
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  window.once('ready-to-show', async () => {
+    await initialLayout;
+    if (!window.isDestroyed()) window.show();
+  });
   mainWindow.on('close', event => {
     if (!windows || quitting) return;
     event.preventDefault();
     mainWindow.hide();
   });
   mainWindow.on('closed', () => { mainWindow = null; });
-  const target = new URL('/home?app=glass', origin);
+  const target = new URL('/home', origin);
   if (!app.isPackaged && process.env.XM_DESKTOP_LOGIN_PREVIEW === '1') target.pathname = '/login';
   mainWindow.loadURL(target.href).catch(() => {});
 }
@@ -368,7 +404,7 @@ ipcMain.on('xm:window', (event, action) => {
   if (action === 'close') mainWindow.close();
   if (action === 'center') {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
-    mainWindow.setBounds(centeredBounds(screen.getDisplayMatching(mainWindow.getBounds()).workArea));
+    mainWindow.setBounds(centeredBounds(screen.getDisplayMatching(mainWindow.getBounds()).workArea, mainWindowIsLogin));
   }
 });
 app.on('activate', openMain);

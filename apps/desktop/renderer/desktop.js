@@ -2,13 +2,19 @@
   'use strict';
   if (!window.XmDesktop || document.getElementById('xd-controls')) return;
   const root = document.documentElement;
-  root.classList.add('xm-native', 'xm-glass');
-  root.dataset.nativeMaterial = window.XmDesktop.material;
-  const appUrl=new URL(location.href);appUrl.searchParams.set('app','glass');history.replaceState(history.state,'',appUrl.pathname+appUrl.search+appUrl.hash);
-  const login = !!document.querySelector('#login-form');
+  const login = !!document.getElementById('login-form');
   const logo = __XM_APP_ICON__;
-  document.querySelectorAll('.hero-logo,.xm-logo img').forEach(img=>{img.src=logo;img.alt='甄选未来';img.classList.add('xd-company-logo');});
-  if (login) root.classList.add('xm-glass-login');
+  if (login) {
+    if (root.classList.contains('xm-glass-login')) window.XmAppExperience?.setMode(false);
+  } else {
+    const appUrl = new URL(location.href);
+    appUrl.searchParams.set('app', 'glass');
+    history.replaceState(history.state, '', appUrl.pathname + appUrl.search + appUrl.hash);
+    window.XmAppExperience?.setMode(true);
+    root.classList.add('xm-native', 'xm-glass');
+    root.dataset.nativeMaterial = window.XmDesktop.material;
+    document.querySelectorAll('.xm-logo img').forEach(img=>{img.src=logo;img.alt='甄选未来';img.classList.add('xd-company-logo');});
+  }
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10h-6v-7H9v7H3z"/>',
     data:'<path d="M5 20V11m7 9V4m7 16V8"/>',
@@ -36,6 +42,7 @@
   }
   else {controls.classList.add('xd-controls-floating');document.body.appendChild(controls);}
   const drag=document.createElement('div');drag.className='xd-drag-strip';drag.setAttribute('aria-hidden','true');document.body.appendChild(drag);
+  if (login) return;
 
   function permitted(href) {
     return [...document.querySelectorAll('.xm-menu a[href]')].find(a=>{
@@ -128,7 +135,7 @@
     b.dataset.href=item.href;b.dataset.label=item.label;b.draggable=false;
     b.addEventListener('click',event=>{if(Date.now()<skipClickUntil){event.stopImmediatePropagation();event.preventDefault();}},true);
   }
-  if(!login&&document.querySelector('.xm-shell')) {
+  if(document.querySelector('.xm-shell')) {
     rail=document.createElement('nav');rail.className='xd-rail';rail.setAttribute('aria-label','App 主导航');
     dock=document.createElement('nav');dock.className='xd-dock';dock.setAttribute('aria-label','自定义快捷栏');dock.title='从左侧拖入添加，拖动排序，右键移除';
     document.querySelector('.xm-shell').appendChild(rail);document.body.appendChild(dock);
