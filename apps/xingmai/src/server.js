@@ -1,9 +1,11 @@
 process.env.TZ = process.env.TZ || "Asia/Shanghai";
 
 import http from "node:http";
+import { fileURLToPath } from "node:url";
 import { createApp } from "./app.js";
 import { ensureFrameworkTrees } from "./boot-dirs.js";
 import { startMysql } from "./notes-store.js";
+import { createDesktopReleaseEvents } from "./modules/releases/desktop-events.js";
 
 const dirTrees = ensureFrameworkTrees();
 for (const tree of dirTrees) {
@@ -19,7 +21,17 @@ const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST || "0.0.0.0";
 
 const app = createApp();
-const server = http.createServer(app);
+const desktopReleaseEvents = createDesktopReleaseEvents(
+  fileURLToPath(new URL("../public/shared/app/desktop-update.json.js", import.meta.url))
+);
+const server = http.createServer((req, res) => {
+  // Like the public update manifest, version announcements are available
+  // before a user signs in to the App.
+  if (req.method === "GET" && req.url?.split("?", 1)[0] === "/api/desktop/release-events") {
+    return desktopReleaseEvents(req, res);
+  }
+  return app(req, res);
+});
 
 // Node 默认 keepAliveTimeout=5s。nginx 默认 keepalive 更长。
 // 必须在 listen 之前设好：空闲后再点侧栏，nginx 会复用已断的上游连接，整页卡住约 5 秒。

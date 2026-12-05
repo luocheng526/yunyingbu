@@ -18,7 +18,7 @@ const unread = [task, daily];
 const acknowledged = new Set();
 let enabled = false;
 let update;
-let updateState = {status:'idle',currentVersion:'0.2.9',supported:true};
+let updateState = {status:'idle',currentVersion:'0.2.10',supported:true};
 let publishedRelease;
 let downloads = 0;
 let replacementCount = 0;
@@ -48,12 +48,24 @@ const replacement = require.resolve('../portable-update.cjs');
 require(replacement);
 require.cache[replacement].exports.startReplacement = async args => {
   assert.equal(path.basename(args.staged), 'verified.exe');
-  assert.equal(args.update.version, '0.2.10');
+  assert.equal(args.update.version, '0.2.11');
   replacementCount++;
   return {cancel() {}};
 };
 
+const manifest = path.join(scratch, 'desktop-update.json.js');
+const writeManifest = (file, version) => fs.writeFileSync(file, JSON.stringify({ schema: 1, version }));
+writeManifest(manifest, '0.2.10');
+let releaseConnected = false;
+const releaseEvents = import('../../xingmai/src/modules/releases/desktop-events.js')
+  .then(({createDesktopReleaseEvents}) => createDesktopReleaseEvents(manifest));
 const server = http.createServer(async (req, res) => {
+  if (req.url === '/api/desktop/release-events') {
+    const handler = await releaseEvents;
+    handler(req, res);
+    releaseConnected = true;
+    return;
+  }
   if (req.url.startsWith('/api/work/center/notices/')) {
     res.setHeader('Content-Type', 'application/json');
     if (!req.headers.cookie?.includes('mk_sid=desktop-smoke')) {
@@ -112,12 +124,18 @@ server.listen(0, '127.0.0.1', async () => {
     assert.equal(bounds.y + bounds.height, area.y + area.height - 16);
     main.close();
     assert.equal(main.isVisible(), false);
-    publishedRelease = {version:'0.2.10',notes:['版本说明']};
-    await waitFor(() => downloads === 1, 'automatic check after publication');
+    await waitFor(() => releaseConnected, 'release stream connected');
+    assert.equal(downloads, 0);
+    publishedRelease = {version:'0.2.11',notes:['版本说明']};
+    writeManifest(manifest + '.next', publishedRelease.version);
+    fs.renameSync(manifest + '.next', manifest);
+    const publishedAt = Date.now();
+    await waitFor(() => downloads === 1, 'download triggered by server push');
     const releasePopup = await waitFor(() => BrowserWindow.getAllWindows().find(w =>
       w !== main && w !== popup && w.isVisible()), 'separate update alert');
     const releaseTitle = () => releasePopup.webContents.executeJavaScript("document.querySelector('h1').textContent");
     await waitFor(async () => await releaseTitle() === '发现新版', 'immediate publication alert');
+    assert.ok(Date.now() - publishedAt < 5000, 'Windows shows the push without waiting for a polling interval');
     assert.equal(downloads,1);
     assert.equal(updateState.status,'downloading');
     const alertBounds = releasePopup.getBounds();
@@ -137,7 +155,7 @@ server.listen(0, '127.0.0.1', async () => {
     await waitFor(async () => releasePopup.isVisible() && (await releaseTitle()) === '新版已就绪', 'verified desktop update notification');
     assert.equal(releasePopup.isAlwaysOnTop(), true);
     assert.equal(releasePopup.getBounds().height,116);
-    assert.equal(await releasePopup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.10');
+    assert.equal(await releasePopup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.11');
     await waitFor(() => releasePopup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'active update button');
     await releasePopup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
     const versionWindow = await waitFor(() => BrowserWindow.getAllWindows().find(w => w.getTitle() === '甄选未来 · 版本更新' && w.isVisible()), 'independent version window');
@@ -147,7 +165,7 @@ server.listen(0, '127.0.0.1', async () => {
       button:document.querySelector('#primary').textContent, fits:document.body.scrollHeight <= innerHeight
     })`);
     await waitFor(async () => (await versionUI()).title === '新版已就绪', 'version window reads ready state');
-    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.10',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true});
+    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.11',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true});
     assert.equal(releasePopup.isVisible(),false);
     assert.deepEqual([...acknowledged], [task.id, daily.id]);
     const quit = app.quit.bind(app);

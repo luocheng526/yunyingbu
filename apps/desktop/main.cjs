@@ -6,6 +6,8 @@ const { centeredBounds, allowedUrl, desktopOrigin, backgroundFor } = require('./
 const { UpdateService } = require('./update-service.cjs');
 const { startReplacement } = require('./portable-update.cjs');
 const { createUpdateFetch } = require('./update-network.cjs');
+const { newerVersion } = require('./update-policy.cjs');
+const { subscribeToReleases } = require('./release-events.cjs');
 const { Reminders, reminderBounds, updateNotice } = require('./reminders.cjs');
 const windows = process.platform === 'win32';
 const partition = 'persist:zhenxuan-native';
@@ -14,11 +16,10 @@ const installedWindows = windows && app.isPackaged && !portablePath;
 
 const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
 const material = backgroundFor(process.platform, os.release());
-let mainWindow, updater, updateTimer, replacementJob, confirmingUpdate = false;
+let mainWindow, updater, releaseEvents, replacementJob, confirmingUpdate = false;
 let reminders, updateWindow, tray, quitting = false;
 const workReminder = {};
 const releaseReminder = {};
-const UPDATE_CHECK_INTERVAL = 15000;
 const cssFiles = ['desktop.css', 'modules.css', 'layout.css', 'update-entry.css'];
 const logo = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'logo-transparent.png')).toString('base64');
 function rendererSource() {
@@ -88,7 +89,7 @@ function setupReminders() {
   });
   powerMonitor.on('resume', () => {
     reminders.poll();
-    void checkAndPrepareUpdate(true);
+    releaseEvents?.reconnect();
   });
   screen.on('display-metrics-changed', repositionReminder);
   screen.on('display-added', repositionReminder);
@@ -213,6 +214,16 @@ async function checkAndPrepareUpdate(force = false) {
   return updater.snapshot();
 }
 
+async function onReleasePublished(version) {
+  // A manual check already in flight may have started before this release.
+  if (updater.checking) await updater.checking;
+  const state = updater.snapshot();
+  const expected = newerVersion(version, state.currentVersion) ? version : null;
+  if ((state.update?.version ?? null) === expected) return true;
+  const latest = await checkAndPrepareUpdate(true);
+  return (latest.update?.version ?? null) === expected;
+}
+
 function setupUpdates() {
   const cacheDir = path.join(app.getPath('userData'),'app-updates');
   // electron-builder saves the last NSIS installer here after each successful install.
@@ -240,9 +251,13 @@ function setupUpdates() {
     });
     fs.rmSync(path.join(cacheDir,'last-result.json'), { force: true });
   } catch {}
-  void checkAndPrepareUpdate();
-  updateTimer=setInterval(() => void checkAndPrepareUpdate(),UPDATE_CHECK_INTERVAL);
-  updateTimer.unref();
+  if (updater.snapshot().supported) {
+    releaseEvents = subscribeToReleases({
+      origin: app.isPackaged ? undefined : origin,
+      fetch: createUpdateFetch(net),
+      onRelease: onReleasePublished,
+    });
+  }
 }
 
 function trustedSender(event) {
@@ -359,4 +374,4 @@ ipcMain.on('xm:window', (event, action) => {
 app.on('activate', openMain);
 app.on('window-all-closed', () => { if (!windows && process.platform !== 'darwin') app.quit(); });
 app.on('before-quit', () => { quitting = true; updater?.cancel(); });
-app.on('will-quit', () => { reminders?.stop(); clearInterval(updateTimer); });
+app.on('will-quit', () => { reminders?.stop(); releaseEvents?.stop(); });
