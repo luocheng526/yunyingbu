@@ -35,11 +35,13 @@ function render(state) {
   }
   byId('no-notes').hidden = notes.length > 0;
   byId('no-notes').textContent = update ? '此版本没有附加说明。' : '取得新版后，这里会显示更新说明。';
-  byId('progress-row').hidden = status !== 'downloading';
+  byId('progress-row').hidden = status !== 'downloading' && !(status === 'error' && state.resumable);
   byId('progress').value = progress || 0;
   byId('percent').textContent = (progress || 0) + '%';
   const preparingDifference = status === 'downloading' && state.downloadMode === 'differential';
-  byId('status').textContent = message || (preparingDifference ? '正在复用已有文件，仅下载有变化的部分。' : descriptions[status]) || '请稍后重试。';
+  const downloadingHint = state.retrying ? '连接不稳定，正在自动重试…' :
+    preparingDifference ? '正在复用已有文件，仅下载有变化的部分。' : descriptions[status];
+  byId('status').textContent = message || downloadingHint || '请稍后重试。';
   byId('status').toggleAttribute('data-verified', status === 'ready' && !message);
   byId('save-hint').hidden = status !== 'ready';
   later.textContent = update ? '稍后' : '关闭';
@@ -48,7 +50,8 @@ function render(state) {
   action = status === 'ready' ? 'install' : update && ['available','error'].includes(status) ? 'download' : 'check';
   primary.hidden = !supported || ['checking','downloading','installing'].includes(status);
   primary.disabled = requestPending;
-  primary.textContent = action === 'install' ? '更新并重启' : action === 'download' ? (status === 'error' ? '重新下载' : '下载新版') : '检查更新';
+  const downloadLabel = state.resumable ? '继续下载' : status === 'error' ? '重新下载' : '下载新版';
+  primary.textContent = action === 'install' ? '更新并重启' : action === 'download' ? downloadLabel : '检查更新';
 }
 
 async function send(command) {

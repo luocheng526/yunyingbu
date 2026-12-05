@@ -373,5 +373,5 @@ ipcMain.on('xm:window', (event, action) => {
 });
 app.on('activate', openMain);
 app.on('window-all-closed', () => { if (!windows && process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => { quitting = true; updater?.cancel(); });
+app.on('before-quit', () => { quitting = true; updater?.pause(); });
 app.on('will-quit', () => { reminders?.stop(); releaseEvents?.stop(); });

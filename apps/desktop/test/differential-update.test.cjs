@@ -7,7 +7,7 @@ const { createHash } = require('node:crypto');
 const { gzipSync } = require('node:zlib');
 const { UpdateService } = require('../update-service.cjs');
 const { FEED_URL, releaseAssetUrl } = require('../update-policy.cjs');
-const { parseBlockMap } = require('../differential-update.cjs');
+const { differentialPlan, parseBlockMap } = require('../differential-update.cjs');
 
 const makeHash = bytes => createHash('sha256').update(bytes).digest('hex');
 const blockMap = blocks => gzipSync(JSON.stringify({version:'2',files:[{
@@ -17,7 +17,7 @@ const blockMap = blocks => gzipSync(JSON.stringify({version:'2',files:[{
 const size = 64 * 1024;
 const oldVersion = '0.2.8', newVersion = '0.2.9';
 
-async function withRelease(t, { corruptRange = false, baseMissing = false, installer = true } = {}) {
+async function withRelease(t, { corruptRange = false, baseMissing = false, installer = true, fault } = {}) {
   const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(),'xm-delta-test-'));
   assert.equal(path.dirname(path.resolve(cacheDir)),path.resolve(os.tmpdir()));
   t.after(()=>fs.rm(cacheDir,{recursive:true,force:true}));
@@ -49,7 +49,8 @@ async function withRelease(t, { corruptRange = false, baseMissing = false, insta
         const [start,end] = range.split('=')[1].split('-').map(Number);
         const bytes = Buffer.from(target.subarray(start,end+1));
         if (corruptRange) bytes[0] ^= 0xff;
-        return new Response(bytes,{status:206,headers:{'content-range':'bytes '+start+'-'+end+'/'+target.length}});
+        const headers = {'content-range':'bytes '+start+'-'+end+'/'+target.length};
+        return fault?.(bytes, start, headers) || new Response(bytes,{status:206,headers});
       }
       if (url === nextUrl) return new Response(target);
       throw Error('Unexpected download '+url);
@@ -87,6 +88,38 @@ test('without a local base, the updater skips straight to the full package', asy
   await update.download();
   assert.equal(update.state.status,'ready');
   assert.deepEqual(requests.map(item=>item.url),[nextUrl]);
+});
+
+test('nearby changed blocks use one range request', () => {
+  const blocks = ['A', 'B', 'C', 'D'].map((hash, i) => ({ hash, offset:i * 1024, size:1024 }));
+  const next = blocks.map((block, i) => i % 2 ? block : {...block, hash:'changed-' + block.hash});
+  const plan = differentialPlan(blocks, next);
+  assert.equal(plan.requestCount, 1);
+  assert.equal(plan.downloadBytes, 3072);
+  assert.deepEqual(plan.steps, [{remote:true,offset:0,size:3072},{remote:false,offset:3072,size:1024}]);
+});
+
+test('failed range retries preserve the partially assembled file without starting a full download', async t => {
+  let online = false;
+  const rangeStart = 4 * size;
+  const split = 16384;
+  const {update,requests,nextUrl,target} = await withRelease(t, {fault(bytes, start, headers) {
+    if (online) return;
+    if (start === rangeStart) return new Response(bytes.subarray(0, split), {status:206,headers});
+    return new Response(null, {status:503});
+  }});
+  await update.check();
+  await update.download();
+  assert.equal(update.state.status,'error');
+  assert.equal(update.state.resumable,true);
+  assert.equal(update.state.downloadMode,'differential');
+  assert.equal(requests.filter(item => item.url === nextUrl).length,4);
+  assert.ok(requests.filter(item => item.url === nextUrl).every(item => item.range));
+  online = true;
+  await update.download();
+  assert.equal(update.state.status,'ready',update.state.message);
+  assert.equal(requests.at(-1).range,'bytes=' + (rangeStart + split) + '-' + (rangeStart + size - 1));
+  assert.deepEqual(await fs.readFile((await update.verifiedPackage()).file),target);
 });
 
 test('block maps have to account for the full package', () => {

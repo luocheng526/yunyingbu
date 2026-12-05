@@ -49,12 +49,94 @@ test('verified download reaches ready and tampering is detected again immediatel
   const prepared=await updater.verifiedPackage();assert.deepEqual(await fs.readFile(prepared.file),bytes);
   await fs.writeFile(prepared.file,Buffer.concat([Buffer.from('MZ'),Buffer.alloc(2048,5)]));await assert.rejects(()=>updater.verifiedPackage(),/校验失败/);
 });
-test('hash mismatch, excess bytes and incomplete downloads never leave an installable file',async t=>{
-  for(const body of [Buffer.concat([Buffer.from('MZ'),Buffer.alloc(2048,8)]),Buffer.concat([bytes,Buffer.from('extra')]),bytes.subarray(0,100)]) {
+test('hash mismatch and excess bytes never leave an installable or resumable file',async t=>{
+  for(const body of [Buffer.concat([Buffer.from('MZ'),Buffer.alloc(2048,8)]),Buffer.concat([bytes,Buffer.from('extra')])]) {
     const updater=await service(t,async url=>url.startsWith(FEED_URL)?Response.json(manifest()):new Response(body));
     await updater.check();await updater.download();assert.equal(updater.state.status,'error');assert.equal(updater.file,null);
     assert.deepEqual(await fs.readdir(updater.cacheDir),[]);
   }
+});
+
+function interruptedBody(prefix) {
+  let sent = false;
+  return new ReadableStream({
+    pull(controller) {
+      if (sent) controller.error(new Error('simulated network disconnect'));
+      else { sent = true; controller.enqueue(prefix); }
+    },
+  }, { highWaterMark: 0 });
+}
+
+test('a full download retries only the missing bytes and refreshes an expired CDN URL', async t => {
+  const origin = manifest().platforms['win32-x64'].url;
+  const cdn = 'https://release-assets.githubusercontent.com/fixture';
+  const split = 1024;
+  const expected = 'bytes=' + split + '-' + (bytes.length - 1);
+  let visits = 0;
+  const requests = [];
+  const updater = await service(t, async (url, options) => {
+    if (url === FEED_URL) return Response.json(manifest());
+    requests.push([url, options.headers?.Range]);
+    if (url === origin) return new Response(null, { status:302, headers:{ location:cdn + '?' + ++visits } });
+    if (url === cdn + '?1' && !options.headers) return new Response(interruptedBody(bytes.subarray(0, split)));
+    if (url === cdn + '?1') return new Response('Expired', { status:403 });
+    assert.equal(url, cdn + '?2');
+    assert.equal(options.headers.Range, expected);
+    return new Response(bytes.subarray(split), { status:206, headers:{ 'content-range':expected.replace('=', ' ') + '/' + bytes.length } });
+  });
+  await updater.check();
+  await updater.download();
+  assert.deepEqual(requests, [[origin, undefined], [cdn + '?1', undefined], [cdn + '?1', expected],
+    [origin, expected], [cdn + '?2', expected]]);
+  assert.equal(updater.state.status, 'ready', updater.state.message);
+  assert.deepEqual(await fs.readFile((await updater.verifiedPackage()).file), bytes);
+});
+
+test('an exhausted download stays resumable after the App restarts', async t => {
+  const split = 1024;
+  const attemptedRanges = [];
+  const first = await service(t, async (url, options) => {
+    if (url === FEED_URL) return Response.json(manifest());
+    if (!options.headers) return new Response(bytes.subarray(0, split));
+    attemptedRanges.push(options.headers.Range);
+    return new Response(null, { status:503 });
+  });
+  await first.check();
+  await first.download();
+  assert.equal(first.state.status, 'error');
+  assert.equal(first.state.resumable, true);
+  assert.equal(first.state.progress, 49);
+  assert.match(first.state.message, /保留下载进度/);
+  assert.equal(attemptedRanges.length, 3);
+  const expected = 'bytes=' + split + '-' + (bytes.length - 1);
+  assert.ok(attemptedRanges.every(range => range === expected));
+  await assert.rejects(() => first.verifiedPackage(), /请先下载/);
+
+  const restarted = new UpdateService({ currentVersion:'0.2.2', supported:true, cacheDir:first.cacheDir,
+    fetch:async (url, options) => {
+      if (url === FEED_URL) return Response.json(manifest());
+      assert.equal(options.headers.Range, expected);
+      return new Response(bytes.subarray(split), { status:206, headers:{ 'content-range':expected.replace('=', ' ') + '/' + bytes.length } });
+    },
+  });
+  await restarted.check();
+  await restarted.download();
+  assert.equal(restarted.state.status, 'ready', restarted.state.message);
+  assert.deepEqual(await fs.readFile((await restarted.verifiedPackage()).file), bytes);
+  assert.deepEqual(await fs.readdir(first.cacheDir), [path.basename(restarted.file)]);
+});
+
+test('an invalid content range cannot be appended or installed', async t => {
+  const updater = await service(t, async (url, options) => {
+    if (url === FEED_URL) return Response.json(manifest());
+    if (!options.headers) return new Response(bytes.subarray(0, 100));
+    return new Response(bytes.subarray(100), { status:206, headers:{ 'content-range':'bytes 99-2049/2050' } });
+  });
+  await updater.check();
+  await updater.download();
+  assert.equal(updater.state.status, 'error');
+  assert.equal(updater.state.resumable, false);
+  assert.deepEqual(await fs.readdir(updater.cacheDir), []);
 });
 test('download redirects must stay on the release CDN and never carry authentication',async t=>{
   const calls=[];
@@ -78,6 +160,7 @@ test('cancel interrupts a download, cleans its partial file and allows retry',as
   });
   await updater.check();const downloading=updater.download();await started;updater.cancel();await downloading;
   assert.equal(updater.state.status,'available');assert.equal(updater.file,null);assert.equal(updater.pending,null);
+  assert.deepEqual(await fs.readdir(updater.cacheDir), []);
   updater.fetch=async()=>new Response(bytes);await updater.download();assert.equal(updater.state.status,'ready');
 });
 test('offline checks and unavailable feeds stay recoverable without affecting the running App',async t=>{

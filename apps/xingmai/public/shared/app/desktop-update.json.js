@@ -1,28 +1,28 @@
 {
   "schema": 1,
-  "version": "0.2.10",
-  "publishedAt": "2026-12-05T07:54:46.616Z",
+  "version": "0.2.11",
+  "publishedAt": "2026-12-05T08:18:25.584Z",
   "notes": [
-    "新版在官网发布生效后，服务器会直接向在线 App 推送右下角更新提醒。",
-    "断网或休眠后自动重新连接，补收当前版本。安装包在后台下载并校验，准备好后可以一键更新。"
+    "下载短暂中断时会自动重试。长时间断网会保留下载进度，重新打开 App 或点「继续下载」即可接着下载。",
+    "合并差异下载请求，并改进便携版打包方式，减少后续更新要下载的数据。"
   ],
   "platforms": {
     "win32-x64": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.10/ZhenxuanFuture-0.2.10-win-x64.exe",
-      "size": 128054129,
-      "sha256": "133bb4c0d0dabc69de2c785dea27c2e032ef9ed4dc3181ded0e19bd9f985f241",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.11/ZhenxuanFuture-0.2.11-win-x64.exe",
+      "size": 159621297,
+      "sha256": "85c103cce14697e7a893dfa0d4111bcb0331b94e9f8c238b4cab41ad107f7b37",
       "blockMap": {
-        "size": 134733,
-        "sha256": "d31c94218221369a72789c924d20389225cf6d288703e68f77ee5c51217906b3"
+        "size": 167010,
+        "sha256": "42de82bbe380e0c0a6936304b7dcd5c4cc3de660b432a6308571fbcf53d2652d"
       }
     },
     "win32-x64-setup": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.10/ZhenxuanFuture-Setup-0.2.10-win-x64.exe",
-      "size": 132161431,
-      "sha256": "c57c483971968ad33e62df50ca6112785a814ee9b6495ef999141cca55532b4a",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.11/ZhenxuanFuture-Setup-0.2.11-win-x64.exe",
+      "size": 132247415,
+      "sha256": "27451ba3e648a8a3a9abccd2dd342dc1bce8ec00f02aad26f7f6002edca392a4",
       "blockMap": {
-        "size": 139346,
-        "sha256": "6073ab0ef6759f544bafac3db022832a3de3ba18820adafeceece506ca0e3419"
+        "size": 139635,
+        "sha256": "11ba65c287798406f0002b75311c3fba4d27b8d21c414b22932b598c40568a86"
       }
     }
   }

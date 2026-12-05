@@ -43,6 +43,7 @@ require.cache[api].exports.UpdateService = class {
   emit(state) { update(state); return this.snapshot(); }
   async verifiedPackage() { return { file: path.join(this.cacheDir, 'verified.exe'), update: updateState.update }; }
   cancel() {}
+  pause() {}
 };
 const replacement = require.resolve('../portable-update.cjs');
 require(replacement);
