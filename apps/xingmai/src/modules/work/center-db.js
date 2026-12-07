@@ -5,9 +5,10 @@ import { dbMode, getPool, query } from '../profile/auth.js';
 const memory = new Map();
 let readyPromise;
 const tails = new Map();
+const shanghaiDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' });
 export const copy = value => structuredClone(value);
 export const stamp = () => new Date().toISOString();
-export const day = (value = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(value);
+export const day = (value = new Date()) => shanghaiDate.format(value);
 export function fault(message, status = 400) { throw Object.assign(new Error(message), { statusCode: status }); }
 export function validDay(value) { return /^\d{4}-\d{2}-\d{2}$/.test(value || '') && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value; }
 export function serial(key, fn) {
