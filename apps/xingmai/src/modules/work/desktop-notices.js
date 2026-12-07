@@ -34,6 +34,7 @@ export async function unreadDesktopNotices(personId) {
   }
   return notices.map(({ id, title, text, url, button, reminderKind, eventKind, workDate, taskId, card }) => ({
     id, title, text, url, button, reminderKind, eventKind, workDate, taskId,
+    priority: taskId && Array.isArray(card?.fields) ? card.fields.find(field => field?.label === '优先级')?.value : undefined,
     card: card ? { summary: card.summary } : undefined,
   }));
 }

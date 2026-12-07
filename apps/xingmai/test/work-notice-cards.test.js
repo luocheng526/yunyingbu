@@ -10,6 +10,7 @@ import { saveSettings } from '../src/modules/work/center.js';
 import { publishTask, actTask, setTaskNotifier, resetTaskStore, retryTaskNotices, exportTasks, importTasks } from '../src/modules/work/tasks.js';
 import { taskReminderPlan, dailyReminderPlan, runWorkReminders, reminderStatus } from '../src/modules/work/reminders.js';
 import { NOTICE_TYPES, noticeCard, cardMarkdown } from '../src/modules/work/notice-cards.js';
+import { unreadDesktopNotices } from '../src/modules/work/desktop-notices.js';
 import { resetDingStore, saveBinds, setDingTransport, sendTaskNotice, popupTo, workLink } from '../src/modules/work/dingtalk.js';
 
 const director = { username: '罗成' }, lead = { username: '杨润泽' }, op = { username: '张文静' };
@@ -37,6 +38,19 @@ async function act(user, task, action, extra = {}) {
   const result = await actTask(user, { id: task.id, revision: task.revision, action, note: '真实操作说明', ...extra });
   assert.equal(result.ok, true, result.error); return result.task;
 }
+
+test('desktop new-task notices preserve the published priority', async () => {
+  const priorities = ['紧急', '高', '普通', '低'];
+  for (const [index, priority] of priorities.entries()) {
+    await create({ id: 'desktop-priority-' + index, title: '桌面提醒 ' + priority, priority });
+  }
+  const notices = await unreadDesktopNotices('4');
+  assert.equal(notices.length, priorities.length);
+  for (const priority of priorities) {
+    assert.equal(notices.find(notice => notice.text.startsWith('桌面提醒 ' + priority))?.priority, priority);
+  }
+  assert.deepEqual(await unreadDesktopNotices('5'), []);
+});
 
 test('task lifecycle sends all eight execution/review cards to the correct people exactly once', async () => {
   let task = await create();
