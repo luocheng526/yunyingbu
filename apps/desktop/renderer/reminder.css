@@ -17,6 +17,10 @@ body {
 main {
   --art-gap: 0px;
   --glow: #25416b;
+  --surface-top: #1e2d4e;
+  --surface-mid: #121f3b;
+  --surface-bottom: #101b35;
+  --card-border: #4d638a;
   --accent-text: #b9cef2;
   --button-top: #4b73d8;
   --button-bottom: #2f51b2;
@@ -29,11 +33,11 @@ main {
   column-gap: 10px;
   overflow: hidden;
   padding: 13px 14px 10px;
-  border: 1px solid #4d638a;
+  border: 1px solid var(--card-border);
   border-radius: 12px;
   background:
     radial-gradient(ellipse at 92% 10%, var(--glow), transparent 52%),
-    linear-gradient(150deg, #1e2d4e 0%, #121f3b 52%, #101b35 100%);
+    linear-gradient(150deg, var(--surface-top) 0%, var(--surface-mid) 52%, var(--surface-bottom) 100%);
   box-shadow: inset 0 1px #dfeaff48, inset 0 -3px 12px #050e2640;
 }
 
@@ -43,6 +47,47 @@ main {
   --accent-text: #a9e1df;
   --button-top: #356f7d;
   --button-bottom: #245261;
+}
+
+[data-priority="紧急"] main {
+  --glow: #782d3f;
+  --surface-top: #4d2330;
+  --surface-mid: #321a26;
+  --surface-bottom: #231422;
+  --card-border: #c65c70;
+  --accent-text: #ffb8c4;
+  --button-top: #b84055;
+  --button-bottom: #952e42;
+}
+
+[data-priority="高"] main {
+  --glow: #65391e;
+  --surface-top: #432c24;
+  --surface-mid: #30231f;
+  --surface-bottom: #231a1d;
+  --card-border: #a56d48;
+  --accent-text: #ffd4a4;
+  --button-top: #985624;
+  --button-bottom: #773d1b;
+}
+
+[data-priority="普通"] main {
+  --glow: #244b80;
+  --card-border: #5d7eb6;
+  --accent-text: #bfd8ff;
+  --button-top: #4b73d8;
+  --button-bottom: #2f51b2;
+}
+
+[data-priority="低"] main {
+  --glow: #3e4858;
+  --surface-top: #2d3542;
+  --surface-mid: #252b37;
+  --surface-bottom: #1b212d;
+  --card-border: #6c788b;
+  --accent-text: #d3dce9;
+  --button-top: #566477;
+  --button-bottom: #414d5d;
 }
 
 [data-kind="daily"] main {
@@ -108,6 +153,21 @@ header {
 }
 
 [data-kind="update"] header { grid-column-end: 3; }
+
+#priority {
+  padding: 0 6px;
+  border: 1px solid var(--card-border);
+  border-radius: 5px;
+  background: #0b101c40;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+[data-priority="紧急"] #priority {
+  background: #a62f46;
+  color: #fff;
+  font-weight: 750;
+}
 
 #count {
   margin-left: auto;

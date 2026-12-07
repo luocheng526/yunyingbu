@@ -175,8 +175,8 @@ function syncReminderWindow(slot, item, count, windowTitle) {
     popup.loadFile(path.join(__dirname, 'renderer', 'reminder.html')).catch(console.error);
   }
   if (!slot.ready) return;
-  const { key, title, text, category, button, update, version, today } = item;
-  const payload = { key, title, text, category, button, update, version, today, count };
+  const { key, title, text, category, priority, button, update, version, today } = item;
+  const payload = { key, title, text, category, priority, button, update, version, today, count };
   const signature = JSON.stringify(payload);
   if (slot.payload !== signature) {
     slot.payload = signature;

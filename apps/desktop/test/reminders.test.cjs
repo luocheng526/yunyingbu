@@ -58,6 +58,28 @@ test('holds the visible task across polling and queues the daily report until a 
   assert.deepEqual(fixtureState.calls.find(call => call.pathname.endsWith('/read')).body, { id: task.id, account: 'A' });
 });
 
+test('shows the highest-priority pending task while keeping the visible reminder stable', async t => {
+  const state = fixture(t);
+  const client = state.setup();
+  const low = { ...task, id: 'low', priority: '低' };
+  const normal = { ...task, id: 'normal', priority: '普通' };
+  const urgent = { ...task, id: 'urgent', priority: '紧急' };
+  const high = { ...task, id: 'high', card: { fields: [{ label: '优先级', value: '高' }] } };
+  state.replaceNotices([low, normal, urgent]);
+  await client.poll();
+  assert.equal(state.latest().priority, '紧急');
+  state.replaceNotices([low, normal, urgent, high]);
+  await client.poll();
+  assert.equal(state.latest().id, urgent.id);
+  for (const [current, next] of [[urgent, high], [high, normal], [normal, low]]) {
+    client.act('work:' + current.id, 'confirm');
+    await client.poll();
+    assert.equal(state.latest().id, next.id);
+  }
+  assert.equal(workNotice({ ...task, priority: 'unknown' }, origin).priority, undefined);
+  assert.equal(workNotice({ ...report, priority: '紧急' }, origin).priority, undefined);
+});
+
 test('keeps an offline acknowledgment after restarting and retries only for the matching account', async t => {
   const state = fixture(t);
   const client = state.setup();

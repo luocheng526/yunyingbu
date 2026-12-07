@@ -12,7 +12,7 @@ app.on('browser-window-created', (_event, window) => {
   window.setOpacity(0);
   window.setIgnoreMouseEvents(true);
 });
-const task = { id: 'event:smoke', title: '新的工作任务', taskId: 'sample', url: '/work?tab=taskMine&task=sample' };
+const task = { id: 'event:smoke', title: '新的工作任务', taskId: 'sample', priority: '紧急', url: '/work?tab=taskMine&task=sample' };
 const daily = { id: 'reminder:smoke', title: '请提交日报', workDate: '2026-12-05', url: '/work?tab=reports' };
 const unread = [task, daily];
 const acknowledged = new Set();
@@ -129,6 +129,11 @@ server.listen(0, '127.0.0.1', async () => {
     assert.equal(await title(), task.title);
     await waitFor(() => popup.webContents.executeJavaScript(`document.body.dataset.kind === 'task' &&
       document.querySelector('.notice-brand img').naturalWidth > 0`), 'task popup shows the company logo');
+    assert.deepEqual(await popup.webContents.executeJavaScript(`[
+      document.body.dataset.priority,
+      document.querySelector('#priority').textContent,
+      getComputedStyle(document.querySelector('main')).borderTopColor,
+    ]`), ['紧急', '紧急', 'rgb(198, 92, 112)']);
     const motion = await popup.webContents.executeJavaScript(`({
       reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
       name: getComputedStyle(document.querySelector('.heading')).animationName,

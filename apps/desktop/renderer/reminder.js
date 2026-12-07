@@ -5,11 +5,16 @@ const confirm = document.querySelector('[data-action="confirm"]');
 const todayButton = document.querySelector('[data-action="today"]');
 const card = document.querySelector('main');
 let visibleKey;
-window.desktopReminder.onNotice(({ key, title, text, category, count, button, update, version, today, animate }) => {
+window.desktopReminder.onNotice(({ key, title, text, category, priority, count, button, update, version, today, animate }) => {
   if (visibleKey !== key) byId('status').textContent = '';
   visibleKey = key;
   byId('title').textContent = title;
   document.body.dataset.kind = update ? 'update' : category === '日报' ? 'daily' : category === '任务' ? 'task' : 'work';
+  const taskPriority = document.body.dataset.kind === 'task' ? priority : '';
+  if (taskPriority) document.body.dataset.priority = taskPriority;
+  else delete document.body.dataset.priority;
+  byId('priority').textContent = taskPriority || '';
+  byId('priority').hidden = !taskPriority;
   byId('dismiss-update').hidden = !update;
   byId('text').textContent = text;
   byId('text').hidden = !text;
