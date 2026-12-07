@@ -16,6 +16,8 @@ const task = { id: 'event:smoke', title: '新的工作任务', taskId: 'sample',
 const daily = { id: 'reminder:smoke', title: '请提交日报', workDate: '2026-12-05', url: '/work?tab=reports' };
 const unread = [task, daily];
 const acknowledged = new Set();
+const fallbackNavigation = process.argv.includes('--full-navigation');
+let workspaceRequests = 0;
 let enabled = false;
 let update;
 let updateState = {status:'idle',currentVersion:'0.2.10',supported:true};
@@ -92,7 +94,14 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   res.setHeader('Set-Cookie','mk_sid=desktop-smoke; Path=/; HttpOnly; SameSite=Lax');
-  res.end('<!doctype html><meta charset="utf-8"><title>Desktop smoke</title><div id="xm-content"></div>');
+  workspaceRequests++;
+  const bridge = fallbackNavigation ? '' : `<script>
+    window.__xmOpenWorkFromDesktop = url => {
+      history.pushState({}, '', url);
+      return true;
+    };
+  </script>`;
+  res.end('<!doctype html><meta charset="utf-8"><title>Desktop smoke</title><div id="xm-content"></div>' + bridge);
 });
 
 async function waitFor(check, explanation) {
@@ -159,8 +168,10 @@ server.listen(0, '127.0.0.1', async () => {
     await waitFor(async () => await title() === daily.title &&
       await popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'second queued notification');
     assert.equal(await popup.webContents.executeJavaScript("document.body.dataset.kind"), 'daily');
+    const requestsBeforeOpening = workspaceRequests;
     await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
     await waitFor(() => main.webContents.getURL().includes('/work?tab=reports'), 'report deep link');
+    assert.equal(workspaceRequests - requestsBeforeOpening, fallbackNavigation ? 1 : 0);
     await waitFor(() => acknowledged.size === 2, 'server acknowledgment');
     assert.equal(popup.isVisible(),false);
     update({ status:'ready', progress:100 });

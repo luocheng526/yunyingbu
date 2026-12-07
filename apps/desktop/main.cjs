@@ -17,6 +17,8 @@ const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
 let mainWindow, updater, releaseEvents, replacementJob, confirmingUpdate = false;
 let mainWindowIsLogin = false;
 let reminders, updateWindow, tray, quitting = false;
+let workNavigation = 0;
+let workspaceAssets;
 const workReminder = {};
 const releaseReminder = {};
 const cssFiles = ['desktop.css', 'layout.css', 'update-entry.css'];
@@ -26,6 +28,14 @@ function rendererSource() {
     fs.readFileSync(path.join(__dirname, 'renderer', 'desktop.js'), 'utf8').replace('__XM_APP_ICON__', JSON.stringify(logo)) + '\n' +
     fs.readFileSync(path.join(__dirname, 'renderer', 'layout.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(__dirname, 'renderer', 'update-entry.js'), 'utf8');
+}
+
+function desktopWorkspaceAssets() {
+  workspaceAssets ??= {
+    css: cssFiles.map(file => fs.readFileSync(path.join(__dirname, 'renderer', file), 'utf8')).join('\n'),
+    script: rendererSource(),
+  };
+  return workspaceAssets;
 }
 
 app.setName('甄选未来');
@@ -51,6 +61,27 @@ function openMain() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+async function openWorkNotice(url) {
+  if (!allowedUrl(url, origin) || new URL(url).pathname !== '/work') return;
+  const request = ++workNavigation;
+  if (!mainWindow) return createWindow(url);
+  openMain();
+  const window = mainWindow;
+  const contents = window.webContents;
+  if (!contents.isLoadingMainFrame() && allowedUrl(contents.getURL(), origin)) {
+    const result = await contents.executeJavaScript(`window.__xmOpenWorkFromDesktop?.(${JSON.stringify(url)})`).catch(() => false);
+    if (result === true || request !== workNavigation || window.isDestroyed()) return;
+    if (result === 'editing') {
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'question', title: '打开工作提醒', message: '工作中心还有一个表单打开着。',
+        buttons: ['继续编辑', '放弃编辑并打开提醒'], cancelId: 0, defaultId: 0,
+      });
+      if (response !== 1) return;
+    }
+  }
+  if (request === workNavigation && !window.isDestroyed()) contents.loadURL(url).catch(() => {});
 }
 
 function setupReminders() {
@@ -165,10 +196,7 @@ ipcMain.handle('xm:reminder:action', (event, key, action) => {
   if (!item) return false;
   if (action === 'open') {
     if (item.update) openUpdates();
-    else {
-      openMain();
-      mainWindow.loadURL(item.url).catch(() => {});
-    }
+    else void openWorkNotice(item.url);
   }
   return true;
 });
@@ -291,7 +319,7 @@ ipcMain.handle('xm:update',async(event,action)=>{
   } finally { confirmingUpdate=false; }
 });
 
-function createWindow() {
+function createWindow(initialUrl) {
   Menu.setApplicationMenu(null);
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const bounds = centeredBounds(area);
@@ -357,8 +385,9 @@ function createWindow() {
           }
         }
       }
-      await contents.insertCSS(cssFiles.map(file => fs.readFileSync(path.join(__dirname, 'renderer', file), 'utf8')).join('\n'));
-      await contents.executeJavaScript(rendererSource());
+      const assets = desktopWorkspaceAssets();
+      await contents.insertCSS(assets.css);
+      await contents.executeJavaScript(assets.script);
     } catch (error) {
       if (!window.isDestroyed() && contents.getURL() === url) console.error('Could not apply desktop layout:', error);
     } finally {
@@ -366,7 +395,7 @@ function createWindow() {
     }
   });
   let loadErrorOpen = false;
-  contents.on('did-fail-load', async (_event, code, _description, _url, isMainFrame) => {
+  contents.on('did-fail-load', async (_event, code, _description, url, isMainFrame) => {
     if (!isMainFrame || code === -3 || !mainWindow || mainWindow.isDestroyed()) return;
     if (loadErrorOpen) return;
     loadErrorOpen = true;
@@ -378,7 +407,7 @@ function createWindow() {
     });
     loadErrorOpen = false;
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (response === 0) mainWindow.loadURL(target.href).catch(() => {});
+    if (response === 0) mainWindow.loadURL(allowedUrl(url, origin) ? url : target.href).catch(() => {});
     else if (windows) mainWindow.hide();
     else mainWindow.close();
   });
@@ -392,8 +421,8 @@ function createWindow() {
     mainWindow.hide();
   });
   mainWindow.on('closed', () => { mainWindow = null; });
-  const target = new URL('/home', origin);
-  if (!app.isPackaged && process.env.XM_DESKTOP_LOGIN_PREVIEW === '1') target.pathname = '/login';
+  const target = new URL(allowedUrl(initialUrl, origin) ? initialUrl : '/home', origin);
+  if (!initialUrl && !app.isPackaged && process.env.XM_DESKTOP_LOGIN_PREVIEW === '1') target.pathname = '/login';
   mainWindow.loadURL(target.href).catch(() => {});
 }
 

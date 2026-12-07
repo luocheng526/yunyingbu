@@ -240,16 +240,24 @@
       const all=button('全部功能','grid',()=>root.classList.toggle('xd-menu-open'));all.className='xd-all';const label=document.createElement('span');label.textContent='全部';all.appendChild(label);dock.appendChild(all);
       const edit=button(editing?'完成编辑':'编辑快捷栏','edit',()=>{editing=!editing;closeContext();sync();if(editing)announce('拖动调整顺序，点 × 移除快捷入口');});edit.className='xd-edit';edit.setAttribute('aria-pressed',String(editing));dock.appendChild(edit);
     }
-    document.querySelectorAll('.xd-rail [data-href],.xd-dock [data-href]').forEach(b=>b.setAttribute('aria-current',location.pathname===b.dataset.href?'page':'false'));
+    document.querySelectorAll('.xd-rail [data-href],.xd-dock [data-href]').forEach(b=>{
+      const current=location.pathname===b.dataset.href?'page':'false';
+      if(b.getAttribute('aria-current')!==current)b.setAttribute('aria-current',current);
+    });
     updatePills();
     const title=document.querySelector('.xm-tab.is-active .xm-tab-label')?.textContent||document.querySelector('.xm-menu a.is-active')?.textContent||'工作台';
-    const heading=document.querySelector('.xg-heading h1');if(heading) heading.textContent=title.trim()==='首页'?'经营总览':title.trim();
+    const heading=document.querySelector('.xg-heading h1'),label=title.trim()==='首页'?'经营总览':title.trim();
+    if(heading&&heading.textContent!==label)heading.textContent=label;
   }
   let pending=false;
   function schedule(){if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;sync();});}
   const menu=document.querySelector('.xm-sider');
   if(menu)new MutationObserver(schedule).observe(menu,{subtree:true,childList:true,attributes:true,attributeFilter:['class','hidden','style']});
-  document.addEventListener('click',event=>{if(event.target.closest('.xm-sider a[href]'))root.classList.remove('xd-menu-open');if(contextMenu&&!contextMenu.contains(event.target))closeContext();schedule();});
+  document.addEventListener('click',event=>{
+    if(event.target.closest('.xm-sider a[href]'))root.classList.remove('xd-menu-open');
+    if(contextMenu&&!contextMenu.contains(event.target))closeContext();
+    if(event.target.closest('.xm-sider,.xm-tabs'))schedule();
+  });
   document.addEventListener('keydown',event=>{if(event.key==='Escape'){const trigger=contextMenu?._trigger;closeContext();trigger?.focus();root.classList.remove('xd-menu-open');if(editing){editing=false;sync();}}});
   window.addEventListener('popstate',schedule);
   sync();

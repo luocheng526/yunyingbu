@@ -38,6 +38,8 @@ class Reminders {
     this.updateCurrent = null;
     this.pending = null;
     this.timer = null;
+    this.running = false;
+    this.failedPolls = 0;
     this.registered = false;
     this.hasDesktopFeed = true;
     this.dispositions = {};
@@ -48,12 +50,20 @@ class Reminders {
   }
 
   start() {
-    this.timer = setInterval(() => this.poll(), POLL_MS);
-    this.poll();
+    if (this.running) return;
+    this.running = true;
+    this.poll().then(() => this.scheduleNext());
+  }
+
+  scheduleNext() {
+    if (!this.running) return;
+    const delay = POLL_MS * 2 ** Math.min(this.failedPolls, 2) + Math.round(Math.random() * 4000);
+    this.timer = setTimeout(() => this.poll().then(() => this.scheduleNext()), delay);
   }
 
   stop() {
-    clearInterval(this.timer);
+    this.running = false;
+    clearTimeout(this.timer);
     this.scope = { session: null, account: null };
   }
 
@@ -81,7 +91,12 @@ class Reminders {
 
   poll() {
     if (this.pending) return this.pending;
-    this.pending = this.refresh().catch(() => this.render()).finally(() => {
+    this.pending = this.refresh().then(() => {
+      this.failedPolls = 0;
+    }, () => {
+      this.failedPolls++;
+      this.render();
+    }).finally(() => {
       this.pending = null;
     });
     return this.pending;
@@ -116,6 +131,7 @@ class Reminders {
       if (scope.account) this.resetAccount(session, null);
       return;
     }
+    if (response.status === 429 || response.status >= 500) throw new Error('Reminder service unavailable');
     if (!response.ok || !response.headers.get('content-type')?.includes('json')) return;
     const payload = await response.json();
     if (this.scope !== scope || !payload.ok || !Array.isArray(payload.notices)) return;

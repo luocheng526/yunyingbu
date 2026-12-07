@@ -1,28 +1,28 @@
 {
   "schema": 1,
-  "version": "0.2.14",
-  "publishedAt": "2026-12-05T09:37:23.584Z",
+  "version": "0.2.15",
+  "publishedAt": "2026-12-07T01:54:33.275Z",
   "notes": [
-    "版本详情、下载和安装窗口采用光影封面，下载和安装时在窗口顶部显示循环扫光。",
-    "任务、日报和软件更新通知换用统一的深蓝样式和甄选未来标识。通知入场动效遵循系统的减少动态效果设置。"
+    "点任务或日报通知可直接打开工作中心，保留其他已打开的页面。",
+    "减少编辑和粘贴时的布局计算。提醒服务繁忙时会自动延后重试。"
   ],
   "platforms": {
     "win32-x64": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.14/ZhenxuanFuture-0.2.14-win-x64.exe",
-      "size": 159638310,
-      "sha256": "d59f34547c0e4253ee0888b0b34a6dd5f31f18bad579ebe7ae69872c8cffe700",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.15/ZhenxuanFuture-0.2.15-win-x64.exe",
+      "size": 159639150,
+      "sha256": "3e350d41576c2ba328afbbc0d6e4f312b6694ce788997a12a51cb58dc9e053ea",
       "blockMap": {
-        "size": 168090,
-        "sha256": "392dec80b816c040bf89577b09fe2a441927c43cc4468f10858c8ba7e49f3f09"
+        "size": 168082,
+        "sha256": "8d5d319b53d1315767b2cf1360483c765b668b8d917b3afde4632ef278d8027d"
       }
     },
     "win32-x64-setup": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.14/ZhenxuanFuture-Setup-0.2.14-win-x64.exe",
-      "size": 132265826,
-      "sha256": "8c8096c8f5dbd7651b082e09c07c2dc7d157e58718b60bf5263ba6dd313a92b5",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.15/ZhenxuanFuture-Setup-0.2.15-win-x64.exe",
+      "size": 132266600,
+      "sha256": "485fbebffac4b3bc167b05d531f6314b4b254076de3df2d33c080f09d5515563",
       "blockMap": {
-        "size": 139688,
-        "sha256": "a6a415f2400712199d24137e1e8f929348274e359e7fa4df8f8c0dfbe8e83c83"
+        "size": 139675,
+        "sha256": "1ca111c7bf2f7a611a5581e19c43b31dfd804902fcb667e5ce42e08434f3451e"
       }
     }
   }

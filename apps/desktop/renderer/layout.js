@@ -5,7 +5,7 @@
   if (!workspace) return;
   const root = document.documentElement;
   const entries = new Map();
-  let scheduled = false, active = null, discoverNeeded = true;
+  let scheduled = false, active = null, pane = null, discoverNeeded = true;
   const nav = document.createElement('div');
   nav.id = 'xd-table-nav'; nav.className = 'xd-table-nav'; nav.hidden = true;
   nav.setAttribute('role', 'group'); nav.setAttribute('aria-label', '表格横向浏览');
@@ -46,7 +46,7 @@
         resize.unobserve(table); resize.unobserve(entry.host); entry.manual.disconnect(); entries.delete(table);
       }
     }
-    workspace.querySelectorAll('table').forEach(table => {
+    pane?.querySelectorAll('table').forEach(table => {
       if (table.closest('table table') || table.getAttribute('role') === 'presentation') return;
       fitLiveTable(table);
       if (entries.has(table)) return;
@@ -76,12 +76,14 @@
     });
   }
   function update() {
+    const shown = workspace.querySelector('.xm-pane.is-active') || document.getElementById('xm-content');
+    if (shown !== pane) { pane = shown; discoverNeeded = true; }
     if (discoverNeeded) { discoverNeeded = false; discover(); }
-    const pane = workspace.querySelector('.xm-pane.is-active') || document.getElementById('xm-content');
     const wide = [...entries.values()].filter(({table, host}) => pane?.contains(table) && host.clientWidth > 0 && host.scrollWidth > host.clientWidth + 2);
     root.classList.toggle('xd-has-wide-table', wide.length > 0);
     if (!pane) { active = null; nav.hidden = true; return; }
     if (!pane.hasAttribute('tabindex')) pane.tabIndex = 0;
+    if (!wide.length) { active = null; nav.hidden = true; return; }
     const p = pane.getBoundingClientRect();
     let best = null, score = 0;
     wide.forEach(entry => {
@@ -110,11 +112,30 @@
     if (scheduled) return;
     scheduled = true; requestAnimationFrame(() => { scheduled = false; update(); });
   }
-  // Business modules replace tables during filtering, refresh and navigation.
+  const modalSelector = 'dialog,.org-modal,.work-modal';
+  function hasContent(node, selector) {
+    return node.nodeType === Node.ELEMENT_NODE && (node.matches(selector) || !!node.querySelector(selector));
+  }
+  // Inputs, text updates and image previews do not change the table inventory.
   new MutationObserver(mutations => {
-    if (mutations.some(m => m.type === 'childList')) schedule(true);
-    else schedule();
-  }).observe(workspace, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','class']});
+    for (const mutation of mutations) {
+      const target = mutation.target;
+      if (target === workspace || target.matches('.xm-pane')) {
+        schedule(mutation.type === 'childList');
+      }
+      if (!pane?.contains(target)) continue;
+      if (mutation.type === 'childList') {
+        const changed = [...mutation.addedNodes, ...mutation.removedNodes];
+        if (changed.some(node => hasContent(node, 'table')) || target.closest('table') && changed.some(node => hasContent(node, 'thead,colgroup,th,col'))) {
+          schedule(true);
+        } else if (changed.some(node => hasContent(node, modalSelector))) {
+          schedule();
+        }
+      } else if (target.matches(modalSelector) || target.matches('table,.xd-table-viewport') || target.querySelector('table')) {
+        schedule();
+      }
+    }
+  }).observe(workspace, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','class','open']});
   document.addEventListener('scroll', () => schedule(), {capture:true, passive:true});
   window.addEventListener('resize', () => schedule());
   window.addEventListener('popstate', () => schedule(true));
