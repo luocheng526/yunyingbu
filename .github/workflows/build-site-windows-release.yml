@@ -1,0 +1,82 @@
+name: Build Windows installer for approved site releases
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: zhenxuan-windows-site-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      version: ${{ steps.request.outputs.version }}
+    steps:
+      - name: Check for an approved release
+        id: request
+        shell: bash
+        run: |
+          request_status=$(curl --silent --show-error --max-time 25 --output request.json --write-out '%{http_code}' https://zx.xingmaierp.cc/shared/app/desktop-build-request.json.js)
+          if [ "$request_status" = 404 ]; then exit 0; fi
+          if [ "$request_status" != 200 ]; then echo "Release request HTTP $request_status"; exit 1; fi
+          version=$(jq -r --argjson now "$(( $(date +%s) * 1000 ))" 'select(.schema == 1 and (.expiresAt | type) == "number" and .expiresAt > $now) | .version' request.json)
+          if [ -z "$version" ]; then exit 0; fi
+          if [[ ! "$version" =~ ^0\.3\.(0|[1-9][0-9]{0,4})$ ]]; then echo "Invalid Windows release version"; exit 1; fi
+          manifest_status=$(curl --silent --show-error --location --max-time 25 --output /dev/null --write-out '%{http_code}' "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v${version}/desktop-update.json")
+          if [ "$manifest_status" = 200 ]; then exit 0; fi
+          if [ "$manifest_status" != 404 ]; then echo "Existing manifest HTTP $manifest_status"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: check
+    if: needs.check.outputs.version != ''
+    runs-on: windows-2022
+    timeout-minutes: 22
+    permissions:
+      contents: write
+    env:
+      DESKTOP_VERSION: ${{ needs.check.outputs.version }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/codex/app-bottom-right-updates
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build verified Windows packages
+        run: |
+          npm install --global pnpm@10
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm install --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/prepare-site-release.cjs $env:DESKTOP_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm pack:win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/update-manifest.cjs
+      - name: Publish installers and checksum manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $request = Invoke-RestMethod 'https://zx.xingmaierp.cc/shared/app/desktop-build-request.json.js'
+          if ($request.schema -ne 1 -or $request.version -ne $env:DESKTOP_VERSION -or
+              $request.expiresAt -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
+            throw 'The approved Windows build request expired or changed.'
+          }
+          node scripts/publish-site-assets.mjs
+
