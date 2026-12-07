@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { dbMode, getPool, query } from "../profile/auth.js";
 import { record, records, scopedDiaryRecord, writeRecord } from "./center-db.js";
+import { usesDesktopReminders } from './desktop-notices.js';
 import { listGrants, listPeople, listShops, hydratePeopleRoster } from "../people/store.js";
 import { hydrateOrgStores } from "../people/org-board.js";
 import { attendanceSnapshotStatus, savedAttendance, syncAttendanceSnapshot } from "./attendance-snapshot.js";
@@ -1735,6 +1736,7 @@ export async function noteMemberAdded(personId) {
   if (obligation.status !== "未报") {
     return { sent: false };
   }
+  if (await usesDesktopReminders(person.id)) return { sent: false };
   const userid = dingUserOf(person.id);
   if (!userid) {
     return { sent: false };
@@ -1792,6 +1794,7 @@ export async function runDiaryReminder(now = new Date()) {
   const targets = await reminderTargets(clock.date);
   let sent = 0;
   for (const target of targets) {
+    if (await usesDesktopReminders(target.personId)) continue;
     const claimed = await claimReminder(target.personId, clock.date);
     if (!claimed) {
       continue;

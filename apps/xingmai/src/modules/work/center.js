@@ -2,16 +2,18 @@ import { WORK_FEATURES, workTaskActionFeature } from '../people/work-permissions
 import { permissionsFor } from '../people/feature-policy.js';
 import { saveComposerImages, containsComposerImage, uploadDailyImageChunk, readDailyImageChunks, DAILY_IMAGE_CHUNK_BYTES } from './composer-images.js';
 import { Router, raw } from 'express';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, diaryShopScope, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, personalReportFields, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
 import { visibleTasks } from './tasks.js';
-import { records, record, scopedDiaryRecord, writeRecord, fault, copy, stamp, day, validDay, normalizeReportPolicyRoles, REPORT_POLICY_ROLES } from './center-db.js';
+import { records, record, scopedDiaryRecord, writeRecord, withNotice, fault, copy, stamp, day, validDay, normalizeReportPolicyRoles, REPORT_POLICY_ROLES } from './center-db.js';
 import { eligibility } from './center-reporting.js';
 import { diarySummary, getCombinedDiaryFields, prepareDiarySave, saveCombinedDiaryFields, saveProductProofTemplates } from './diary.js';
 import { isWorkAdmin } from './store.js';
 import { reminderStatus } from './reminders.js';
+import { acknowledgeNotice, enableDesktopReminders, unreadDesktopNotices } from './desktop-notices.js';
 import { exportWorkCenter } from './center-export.js';
+import { workLink } from './dingtalk.js';
 
 const MAX_RANGE=366;
 const clean=(v,n=4000)=>String(v||'').trim().slice(0,n);
@@ -222,6 +224,18 @@ export async function saveDaily(user,input) {
   const history=copy(previous?.history||[]);if(previous)history.push({...previous,history:undefined});
   const composerImages=await saveComposerImages(input.composerImages,Object.keys(notes),previous?.composerImages,ctx.me.id,{daily:true});
   const pendingShopReports = shopChanges ? shopChanges.pending : previous?.pendingShopReports;
+  const reviewer = ctx.byId.get(ctx.me.scopeIds?.[0]);
+  if (submit && !previous?.submittedAt && reviewer) {
+    const url = new URL(workLink('reports'));
+    url.searchParams.set('date', date);
+    const key = createHash('sha256').update(JSON.stringify([id, reviewer.id])).digest('hex');
+    shopChanges = withNotice(shopChanges, {
+      id: 'daily-submitted:' + key, personId: reviewer.id, personName: reviewer.name,
+      reminderKind: 'daily_submitted', workDate: date, title: '下级已提交日报',
+      text: ctx.me.name + '已提交 ' + date + ' 的日报。', url: url.href, button: '查看日报',
+      createdAt: now, readAt: null, deliveryStatus: 'sent', channel: 'desktop', sentAt: now,
+    });
+  }
   return writeRecord('daily',id,{...personSnapshot(ctx.me),date,notes,composerImages,snapshot,createdAt:previous?.createdAt||now,
     submittedAt:previous?.submittedAt||(submit?now:null),late:previous?.submittedAt?previous.late:submit&&late,
     lastSubmittedAt:submit?now:previous?.lastSubmittedAt||null,history,
@@ -423,8 +437,24 @@ centerRouter.route('/settings/diary-fields')
     if(!result.ok)fault(result.error,result.statusCode);
     return {...result,canViewDiaryFields:canUseWorkSettings(ctx),canEditProductProofTemplates};
   }));
+centerRouter.get('/notices/desktop',wrap(async(req,res)=>{
+  const ctx=await access(req.user);
+  if(!ctx.permissions.can('messages'))fault('组织中心未授予消息权限',403);
+  res.set('Cache-Control','private, no-store');
+  return {ok:true,account:ctx.me.id,notices:await unreadDesktopNotices(ctx.me.id)};
+}));
+centerRouter.post('/notices/desktop',wrap(async(req,res)=>{
+  const ctx=await access(req.user);
+  if(!ctx.permissions.can('messages')||req.get('x-xm-desktop')!=='1'||req.body?.account!==ctx.me.id) {
+    fault('当前账号无法启用桌面提醒',403);
+  }
+  await enableDesktopReminders(ctx.me.id);
+  res.set('Cache-Control','private, no-store');
+  return {ok:true};
+}));
 centerRouter.post('/notices/read',wrap(async req=>{
-  const ctx=await access(req.user);const id=clean(req.body.id,120),old=await record(id);
-  if(old?.kind!=='notice'||old.personId!==ctx.me.id)fault('没有这条消息',404);
-  return {ok:true,record:await writeRecord('notice',id,{...old,readAt:stamp()},old.revision)};
+  const ctx=await access(req.user);
+  const desktop=req.get('x-xm-desktop')==='1';
+  if(desktop && (!ctx.permissions.can('messages') || req.body?.account!==ctx.me.id)) fault('无法确认此账号的提醒',403);
+  return {ok:true,record:await acknowledgeNotice(ctx.me.id,clean(req.body?.id,120),desktop)};
 }));

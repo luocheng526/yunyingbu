@@ -1,5 +1,6 @@
 /* 工作汇报接口。 */
 import { Router, json } from "express";
+import { randomUUID } from 'node:crypto';
 import {
   diaryDuty,
   diarySummary,
@@ -22,6 +23,8 @@ import { isImage } from "./rich-content.js";
 import { centerRouter } from './center.js';
 import { access, canSeeShopDiaryAuthor, diaryReportTemplate, diarySettingsScopes, diaryShopScope, personalReportFields } from './center-access.js';
 import { startWorkReminders } from './reminders.js';
+import { usesDesktopReminders } from './desktop-notices.js';
+import { fault, stamp, writeRecord } from './center-db.js';
 
 export const workRouter = Router();
 // Module-scoped image payloads bypass the site's 100 KB application/json parser.
@@ -318,6 +321,17 @@ workRouter.post(
     const snap = await snapshot(req.user);
     const personId = Number(req.body?.personId) || (snap.me && snap.me.id);
     const person = (await orgPeople()).find((item) => Number(item.id) === personId);
+    if (await usesDesktopReminders(personId)) {
+      if (!person) fault('没有这位接收人',404);
+      const now = stamp();
+      await writeRecord('notice', 'desktop-test:' + randomUUID(), {
+        personId:String(personId), personName:person.name, title:'桌面提醒测试',
+        text:'甄选未来正在接收工作重心的提醒。', url:'/work', button:'打开工作重心',
+        createdAt:now, readAt:null, deliveryStatus:'sent', channel:'desktop', sentAt:now,
+      });
+      sendResult(res,{ok:true,channel:'desktop'});
+      return;
+    }
     sendResult(res, await popupTo(dingUserOf(personId), person?.name || ""), 502);
   })
 );

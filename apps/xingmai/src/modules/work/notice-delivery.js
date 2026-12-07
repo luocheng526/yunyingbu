@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { dbMode, query } from '../profile/auth.js';
 import { record, writeRecord } from './center-db.js';
 import { dingUserOf, sendBatchWorkNotice, sendTaskNotice } from './dingtalk.js';
+import { usesDesktopReminders } from './desktop-notices.js';
 const MINUTE = 60000;
 const time = value => Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value || '') ? value : value + '+08:00');
 const MAX_DAILY_RECIPIENTS = 100;
@@ -9,7 +10,7 @@ const conflict = error => error.statusCode === 409 || ['ER_DUP_ENTRY', 'ER_LOCK_
 
 // The site notice doubles as a durable delivery record. Claim each recipient
 // before sending so separate workers can process disjoint sets of notices.
-async function claimNotice(item, now, resolveUser) {
+async function claimNotice(item, now, resolveUser, desktop) {
   let old = await record(item.id);
   if (!old && dbMode() === 'mysql') {
     const seed = { ...item, kind: 'notice', revision: 1, deliveryStatus: 'pending', createdAt: now.toISOString(), readAt: null };
@@ -19,16 +20,16 @@ async function claimNotice(item, now, resolveUser) {
   const at = now.getTime();
   if (old?.sentAt || time(old?.leaseUntil) > at) return null;
   const blocked = old?.deliveryStatus === 'blocked';
-  if (!blocked && time(old?.nextAttemptAt) > at) return null;
-  const userid = resolveUser(item.personId);
-  if (blocked && !userid) return null;
+  if (!desktop && !blocked && time(old?.nextAttemptAt) > at) return null;
+  const userid = desktop ? '' : resolveUser(item.personId);
+  if (blocked && !userid && !desktop) return null;
   const lease = randomUUID(), iso = now.toISOString();
   try {
     const claimed = await writeRecord('notice', item.id, { ...old, ...item,
       createdAt: old?.createdAt || iso, readAt: old?.readAt || null,
       deliveryStatus: 'sending', lease, leaseUntil: new Date(at + 2 * MINUTE).toISOString(),
-      attempts: (old?.attempts || 0) + (userid ? 1 : 0), lastAttemptAt: iso }, old?.revision || 0);
-    return { item, userid, lease, iso, at, attempts: claimed.attempts };
+      attempts: (old?.attempts || 0) + (userid || desktop ? 1 : 0), lastAttemptAt: iso }, old?.revision || 0);
+    return { item, userid, desktop, lease, iso, at, attempts: claimed.attempts };
   } catch (error) {
     if (conflict(error)) return null;
     throw error;
@@ -62,8 +63,9 @@ async function finish(claim, status, { channel, receipt, errorCode = '' } = {}) 
 
 export async function deliverNotice(item, { now = new Date(), send = sendTaskNotice, resolveUser = dingUserOf, isCurrent = async () => true } = {}) {
   if (!await isCurrent()) return 'skipped';
-  const claim = await claimNotice(item, now, resolveUser);
+  const claim = await claimNotice(item, now, resolveUser, await usesDesktopReminders(item.personId));
   if (!claim) return 'skipped';
+  if (claim.desktop) return finishDesktop(claim, () => isCurrent());
   if (!claim.userid) return finish(claim, 'blocked');
   let channel;
   try {
@@ -73,6 +75,11 @@ export async function deliverNotice(item, { now = new Date(), send = sendTaskNot
     return finish(claim, 'failed');
   }
   return channel ? finish(claim, 'sent', { channel }) : finish(claim, 'failed');
+}
+
+async function finishDesktop(claim, isCurrent) {
+  if (!await isCurrent(claim.item)) return finish(claim, 'cancelled');
+  return finish(claim, 'sent', { channel: 'desktop' });
 }
 
 function validRecipient(userid) {
@@ -117,8 +124,9 @@ export async function deliverDailyNotices(items, {
   let claims = [];
   for (const item of items) {
     try {
-      const claim = await isCurrent(item) ? await claimNotice(item, now(), safeUser) : null;
+      const claim = await isCurrent(item) ? await claimNotice(item, now(), safeUser, await usesDesktopReminders(item.personId)) : null;
       if (!claim) result.skipped++;
+      else if (claim.desktop) await count(item, () => finishDesktop(claim, isCurrent));
       else if (!claim.userid) await count(item, () => finish(claim, 'blocked'));
       else claims.push(claim);
     } catch {
