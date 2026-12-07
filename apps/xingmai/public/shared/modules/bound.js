@@ -275,7 +275,7 @@
     var cached = savedResponses.get(url);
     if (!cached || Date.now() - cached.at > 60000) {
       cached = { at: Date.now(), promise: null };
-      cached.promise = fetch(url + (url.includes('?') ? '&' : '?') + 'wire=compact').then(async function (response) {
+      cached.promise = fetch(url + (url.includes('?') ? '&' : '?') + 'wire=compact', { signal: AbortSignal.timeout(20000) }).then(async function (response) {
         var body = await response.json();
         if (body.record) restoreSavedRecord(body.record);
         if (body.records) Object.values(body.records).forEach(function (records) { records.forEach(restoreSavedRecord); });
@@ -321,7 +321,7 @@
     if (refresh) savedOptionsPromise = null;
     if (!savedOptionsPromise) savedOptionsPromise = (async function () {
       try {
-        var r = await fetch("/api/bound/shop-day/saved/options" + (refresh ? '?refresh=1' : ''));
+        var r = await fetch("/api/bound/shop-day/saved/options" + (refresh ? '?refresh=1' : ''), { signal: AbortSignal.timeout(15000) });
         if (!r.ok) return;
         var options = await r.json();
         if (!options.ok || !Array.isArray(options.shops) || !options.defaultScope) return;
@@ -2558,39 +2558,65 @@
     if (state.page === "marketAnalysis" && state.catalog) { paint(root); return; }
     disposeMarket();
     state.error = "";
-    var metadataPromise = Promise.all([state.catalog ? { ok: true } : fetch('/api/bound'), state.catalog ? null : fetch('/api/bound/catalog'), state.linkChecked && state.page !== 'link' ? null : fetch('/api/bound/link')]);
-    if (state.page !== 'link' && state.page !== 'marketAnalysis') { await readLocalArchive(); await readArchiveProduct(); }
-    var metadata = await metadataPromise, stamp = metadata[0], catalog = metadata[1], link = metadata[2];
-    if (token !== active || revision !== loadRevision) return;
-    var view = state.page === "link" || state.page === "marketAnalysis" || state.localArchive ? null : await fetch("/api/bound/view?" + queryString());
-    if (token !== active || revision !== loadRevision) {
-      return;
+    var current = function () { return token === active && revision === loadRevision; };
+    var needsConnection = state.page === 'link';
+    var readsArchive = !needsConnection && state.page !== 'marketAnalysis';
+    var linkPromise = state.linkChecked && !needsConnection ? null : fetch('/api/bound/link', { signal: AbortSignal.timeout(15000) }).then(async function (res) {
+      if (res.ok) return { admin: true, link: await res.json() };
+      return res.status === 401 || res.status === 403 || res.status === 404 ? { admin: false, link: null } : null;
+    }).catch(function () { return null; });
+    var catalogPromise = state.catalog || fetch('/api/bound/catalog', { signal: AbortSignal.timeout(15000) }).then(function (res) {
+      if (!res.ok) throw new Error('分类读取失败');
+      return res.json();
+    });
+    function applyLink(result) {
+      if (!result) return;
+      state.admin = result.admin;
+      state.link = result.link;
+      state.linkChecked = true;
     }
-    if (!stamp.ok) {
-      state.error = "边界数据中心没有打开";
-      paint(root);
-      return;
-    }
-    if (catalog) {
-      state.catalog = await catalog.json();
-    }
-    if (view && view.ok) {
-      state.viewData = await view.json();
-      if (state.viewData.page && state.viewData.page.id && state.page !== "link") {
-        state.page = state.viewData.page.id;
+    try {
+      var parts = await Promise.all([catalogPromise, readsArchive ? readLocalArchive() : null, needsConnection ? linkPromise : null]);
+      if (!current()) return;
+      if (!Array.isArray(parts[0]?.modules)) throw new Error('分类读取失败');
+      state.catalog = parts[0];
+      if (needsConnection) applyLink(parts[2]);
+      if (readsArchive && !state.localArchive) {
+        var view = await fetch('/api/bound/view?' + queryString(), { signal: AbortSignal.timeout(15000) });
+        if (!view.ok) throw new Error('报表读取失败');
+        var data = await view.json();
+        if (!current()) return;
+        state.viewData = data;
+        if (data.page?.id) state.page = data.page.id;
+        if (data.range) {
+          state.from = data.range.from;
+          state.to = data.range.to;
+          state.daysType = data.daysType || (state.from === state.to ? '1' : 'custom');
+        }
       }
-      if (state.viewData.range) {
-        state.from = state.viewData.range.from;
-        state.to = state.viewData.range.to;
-        state.daysType = state.viewData.daysType || (state.from === state.to ? "1" : "custom");
+      if (!state.loginEditing && !state.passwordBusy) paint(root);
+      if (readsArchive && state.localArchive && ['productPanorama', 'productOperation'].includes(state.page)) {
+        await readArchiveProduct();
+        if (!current()) return;
+        paint(root);
       }
-    } else if (view) {
-      state.viewData = null;
-      state.error = "这一页没有读到";
+      if (linkPromise && !needsConnection) {
+        var later = await linkPromise;
+        if (!current()) return;
+        applyLink(later);
+        if (later?.admin && !state.loginEditing && !state.passwordBusy) paint(root);
+      }
+      if (state.admin && ['productOverview', 'link'].includes(state.page)) pollGoodsBackfill(root, token);
+    } catch (error) {
+      if (!current()) return;
+      root.querySelector('.bd-bound-load-message')?.remove();
+      var panel = root.querySelector('.bd-main') || root;
+      panel.insertAdjacentHTML('afterbegin','<div class="bd-bound-load-message"><p role="alert">边界数据加载失败，请重试。</p><button type="button" data-bound-retry>重新加载</button></div>');
+      panel.querySelector('[data-bound-retry]').addEventListener('click',function (event) {
+        event.currentTarget.disabled = true;
+        load(root, token);
+      },{ once: true });
     }
-    if (link) { state.admin = link.ok; state.link = link.ok ? await link.json() : null; state.linkChecked = true; }
-    if (!state.loginEditing && !state.passwordBusy) paint(root);
-    if (state.admin && ['productOverview', 'link'].includes(state.page)) pollGoodsBackfill(root, token);
   }
 
   // Poll only live status; do not reload archived reports/catalog every 3 seconds.
@@ -3239,13 +3265,13 @@
       if (root.classList) {
         root.classList.add("xm-ui-scope");
       }
-      root.innerHTML = '<div class="bd-app xm-ui-scope" data-bound-erp="false"><nav class="bd-side" aria-label="边界数据中心"></nav><section class="bd-main"><p class="bd-note">爬虫，非 ERP</p></section></div>';
+      root.innerHTML = '<div class="bd-app xm-ui-scope" data-bound-erp="false"><nav class="bd-side" aria-label="边界数据中心"></nav><section class="bd-main"><p class="bd-note" role="status">正在加载边界数据…</p></section></div>';
       detach = listen(root, token);
       load(root, token);
       if (typeof setInterval === "function") {
         var statusTick = 0;
         timer = setInterval(function () {
-          if (!state.admin || token !== active) return;
+          if (!state.admin || token !== active || document.hidden || root.closest('[hidden]')) return;
           if (state.page === 'link' && !state.loginEditing && !state.passwordBusy && !state.qrBusy) pollLinkProgress(root, token);
           if (++statusTick % 2 === 0 && ['link', 'productOverview'].includes(state.page)) pollGoodsBackfill(root, token);
         }, 3000);
