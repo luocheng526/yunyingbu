@@ -1,0 +1,62 @@
+#xm-site-release-entry {
+  padding: 4px 10px;
+  border: 1px solid var(--xm-primary, #1677ff);
+  border-radius: 6px;
+  background: var(--xm-card, #fff);
+  color: var(--xm-primary, #1677ff);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#xm-site-release-dialog {
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 32px));
+  padding: 22px;
+  border: 1px solid var(--xm-line, #e2e8f0);
+  border-radius: 12px;
+  background: var(--xm-card, #fff);
+  color: var(--xm-ink, #182230);
+  box-shadow: 0 14px 48px #0f172a33;
+}
+
+#xm-site-release-dialog::backdrop {
+  background: #0f172a55;
+}
+
+#xm-site-release-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+
+#xm-site-release-dialog p {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+
+#xm-site-release-dialog form {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+#xm-site-release-dialog button {
+  min-height: 36px;
+  padding: 4px 12px;
+  border: 1px solid var(--xm-line, #e2e8f0);
+  border-radius: 6px;
+  background: var(--xm-card, #fff);
+  color: inherit;
+  cursor: pointer;
+}
+
+#xm-site-release-dialog button[data-apply] {
+  border-color: var(--xm-primary, #1677ff);
+  background: var(--xm-primary, #1677ff);
+  color: #fff;
+}
+
+#xm-site-release-dialog button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
