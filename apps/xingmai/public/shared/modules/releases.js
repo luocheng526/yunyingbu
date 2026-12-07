@@ -313,6 +313,7 @@
       const PAGE_SIZE = 20;
       const UPGRADE_PENDING_KEY = "oc-after-upgrade";
       let knownQueueIds = null;
+      let backgroundReleaseId = "";
       let lastLock = { locked: false };
       const listPages = { queue: 1, history: 1, logs: 1, failed: 1, rollback: 1 };
       let ticketIndex = {};
@@ -764,12 +765,17 @@
           }
           await sleep(1500);
         }
-        const timeoutMsg = ticket && ticket.status === "success"
-          ? "通过已落地，但健康检查超时：" + lastHealth + "。站点可能起不来，请看进程日志，不要再点通过。"
-          : ((ticket && ticket.log) ? ticket.log + "\n" : "") + "健康检查超时：" + lastHealth;
-        failUpgrade(keys, timeoutMsg);
-        flash("升级未完成：" + lastHealth, true);
-        await refreshAfterFailedPass(ticket && ticket.status === "failed" ? id : "");
+        hideUpgrade();
+        if (ticket?.status === "publishing" || (!ticket && (sawPublishing || confirmBody?.item?.status === "publishing"))) {
+          backgroundReleaseId = id;
+          await refresh({ skipLoginRedirect: true });
+          flash("发布仍在后台进行，完成后会在这里显示结果。");
+          return "pending";
+        }
+        await refresh({ skipLoginRedirect: true });
+        flash(ticket?.status === "success"
+          ? "发布已落地，站点健康检查超时：" + lastHealth
+          : "暂时无法确认发布结果：" + lastHealth + "。请查看运行日志。", true);
         return "failed";
         } finally {
           window.__xmUpgradePass = null;
@@ -1589,6 +1595,16 @@
           return;
         }
         try {
+          if (backgroundReleaseId) {
+            const release = await loadTicket(backgroundReleaseId);
+            if (release?.id === backgroundReleaseId && (release.status === "success" || release.status === "failed")) {
+              backgroundReleaseId = "";
+              await refresh({ skipLoginRedirect: true });
+              if (release.status === "success") flash("发布成功 · " + release.version);
+              else flash(release.log || "发版失败 · " + release.version, true);
+              return;
+            }
+          }
           const queue = await api("/api/releases/queue");
           const items = queue.items || [];
           const ids = items.map(function (item) { return item.id; });
@@ -1730,7 +1746,7 @@
             const needRestart = card.getAttribute("data-restart") === "1";
             const version = card.getAttribute("data-version") || "";
             const passResult = await runPass(id, needRestart, version);
-            if (passResult === "reloading" || passResult === "landed" || passResult === "busy") return;
+            if (["reloading", "landed", "busy", "pending"].includes(passResult)) return;
             if (passResult === "failed" || passResult === "need-login") {
               btn.disabled = false;
               return;
