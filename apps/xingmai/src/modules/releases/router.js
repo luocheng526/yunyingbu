@@ -22,7 +22,7 @@ import { smokeCheckBuffers, smokeCheckSyntax } from "./smoke.js";
 import { attachPipelineRoutes, attachPipelineWebhook } from "./pipeline/attach.js";
 import { createPipelineStore } from "./pipeline/store.js";
 import { createStore, MODULES } from "./store.js";
-import { DESKTOP_MANIFEST, prepareDesktopPublish, writeDesktopJson } from "./desktop-publish.js";
+import { DESKTOP_MANIFEST, prebuildDesktopRelease, prepareDesktopPublish, writeDesktopJson } from "./desktop-publish.js";
 
 const PUBLIC_VERIFY = "http://zx.xingmaierp.cc/";
 
@@ -84,6 +84,7 @@ export function createReleasesRouter(options = {}) {
   const resolveLive = () => options.liveRoot || liveRoot(options.env);
   const resolveSource = () => options.sourceRoot || sourceRoot(options.env);
   const buildDesktop = options.buildDesktop ?? (path.resolve(resolveLive()) === "/opt/mengkai" ? prepareDesktopPublish : null);
+  const prebuildDesktop = options.prebuildDesktop ?? (buildDesktop === prepareDesktopPublish ? prebuildDesktopRelease : null);
   const resolveState = () => stateDir || os.tmpdir();
   const withSnap = (item) => attachRollbackMeta(item, resolveState());
   const withSnapList = (items) => attachRollbackMetaList(items, resolveState());
@@ -469,6 +470,11 @@ export function createReleasesRouter(options = {}) {
       repository
     });
     res.status(201).json({ ok: true, item, incomplete: false });
+    if (prebuildDesktop) {
+      void prebuildDesktop({ item, env: options.env || process.env }).catch((error) => {
+        console.warn("Windows 安装包提前构建失败", item.id, error.message);
+      });
+    }
   });
 
   router.post("/reorder", (_req, res) => {
