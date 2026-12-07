@@ -1133,7 +1133,7 @@ html[data-theme=dark] .wc:is(.wc-overview-page,.wc-work-page) { --wc-dash-canvas
   grid-template-columns:repeat(auto-fill,minmax(min(100%,285px),1fr));
   align-items:start;
 }
-.work-page .work-listed-product.is-multi-listing { display:grid; width:100%; }
+.work-page .work-listed-product.is-multi-listing { display:grid; grid-template-columns:minmax(0,1fr); width:100%; }
 .work-page .is-multi-listing .work-listed-fields {
   display:grid;
   grid-template-columns:repeat(auto-fit,minmax(min(100%,119px),1fr));
