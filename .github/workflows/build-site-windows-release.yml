@@ -4,13 +4,18 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+    inputs:
+      prebuild_ticket:
+        description: "Queued release ticket for a private prebuild"
+        type: string
+      prebuild_version:
+        description: "Windows version for a private prebuild"
+        type: string
   push:
     branches: [main]
-    paths: [.github/workflows/build-site-windows-release.yml]
-
-concurrency:
-  group: zhenxuan-windows-site-release
-  cancel-in-progress: false
+    paths:
+      - .github/workflows/build-site-windows-release.yml
+      - .github/scripts/windows-site-release.mjs
 
 permissions:
   contents: read
@@ -21,43 +26,81 @@ jobs:
     timeout-minutes: 3
     outputs:
       version: ${{ steps.request.outputs.version }}
+      ticket: ${{ steps.request.outputs.ticket }}
+      mode: ${{ steps.request.outputs.mode }}
     steps:
-      - name: Check for an approved release
+      - name: Check the prebuild or approved release request
         id: request
         shell: bash
+        env:
+          PREBUILD_TICKET: ${{ inputs.prebuild_ticket }}
+          PREBUILD_VERSION: ${{ inputs.prebuild_version }}
         run: |
-          request_status=$(curl --silent --show-error --max-time 25 --output request.json --write-out '%{http_code}' https://zx.xingmaierp.cc/shared/app/desktop-build-request.json.js)
-          if [ "$request_status" = 404 ]; then exit 0; fi
-          if [ "$request_status" != 200 ]; then echo "Release request HTTP $request_status"; exit 1; fi
-          version=$(jq -r --argjson now "$(( $(date +%s) * 1000 ))" 'select(.schema == 1 and (.expiresAt | type) == "number" and .expiresAt > $now) | .version' request.json)
-          if [ -z "$version" ]; then exit 0; fi
-          if [[ ! "$version" =~ ^0\.3\.(0|[1-9][0-9]{0,4})$ ]]; then echo "Invalid Windows release version"; exit 1; fi
+          if [[ -n "$PREBUILD_TICKET" || -n "$PREBUILD_VERSION" ]]; then
+            ticket="$PREBUILD_TICKET"
+            version="$PREBUILD_VERSION"
+            mode=prebuild
+            if [[ ! "$ticket" =~ ^rel-[1-9][0-9]*$ ]]; then echo "Invalid prebuild ticket"; exit 1; fi
+          else
+            mode=publish
+            request_status=$(curl --silent --show-error --max-time 25 --output request.json --write-out '%{http_code}' https://zx.xingmaierp.cc/shared/app/desktop-build-request.json.js)
+            if [ "$request_status" = 404 ]; then exit 0; fi
+            if [ "$request_status" != 200 ]; then echo "Release request HTTP $request_status"; exit 1; fi
+            version=$(jq -r --argjson now "$(( $(date +%s) * 1000 ))" 'select(.schema == 1 and (.expiresAt | type) == "number" and .expiresAt > $now) | .version' request.json)
+            if [ -z "$version" ]; then exit 0; fi
+            ticket=$(jq -r '.ticket // ""' request.json)
+            if [[ -n "$ticket" && ! "$ticket" =~ ^rel-[1-9][0-9]*$ ]]; then echo "Invalid approved ticket"; exit 1; fi
+          fi
+          if [[ ! "$version" =~ ^0\.3\.(0|[1-9][0-9]{0,4})$ ]] || (( ${version##*.} > 65535 )); then
+            echo "Invalid Windows release version"
+            exit 1
+          fi
           manifest_status=$(curl --silent --show-error --location --max-time 25 --output /dev/null --write-out '%{http_code}' "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v${version}/desktop-update.json")
           if [ "$manifest_status" = 200 ]; then exit 0; fi
           if [ "$manifest_status" != 404 ]; then echo "Existing manifest HTTP $manifest_status"; exit 1; fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\nticket=%s\nmode=%s\n' "$version" "$ticket" "$mode" >> "$GITHUB_OUTPUT"
 
   package:
     needs: check
     if: needs.check.outputs.version != ''
     runs-on: windows-2022
     timeout-minutes: 22
+    concurrency:
+      group: zhenxuan-windows-site-release-${{ needs.check.outputs.ticket || needs.check.outputs.version }}
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
       DESKTOP_VERSION: ${{ needs.check.outputs.version }}
+      SITE_RELEASE_TICKET: ${{ needs.check.outputs.ticket }}
+      RELEASE_MODE: ${{ needs.check.outputs.mode }}
     defaults:
       run:
-        working-directory: apps/desktop
+        working-directory: desktop-src/apps/desktop
     steps:
       - uses: actions/checkout@v4
         with:
           ref: refs/heads/codex/app-bottom-right-updates
+          path: desktop-src
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: release-control
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: Publish the matching prebuilt draft if available
+        id: reuse
+        if: needs.check.outputs.mode == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $helper = Join-Path $env:GITHUB_WORKSPACE 'release-control/.github/scripts/windows-site-release.mjs'
+          node $helper reuse
       - name: Build verified Windows packages
+        if: steps.reuse.outputs.ready != 'true'
         run: |
           npm install --global pnpm@10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -72,14 +115,10 @@ jobs:
           pnpm pack:win
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/update-manifest.cjs
-      - name: Publish installers and checksum manifest
+      - name: Stage or publish installers and checksums
+        if: steps.reuse.outputs.ready != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $request = Invoke-RestMethod 'https://zx.xingmaierp.cc/shared/app/desktop-build-request.json.js'
-          if ($request.schema -ne 1 -or $request.version -ne $env:DESKTOP_VERSION -or
-              $request.expiresAt -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
-            throw 'The approved Windows build request expired or changed.'
-          }
-          node scripts/publish-site-assets.mjs
-
+          $helper = Join-Path $env:GITHUB_WORKSPACE 'release-control/.github/scripts/windows-site-release.mjs'
+          node $helper $env:RELEASE_MODE
