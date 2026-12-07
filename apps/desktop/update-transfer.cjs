@@ -3,6 +3,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 class TransferInterrupted extends Error {}
 class InvalidTransfer extends Error {}
+class UnexpectedAssetResponse extends InvalidTransfer {}
 class RangeIgnored extends InvalidTransfer {}
 
 async function retryTransfer(operation, signal, onRetry = () => {}) {
@@ -78,27 +79,43 @@ async function transferAsset({
 }) {
   let offset = start;
   await retryTransfer(async () => {
-    if (offset > end) return;
-    const ranged = !full || offset !== 0;
-    const headers = ranged ? { Range: 'bytes=' + offset + '-' + end } : undefined;
-    await consumeAsset(fetchAsset, url, { signal, headers }, async (response, next) => {
-      if (ranged && [200, 416].includes(response.status)) throw new RangeIgnored('下载服务器不支持继续此下载');
-      const expected = 'bytes ' + offset + '-' + end + '/' + total;
-      if (response.status !== (ranged ? 206 : 200) || !response.body ||
-          (ranged && response.headers.get('content-range') !== expected)) {
-        throw new InvalidTransfer('更新下载服务返回了无效的安装包数据');
-      }
-      for (;;) {
-        const { done, value } = await next();
-        if (done) break;
-        signal.throwIfAborted();
-        if (value.length > end - offset + 1) throw new InvalidTransfer('更新包大小校验失败，请重新下载');
-        await writeAt(file, value, destination + offset - start);
-        offset += value.length;
-        onProgress(destination + offset - start);
-      }
-      if (offset <= end) throw new TransferInterrupted('更新下载提前结束');
-    });
+    while (offset <= end) {
+      const ranged = !full || offset !== 0;
+      const headers = ranged ? { Range: 'bytes=' + offset + '-' + end } : undefined;
+      await consumeAsset(fetchAsset, url, { signal, headers }, async (response, next) => {
+        if (ranged && response.status === 416) throw new RangeIgnored('下载服务器不支持继续此下载');
+        const type = response.headers.get('content-type') || '';
+        if (!response.body || /^(?:text\/|application\/(?:json|xml)\b)/i.test(type)) {
+          throw new UnexpectedAssetResponse('更新下载服务返回了无效的安装包数据');
+        }
+        if (ranged && response.status === 200) throw new RangeIgnored('下载服务器不支持继续此下载');
+        let responseEnd = end;
+        if (response.status === 206) {
+          const range = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('content-range') || '');
+          if (!range || Number(range[1]) !== offset || Number(range[3]) !== total ||
+              Number(range[2]) < offset || Number(range[2]) > end) {
+            throw new UnexpectedAssetResponse('更新下载服务返回了错误的字节范围');
+          }
+          responseEnd = Number(range[2]);
+        } else if (response.status !== 200 || ranged) {
+          throw new UnexpectedAssetResponse('更新下载服务返回了无效的安装包数据');
+        }
+        const length = response.headers.get('content-length');
+        if (length !== null && Number(length) > responseEnd - offset + 1) {
+          throw new UnexpectedAssetResponse('更新下载服务返回了错误的安装包长度');
+        }
+        for (;;) {
+          const { done, value } = await next();
+          if (done) break;
+          signal.throwIfAborted();
+          if (value.length > responseEnd - offset + 1) throw new InvalidTransfer('更新包大小校验失败，请重新下载');
+          await writeAt(file, value, destination + offset - start);
+          offset += value.length;
+          onProgress(destination + offset - start);
+        }
+        if (offset <= responseEnd) throw new TransferInterrupted('更新下载提前结束');
+      });
+    }
   }, signal, onRetry);
 }
 
@@ -129,4 +146,4 @@ async function downloadFull({ fetchAsset, update, destination, signal, onProgres
   }
 }
 
-module.exports = { consumeAsset, downloadFull, InvalidTransfer, openPartial, retryTransfer, transferAsset, TransferInterrupted, writeAt };
+module.exports = { consumeAsset, downloadFull, InvalidTransfer, openPartial, retryTransfer, transferAsset, TransferInterrupted, UnexpectedAssetResponse, writeAt };

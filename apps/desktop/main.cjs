@@ -266,6 +266,7 @@ function setupUpdates() {
     supported:app.isPackaged && windows && process.arch === 'x64',
     installer:installedWindows, baseFile,
     cacheDir, fetch:createUpdateFetch(net),
+    fetchFallback:(url, options)=>fetch(url, {...options, cache:'no-store'}),
     onState:state=>{
       const notice = updateNotice(state);
       if (notice) reminders?.offer(notice);

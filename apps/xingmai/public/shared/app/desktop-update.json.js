@@ -1,28 +1,28 @@
 {
   "schema": 1,
-  "version": "0.2.15",
-  "publishedAt": "2026-12-07T01:54:33.275Z",
+  "version": "0.2.16",
+  "publishedAt": "2026-12-07T02:17:15.498Z",
   "notes": [
-    "点任务或日报通知可直接打开工作中心，保留其他已打开的页面。",
-    "减少编辑和粘贴时的布局计算。提醒服务繁忙时会自动延后重试。"
+    "App 内更新遇到下载地址失效或服务返回异常数据时，会自动切换连接并继续下载。",
+    "下载中断时会尽量保留已下载进度。安装前会重新校验完整安装包。"
   ],
   "platforms": {
     "win32-x64": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.15/ZhenxuanFuture-0.2.15-win-x64.exe",
-      "size": 159639150,
-      "sha256": "3e350d41576c2ba328afbbc0d6e4f312b6694ce788997a12a51cb58dc9e053ea",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.16/ZhenxuanFuture-0.2.16-win-x64.exe",
+      "size": 159639817,
+      "sha256": "bdc18a01a03202963f419ac776761f0017978c80f00f931781719e6b1941f0c9",
       "blockMap": {
-        "size": 168082,
-        "sha256": "8d5d319b53d1315767b2cf1360483c765b668b8d917b3afde4632ef278d8027d"
+        "size": 168061,
+        "sha256": "0cc3c7ef7c4b50e02975af2b1a0458d440eeb2c422c8879849a12a3777a9e031"
       }
     },
     "win32-x64-setup": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.15/ZhenxuanFuture-Setup-0.2.15-win-x64.exe",
-      "size": 132266600,
-      "sha256": "485fbebffac4b3bc167b05d531f6314b4b254076de3df2d33c080f09d5515563",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-v0.2.16/ZhenxuanFuture-Setup-0.2.16-win-x64.exe",
+      "size": 132267211,
+      "sha256": "c80ab6ff2ab5f46db36c2f769c5a446d7f2bba614c3185406f34eb190848072b",
       "blockMap": {
-        "size": 139675,
-        "sha256": "1ca111c7bf2f7a611a5581e19c43b31dfd804902fcb667e5ce42e08434f3451e"
+        "size": 139642,
+        "sha256": "d0fb20052a14b4bce29aeaff56a65d49dc4ce094f628d1d75de376f007264a61"
       }
     }
   }

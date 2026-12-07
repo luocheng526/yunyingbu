@@ -81,7 +81,8 @@ function render(state) {
     renderStep('step-reopen', 'waiting');
   }
   const preparingDifference = downloading && state.downloadMode === 'differential';
-  const downloadingHint = downloading && state.retrying ? '连接不稳定，正在自动重试…' :
+  const downloadingHint = downloading && state.recovering ? '正在切换下载连接，稍后会重新校验安装包…' :
+    downloading && state.retrying ? '连接不稳定，正在自动重试…' :
     preparingDifference ? '正在复用已有文件，仅下载有变化的部分。' : descriptions[status];
   byId('status').textContent = message || downloadingHint || '请稍后重试。';
   byId('status').toggleAttribute('data-verified', status === 'ready' && !message);

@@ -57,6 +57,86 @@ test('hash mismatch and excess bytes never leave an installable or resumable fil
   }
 });
 
+test('invalid responses switch connections inside the App and verify the complete package', async t => {
+  const origin = manifest().platforms['win32-x64'].url;
+  const cdn = 'https://release-assets.githubusercontent.com/retry-fixture';
+  const failedResponses = [
+    () => new Response('<html>bad gateway</html>', { headers: { 'content-type': 'text/html' } }),
+    () => new Response(bytes.subarray(20), { status: 206, headers: { 'content-range': 'bytes 20-2049/2050' } }),
+    () => new Response(null, { status: 403 }),
+  ];
+  for (const failedResponse of failedResponses) {
+    const updater = await service(t, async url => url === FEED_URL ? Response.json(manifest()) : failedResponse());
+    const requests = [];
+    const states = [];
+    updater.onState = state => states.push(state);
+    updater.fetchFallback = async (url, options) => {
+      requests.push([url, options.headers.Range]);
+      assert.equal(options.credentials, 'omit');
+      if (url.startsWith(origin)) {
+        assert.ok(new URL(url).searchParams.get('zx_retry'));
+        return new Response(null, { status: 302, headers: { location: cdn } });
+      }
+      if (url === cdn && options.headers.Range === undefined) {
+        return new Response(bytes.subarray(0, 1024), { status: 206, headers: { 'content-range': 'bytes 0-1023/2050' } });
+      }
+      assert.equal(url, cdn);
+      assert.equal(options.headers.Range, 'bytes=1024-2049');
+      return new Response(bytes.subarray(1024), { status: 206, headers: { 'content-range': 'bytes 1024-2049/2050' } });
+    };
+    await updater.check();
+    const result = await updater.download();
+    assert.equal(result.status, 'ready', result.message);
+    assert.equal(requests.length, 3);
+    assert.ok(states.some(state => state.status === 'downloading' && state.recovering));
+    assert.deepEqual(await fs.readFile((await updater.verifiedPackage()).file), bytes);
+  }
+});
+
+test('switching download connections preserves valid partial data and restarts a corrupt partial once', async t => {
+  const split = 1024;
+  const expectedRange = 'bytes=' + split + '-' + (bytes.length - 1);
+  for (const corrupt of [false, true]) {
+    const updater = await service(t, async (url, options) => {
+      if (url === FEED_URL) return Response.json(manifest());
+      if (!options.headers) return new Response(bytes.subarray(0, split));
+      return new Response(null, { status: 404 });
+    });
+    const ranges = [];
+    const clean = corrupt ? Buffer.concat([bytes.subarray(0, split), Buffer.alloc(bytes.length - split, 9)]) : bytes;
+    updater.fetchFallback = async (_url, options) => {
+      ranges.push(options.headers.Range);
+      if (!options.headers.Range) return new Response(bytes);
+      assert.equal(options.headers.Range, expectedRange);
+      return new Response(clean.subarray(split), { status: 206, headers: { 'content-range': 'bytes 1024-2049/2050' } });
+    };
+    await updater.check();
+    assert.equal((await updater.download()).status, 'ready');
+    assert.deepEqual(ranges, corrupt ? [expectedRange, undefined] : [expectedRange]);
+    assert.deepEqual(await fs.readFile((await updater.verifiedPackage()).file), bytes);
+  }
+});
+
+test('the alternate connection neither follows off-site redirects nor installs corrupt data', async t => {
+  for (const failoverResponse of [
+    () => new Response(null, { status:302, headers:{ location:'https://example.com/package.exe' } }),
+    () => new Response(Buffer.concat([Buffer.from('MZ'),Buffer.alloc(bytes.length - 2,8)])),
+  ]) {
+    const updater = await service(t, async url => url === FEED_URL ? Response.json(manifest()) : new Response(null, {status:403}));
+    let calls = 0;
+    updater.fetchFallback = async url => {
+      calls++;
+      assert.equal(new URL(url).origin, 'https://github.com');
+      return failoverResponse();
+    };
+    await updater.check();
+    assert.equal((await updater.download()).status, 'error');
+    assert.equal(calls, 1);
+    assert.equal(updater.file, null);
+    assert.deepEqual(await fs.readdir(updater.cacheDir), []);
+  }
+});
+
 function interruptedBody(prefix) {
   let sent = false;
   return new ReadableStream({

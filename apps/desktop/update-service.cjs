@@ -1,9 +1,9 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { FEED_URL, newerVersion, releaseAssetUrl, validateManifest, allowedDownloadRedirect } = require('./update-policy.cjs');
 const { assembleUpdate } = require('./differential-update.cjs');
-const { downloadFull, InvalidTransfer, TransferInterrupted } = require('./update-transfer.cjs');
+const { downloadFull, InvalidTransfer, TransferInterrupted, UnexpectedAssetResponse } = require('./update-transfer.cjs');
 
 async function limitedText(response, maxBytes) {
   const chunks = []; let bytes = 0;
@@ -27,20 +27,25 @@ async function verifyFile(filename, update) {
   } finally { await handle.close(); }
 }
 
-function createAssetFetcher(fetch) {
+function createAssetFetcher(fetch, fresh = false) {
   const resolved = new Map();
   return async (initialUrl, options) => {
-    let cached = resolved.get(initialUrl);
-    let url = cached || initialUrl;
+    if (!allowedDownloadRedirect(initialUrl)) throw new InvalidTransfer('更新包跳转来源不正确');
+    const source = new URL(initialUrl);
+    if (fresh) source.searchParams.set('zx_retry', randomUUID());
+    let url = resolved.get(initialUrl) || source.href;
+    let refreshed = false;
     for (let hops = 0; hops <= 5; hops++) {
       if (!allowedDownloadRedirect(url)) throw new InvalidTransfer('更新包跳转来源不正确');
-      const response = await fetch(url, { ...options, credentials:'omit', redirect:'manual' });
-      if (cached === url && url !== initialUrl && [401, 403, 404, 410].includes(response.status)) {
+      const headers = fresh ? { 'Cache-Control':'no-cache', 'Accept-Encoding':'identity', ...options.headers } : options.headers;
+      const response = await fetch(url, { ...options, headers, credentials:'omit', redirect:'manual' });
+      if (!refreshed && url !== source.href && [401, 403, 404, 410].includes(response.status)) {
         // Download URLs issued by the release CDN have a limited lifetime.
         resolved.delete(initialUrl);
-        cached = undefined;
+        refreshed = true;
         await response.body?.cancel();
-        url = initialUrl;
+        if (fresh) source.searchParams.set('zx_retry', randomUUID());
+        url = source.href;
         continue;
       }
       if (![301,302,303,307,308].includes(response.status)) {
@@ -66,8 +71,9 @@ async function partialSize(filename) {
 }
 
 class UpdateService {
-  constructor({ currentVersion, supported, installer = false, baseFile, cacheDir, fetch, onState = () => {}, onError = () => {} }) {
+  constructor({ currentVersion, supported, installer = false, baseFile, cacheDir, fetch, fetchFallback, onState = () => {}, onError = () => {} }) {
     this.cacheDir = cacheDir; this.fetch = fetch; this.onState = onState; this.onError = onError;
+    this.fetchFallback = fetchFallback;
     this.installer = installer;
     this.baseFile = baseFile;
     this.state = { status: supported ? 'idle' : 'unsupported', currentVersion, supported, update: null, progress: 0, message: '', checkedAt: null };
@@ -155,7 +161,7 @@ class UpdateService {
     const delta = path.join(this.cacheDir, 'package-' + update.sha256 + '-delta-' + this.state.currentVersion + '.partial');
     let partial = full;
     const remove = filename => fs.rm(filename, {force:true}).catch(() => {});
-    this.emit({status:'downloading',phase:'download',message:'',retrying:false});
+    this.emit({status:'downloading',phase:'download',message:'',retrying:false,recovering:false});
     let lastEmit = 0;
     const progress = bytes => {
       const percent = Math.min(99, Math.floor(bytes / update.size * 100));
@@ -165,6 +171,13 @@ class UpdateService {
       }
     };
     const onRetry = () => { if (!this.state.retrying) this.emit({retrying:true}); };
+    const prepareFull = async fetchAsset => {
+      await remove(delta);
+      partial = full;
+      this.emit({downloadMode:'full',retrying:false});
+      await downloadFull({fetchAsset,update,destination:full,signal,onProgress:progress,onRetry});
+      await verifyFile(full,update);
+    };
     try {
       await fs.mkdir(this.cacheDir,{recursive:true});
       // Keep only the current release's files. Installed packages and updater
@@ -174,51 +187,63 @@ class UpdateService {
         .filter(name => name !== path.basename(delta) && name !== path.basename(full))
         .map(name => remove(path.join(this.cacheDir, name))));
       signal.throwIfAborted();
-      let verified = false;
-      if (this.baseFile && update.blockMap && !(await partialSize(full))) {
-        partial = delta;
-        this.emit({downloadMode:'differential'});
-        try {
-          const assembled = await assembleUpdate({
-            baseFile:this.baseFile, baseUrl:releaseAssetUrl(this.state.currentVersion,this.installer),
-            update, destination:partial, fetchAsset, signal, onProgress:progress, onRetry,
-          });
-          if (assembled) {
-            await verifyFile(partial,update);
-            verified = true;
+      try {
+        let verified = false;
+        if (this.baseFile && update.blockMap && !(await partialSize(full))) {
+          partial = delta;
+          this.emit({downloadMode:'differential'});
+          try {
+            const assembled = await assembleUpdate({
+              baseFile:this.baseFile, baseUrl:releaseAssetUrl(this.state.currentVersion,this.installer),
+              update, destination:partial, fetchAsset, signal, onProgress:progress, onRetry,
+            });
+            if (assembled) {
+              await verifyFile(partial,update);
+              verified = true;
+            }
+          } catch (error) {
+            signal.throwIfAborted();
+            if (error instanceof TransferInterrupted || error instanceof UnexpectedAssetResponse) throw error;
+            if (error.code !== 'ENOENT') this.onError(error);
           }
-        } catch (error) {
-          signal.throwIfAborted();
-          if (error instanceof TransferInterrupted) throw error;
-          if (error.code !== 'ENOENT') this.onError(error);
         }
-      }
-      if (!verified) {
-        await remove(delta);
-        partial = full;
-        this.emit({downloadMode:'full',retrying:false});
-        await downloadFull({fetchAsset,update,destination:partial,signal,onProgress:progress,onRetry});
-        await verifyFile(partial,update);
+        if (!verified) await prepareFull(fetchAsset);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!this.fetchFallback || !(error instanceof InvalidTransfer || error instanceof TransferInterrupted)) throw error;
+        this.onError(error);
+        if (error instanceof InvalidTransfer && !(error instanceof UnexpectedAssetResponse)) await remove(full);
+        this.emit({recovering:true});
+        const hadPartial = (await partialSize(full)) > 0;
+        try {
+          await prepareFull(createAssetFetcher(this.fetchFallback, true));
+        } catch (fallbackError) {
+          signal.throwIfAborted();
+          if (!hadPartial || !(fallbackError instanceof InvalidTransfer) || fallbackError instanceof UnexpectedAssetResponse) throw fallbackError;
+          await remove(full);
+          await prepareFull(createAssetFetcher(this.fetchFallback, true));
+        }
       }
       signal.throwIfAborted();
       const readyFile = this.cachedPath(update);
       await fs.rename(partial,readyFile);
       this.file = readyFile;
       await remove(partial === full ? delta : full);
-      return this.emit({status:'ready',progress:100,message:'',resumable:false,retrying:false});
+      return this.emit({status:'ready',progress:100,message:'',resumable:false,retrying:false,recovering:false});
     } catch (error) {
       this.file = null;
       if (signal.reason === 'cancelled') {
         await Promise.all([remove(full), remove(delta)]);
-        return this.emit({status:'available',progress:0,message:'已取消下载',resumable:false,retrying:false});
+        return this.emit({status:'available',progress:0,message:'已取消下载',resumable:false,retrying:false,recovering:false});
       }
       if (!signal.aborted) this.onError(error);
-      const canResume = signal.aborted || error instanceof TransferInterrupted;
+      const canResume = signal.aborted || error instanceof TransferInterrupted ||
+        (this.state.recovering && error instanceof UnexpectedAssetResponse);
       const saved = canResume ? await partialSize(partial).catch(() => 0) : 0;
       if (!saved) await remove(partial);
       const resumable = saved > 0;
       return this.emit({status:'error',phase:'download',progress:resumable ? Math.min(99, Math.floor(saved/update.size*100)) : 0,
-        resumable,retrying:false,message:resumable ? '连接中断，已保留下载进度。网络恢复后可继续下载。' :
+        resumable,retrying:false,recovering:false,message:resumable ? '连接中断，已保留下载进度。网络恢复后可继续下载。' :
           (/^更新/.test(error.message) ? error.message : '下载未完成，请检查网络后重试')});
     }
   }
