@@ -1,0 +1,96 @@
+const { app, BrowserWindow, screen } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { centeredBounds } = require('../window-policy.cjs');
+
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'zx-windows-login-')));
+app.on('browser-window-created', (_event, window) => {
+  window.setOpacity(0);
+  window.setIgnoreMouseEvents(true);
+});
+
+let pendingHome, loadingOpacity;
+const server = http.createServer((req, res) => {
+  if (req.method === 'POST' && req.url === '/login') {
+    res.writeHead(303, { Location: '/home', 'Set-Cookie': 'mk_sid=login-smoke; Path=/; HttpOnly' }).end();
+    return;
+  }
+  if (req.url === '/login') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end('<!doctype html><form id="login-form" method="POST"><button>登录</button></form>');
+    return;
+  }
+  if (req.url.startsWith('/paint/')) {
+    loadingOpacity = req.url.slice('/paint/'.length);
+    return res.writeHead(204).end();
+  }
+  if (req.url !== '/home') return res.writeHead(404).end();
+  if (!req.headers.cookie?.includes('mk_sid=login-smoke')) {
+    res.writeHead(302, { Location: '/login' }).end();
+    return;
+  }
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.write(`<!doctype html><title>Workspace</title>
+    <div class="xm-shell"><aside class="xm-sider">网页导航</aside>
+      <main class="xm-main"><header class="xm-topbar"></header>
+      <div class="xm-workspace"><div id="xm-content"></div></div></main>
+    </div><script>
+      requestAnimationFrame(() => fetch('/paint/' + getComputedStyle(document.documentElement).opacity));
+    </script>`);
+  pendingHome = res;
+});
+
+async function waitFor(check, description) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await delay(30);
+  }
+  throw new Error('Timed out: ' + description);
+}
+
+server.listen(0, '127.0.0.1', async () => {
+  const watchdog = setTimeout(() => {
+    console.error('Windows login paint smoke did not complete');
+    app.exit(1);
+  }, 25000);
+  try {
+    process.env.XM_DESKTOP_PREVIEW = 'http://127.0.0.1:' + server.address().port;
+    require('../main.cjs');
+    await app.whenReady();
+    await waitFor(() => BrowserWindow.getAllWindows().some(window => window.isVisible()), 'show login');
+    const window = BrowserWindow.getAllWindows().find(window => window.isVisible());
+    const evaluate = code => window.webContents.mainFrame.executeJavaScript(code);
+    const area = screen.getDisplayMatching(window.getBounds()).workArea;
+    assert.deepEqual(window.getBounds(), centeredBounds(area, true));
+    assert.equal(await evaluate("!!document.querySelector('#login-form') && !!document.querySelector('#xd-controls') && getComputedStyle(document.documentElement).opacity === '1'"), true);
+
+    await evaluate("setTimeout(() => document.getElementById('login-form').requestSubmit(), 0)");
+    for (const attempt of ['after login', 'after reloading the same URL']) {
+      await waitFor(() => pendingHome && loadingOpacity, 'parse home shell ' + attempt);
+      assert.equal(window.isVisible(), true);
+      assert.equal(loadingOpacity, '0');
+
+      pendingHome.end();
+      pendingHome = null;
+      loadingOpacity = null;
+      await waitFor(() => evaluate("getComputedStyle(document.documentElement).opacity === '1'"), 'show home ' + attempt);
+      assert.equal(await evaluate("!!document.querySelector('.xm-topbar #xd-controls') && !!document.querySelector('.xd-sidebar')"), true);
+      assert.deepEqual(window.getBounds(), centeredBounds(area));
+      if (attempt === 'after login') window.reload();
+    }
+    console.log('Windows login paint smoke passed');
+    app.exit(0);
+  } catch (error) {
+    console.error(error);
+    app.exit(1);
+  } finally {
+    clearTimeout(watchdog);
+    server.closeAllConnections();
+    server.close();
+  }
+});

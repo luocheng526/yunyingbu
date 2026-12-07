@@ -334,7 +334,7 @@ function createWindow(initialUrl) {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       partition,
-      additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ platform: process.platform, version: app.getVersion() }))],
+      additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ origin, platform: process.platform, version: app.getVersion() }))],
     },
   });
   const window = mainWindow;
@@ -361,38 +361,31 @@ function createWindow(initialUrl) {
   });
   contents.on('will-redirect', (event, url) => { if (!allowedUrl(url, origin)) event.preventDefault(); });
   contents.on('will-attach-webview', event => event.preventDefault());
-  contents.on('dom-ready', async () => {
-    const url = contents.getURL();
-    try {
-      if (!allowedUrl(url, origin)) return;
-      const page = await contents.executeJavaScript(`
-        document.getElementById('login-form') ? 'login' :
-          document.querySelector('.xm-shell') ? 'workspace' : null;
-      `);
-      if (window.isDestroyed() || contents.getURL() !== url) return;
-      if (page && (page === 'login') !== mainWindowIsLogin) {
-        mainWindowIsLogin = page === 'login';
-        if (!window.isMaximized() && !window.isFullScreen() && !window.isMinimized()) {
-          const currentBounds = window.getBounds();
-          const display = screen.getDisplayMatching(currentBounds);
-          if (mainWindowIsLogin) {
-            workspaceBounds = currentBounds;
-            window.setBounds(centeredBounds(display.workArea, true));
-          } else {
-            const restore = workspaceBounds && screen.getDisplayMatching(workspaceBounds).id === display.id;
-            window.setBounds(restore ? workspaceBounds : centeredBounds(display.workArea));
-            workspaceBounds = undefined;
-          }
+  contents.ipc.handle('xm:desktop:prepare-layout', (event, page) => {
+    if (!trustedSender(event)) throw new Error('Desktop layout request denied');
+    if ((page === 'login' || page === 'workspace') && (page === 'login') !== mainWindowIsLogin) {
+      mainWindowIsLogin = page === 'login';
+      if (!window.isMaximized() && !window.isFullScreen() && !window.isMinimized()) {
+        const currentBounds = window.getBounds();
+        const display = screen.getDisplayMatching(currentBounds);
+        if (mainWindowIsLogin) {
+          workspaceBounds = currentBounds;
+          window.setBounds(centeredBounds(display.workArea, true));
+        } else {
+          const restore = workspaceBounds && screen.getDisplayMatching(workspaceBounds).id === display.id;
+          window.setBounds(restore ? workspaceBounds : centeredBounds(display.workArea));
+          workspaceBounds = undefined;
         }
       }
-      const assets = desktopWorkspaceAssets();
-      await contents.insertCSS(assets.css);
-      await contents.executeJavaScript(assets.script);
-    } catch (error) {
-      if (!window.isDestroyed() && contents.getURL() === url) console.error('Could not apply desktop layout:', error);
-    } finally {
-      finishInitialLayout();
     }
+    return desktopWorkspaceAssets();
+  });
+  contents.ipc.on('xm:desktop:layout-ready', event => {
+    if (trustedSender(event)) finishInitialLayout();
+  });
+  contents.on('preload-error', (_event, _path, error) => {
+    console.error('Could not load desktop preload:', error);
+    finishInitialLayout();
   });
   let loadErrorOpen = false;
   contents.on('did-fail-load', async (_event, code, _description, url, isMainFrame) => {
