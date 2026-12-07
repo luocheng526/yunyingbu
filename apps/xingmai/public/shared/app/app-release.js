@@ -70,7 +70,7 @@
     dialog.id = "xm-site-release-dialog";
     dialog.setAttribute("aria-labelledby", "xm-site-release-title");
     dialog.innerHTML = `
-      <h2 id="xm-site-release-title">应用有新版本</h2>
+      <h2 id="xm-site-release-title">页面有更新</h2>
       <p>请先保存正在编辑的内容，再应用更新。</p>
       <p role="status" hidden></p>
       <form method="dialog">
@@ -112,16 +112,16 @@
       if (!Array.isArray(releases)) return;
       releases = releases.filter(valid).sort((a, b) => compare(b, a));
       if (!applied) {
-        // A new installation can acknowledge the current release without
-        // seeing the rest of the backlog.
-        remember(releases[1] || { id: 0, at: 0 });
+        // The first page load already used the current deployment.
+        remember(releases[0] || { id: 0, at: 0 });
         notified = applied;
+        return;
       }
       const unseen = releases.filter(release => compare(release, applied) > 0);
       if (!unseen.length) return;
       pending = unseen[0];
       entry.hidden = false;
-      title.textContent = unseen.length === 1 ? "应用有新版本" : `应用有 ${unseen.length} 项更新`;
+      title.textContent = unseen.length === 1 ? "页面有更新" : `有 ${unseen.length} 项页面更新`;
       if (compare(pending, notified) > 0) {
         notified = pending;
         show();
