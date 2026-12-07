@@ -1,6 +1,14 @@
 /* xm-fast-shell 0.1.113 0.1.772-bound 0.1.772-meeting 0.1.772-scroll 0.1.772-navhot 0.1.772-tabs 0.1.772-menulite 0.1.772-tab2 0.1.772-orgscroll 0.1.772-notice 0.1.773-tabkeep 0.1.774-tabcap 0.1.775-dutylive 0.1.776-homehit 0.1.777-parentgo 0.1.778-nochild 0.1.779-watermark 0.1.780-marklite 0.1.781-markwho 0.1.782-lightskin 0.1.783-navbold 0.1.784-homeloop 0.1.785-mever 0.1.787-acadleaf v0.4.18 — 个人中心脚本不进浏览器缓存 */
 (function () {
   const ASSET_VER = "20261124-permission-catalog-2";
+  const installedApp = Boolean(window.XmDesktop || navigator.standalone ||
+    window.matchMedia("(display-mode: standalone)").matches);
+  if (installedApp) {
+    document.documentElement.classList.add("xm-installed-app");
+    const style = document.createElement("style");
+    style.textContent = ".xm-installed-app :is(#xm-refresh,#me-hard-reload){display:none!important}";
+    document.head.appendChild(style);
+  }
   const chartMotion = document.createElement("script");
   chartMotion.src = "/shared/chart-motion.js?v=20261207-workspace-performance";
   chartMotion.async = true;
@@ -1098,7 +1106,7 @@
     );
   }
 
-  function collectReloadUrls() {
+  function collectReloadUrls(includeLoadedAssets = false) {
     const urls = {};
     function add(url) {
       if (!url) {
@@ -1119,6 +1127,11 @@
     Array.prototype.forEach.call(document.querySelectorAll("link[href], script[src]"), function (el) {
       add(el.getAttribute("href") || el.getAttribute("src") || el.href || el.src);
     });
+    if (includeLoadedAssets) {
+      for (const resource of performance.getEntriesByType("resource")) {
+        if (/\.(?:js|css)(?:[?#]|$)/i.test(resource.name)) add(resource.name);
+      }
+    }
     add("/shared/nav.js");
     add("/shared/layout.css");
     add(window.location.pathname);
@@ -1133,24 +1146,39 @@
     return Object.keys(urls);
   }
 
-  function hardReload() {
-    const urls = collectReloadUrls();
+  async function hardReload(siteRelease = "") {
+    const urls = collectReloadUrls(Boolean(siteRelease));
+    const signal = siteRelease ? AbortSignal.timeout(15_000) : undefined;
+    if (siteRelease) {
+      const page = await fetch(location.href, { cache: "reload", signal });
+      if (!page.ok) throw new Error("无法加载新版页面");
+      void page.body?.cancel().catch(function () {});
+    }
     const jobs = urls.map(function (url) {
       const loginAsset = /\/login(?:\.html|\.css)?(?:[?#]|$)/.test(url);
       return fetch(url, {
         cache: "reload",
         credentials: loginAsset ? "omit" : "same-origin",
+        signal,
         headers: { "Cache-Control": "no-cache", Pragma: "no-cache" }
+      }).then(function (response) {
+        // Consume the response so the cache write completes before reloading.
+        if (siteRelease && response.ok) return response.arrayBuffer();
       }).catch(function () {});
     });
-    const go = function () {
-      window.location.replace(
-        window.location.pathname + "?_xm=" + Date.now() + (window.location.hash || "")
-      );
-    };
-    Promise.all(jobs).then(go, go);
+    await Promise.all(jobs);
+    if (siteRelease) {
+      if (signal.aborted) throw new Error("加载新版资源超时");
+      const next = new URL(location.href);
+      next.searchParams.set("_xmRelease", siteRelease);
+      location.replace(next);
+      return;
+    }
+    window.location.replace(
+      window.location.pathname + "?_xm=" + Date.now() + (window.location.hash || "")
+    );
   }
-  window.__xmHardReload = hardReload;
+  window.__xmHardReload = function () { return hardReload(); };
 
   function labelRefreshButton(btn) {
     if (!btn) {
@@ -1162,7 +1190,7 @@
   }
 
   function ensureMeHardReload() {
-    if (normalize(current) !== "/me") {
+    if (installedApp || normalize(current) !== "/me") {
       return;
     }
     const root = contentRoot();
@@ -3505,7 +3533,7 @@
         user.appendChild(date);
       }
     }
-    if (!document.getElementById("xm-refresh")) {
+    if (!installedApp && !document.getElementById("xm-refresh")) {
       const refresh = document.createElement("button");
       refresh.type = "button";
       refresh.className = "xm-refresh";
@@ -3896,7 +3924,7 @@
       });
     }
     const refreshBtn = document.getElementById("xm-refresh");
-    if (refreshBtn && !refreshBtn.dataset.bound) {
+    if (!installedApp && refreshBtn && !refreshBtn.dataset.bound) {
       refreshBtn.dataset.bound = "1";
       refreshBtn.addEventListener("click", function () {
         hardReload();
@@ -3960,7 +3988,7 @@
       '<div class="xm-user">' +
       styleSwitchHtml() +
       '<time class="xm-date" id="xm-date"></time>' +
-      '<button type="button" class="xm-refresh" id="xm-refresh" title="绕过缓存重新加载本页" aria-label="强制刷新">强制刷新</button>' +
+      (installedApp ? "" : '<button type="button" class="xm-refresh" id="xm-refresh" title="绕过缓存重新加载本页" aria-label="强制刷新">强制刷新</button>') +
       '<a class="xm-username" id="xm-username" href="/me">用户</a>' +
       "</div></header>" +
       '<div class="xm-workspace"><div class="xm-content xm-pane is-active" id="xm-content" data-xm-href="' +
@@ -4033,6 +4061,13 @@
   });
 
   paintNow();
+  if (installedApp) {
+    window.__xmApplySiteRelease = hardReload;
+    const script = document.createElement("script");
+    script.src = "/shared/app/app-release.js";
+    script.defer = true;
+    document.head.appendChild(script);
+  }
 })();
 
 /* xm-glass-app-loader: appearance and installation only; business shell stays above. */
