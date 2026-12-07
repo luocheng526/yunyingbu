@@ -14,6 +14,9 @@
   const field=(label,name,type='text',value='',full=false,extra='')=>`<label class="wc-field ${full?'full':''}"><span>${esc(label)}</span>${type==='textarea'?`<textarea name="${esc(name)}" ${extra}>${esc(value)}</textarea>`:`<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}>`}</label>`;
   const opts=(rows,value='',blank='全部')=>`${blank!=null?`<option value="">${esc(blank)}</option>`:''}${rows.map(r=>{const id=typeof r==='string'?r:r.id,label=typeof r==='string'?r:r.name;return `<option value="${esc(id)}" ${String(value)===String(id)?'selected':''}>${esc(label)}</option>`;}).join('')}`;
   const select=(label,name,rows,value='',blank='请选择',full=false)=>`<label class="wc-field ${full?'full':''}"><span>${esc(label)}</span><select name="${name}" aria-label="${esc(label)}">${opts(rows,value,blank)}</select></label>`;
+  const publishPriority=()=>`<label class="wc-field"><span>优先级</span>
+    <select class="wc-priority" name="priority">${opts(['紧急','高','普通','低'],'普通',null)}</select>
+  </label>`;
   const owners=t=>t.assigneePeople?.length?t.assigneePeople:[{id:t.assignee,name:t.assigneeName}];
   const ownerNames=t=>owners(t).map(p=>p.name).join('、');
   const taskProgress=t=>t.state==='进行中'&&!t.progress?'进行中':(t.progress||0)+'%';
@@ -96,7 +99,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-updates',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-priority-colors',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -1055,7 +1058,7 @@
           ${assigneePicker(data.options.assignees)}
           ${select('验收人 *','reviewer',data.options.reviewers,data.me.id,null)}
           ${select('关联店铺','shop_id',data.options.shops,'','不关联店铺')}
-          ${select('优先级','priority',['普通','高','紧急','低'],'普通',null)}
+          ${publishPriority()}
           ${field('计划开始 *','start_at','datetime-local',start,false,'required')}
           ${field('截止时间 *','due_at','datetime-local',data.today+'T18:00',false,'required')}
           <div class="wc-field full">${window.XmWorkRich.editor('任务说明','description',4000)}</div>

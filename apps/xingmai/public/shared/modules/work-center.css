@@ -2032,4 +2032,68 @@ html[data-theme=dark] .work-page .work-summary-panel {
 @keyframes wc-mgmt-enter { from { opacity:.45; transform:translateY(3px); } to { opacity:1; transform:none; } }
 @keyframes wc-mgmt-bar { from { transform:scaleY(0); } to { transform:scaleY(1); } }
 @keyframes wc-mgmt-meter { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+
+.wc-priority {
+  --wc-priority-urgent-bg:#b91c1c;
+  --wc-priority-urgent-ink:#fff;
+  --wc-priority-high-bg:#ffedd5;
+  --wc-priority-high-ink:#9a3412;
+  --wc-priority-normal-bg:#dbeafe;
+  --wc-priority-normal-ink:#1e40af;
+  --wc-priority-low-bg:#f1f5f9;
+  --wc-priority-low-ink:#475569;
+  --wc-priority-panel:#fff;
+}
+html[data-theme="dark"] .wc-priority {
+  --wc-priority-urgent-bg:#991b1b;
+  --wc-priority-high-bg:#482508;
+  --wc-priority-high-ink:#fed7aa;
+  --wc-priority-normal-bg:#1e3557;
+  --wc-priority-normal-ink:#bfdbfe;
+  --wc-priority-low-bg:#334155;
+  --wc-priority-low-ink:#e2e8f0;
+  --wc-priority-panel:#202e42;
+}
+:is(.wc-field .wc-priority:has(option[value="紧急"]:checked),.wc-priority option[value="紧急"]) {
+  background-color:var(--wc-priority-urgent-bg);
+  color:var(--wc-priority-urgent-ink);
+  font-weight:700;
+}
+:is(.wc-field .wc-priority:has(option[value="高"]:checked),.wc-priority option[value="高"]) {
+  background-color:var(--wc-priority-high-bg);
+  color:var(--wc-priority-high-ink);
+  font-weight:600;
+}
+:is(.wc-field .wc-priority:has(option[value="普通"]:checked),.wc-priority option[value="普通"]) {
+  background-color:var(--wc-priority-normal-bg);
+  color:var(--wc-priority-normal-ink);
+  font-weight:600;
+}
+:is(.wc-field .wc-priority:has(option[value="低"]:checked),.wc-priority option[value="低"]) {
+  background-color:var(--wc-priority-low-bg);
+  color:var(--wc-priority-low-ink);
+  font-weight:600;
+}
+@supports (appearance:base-select) and selector(::picker(select)) {
+  .wc-priority, .wc-priority::picker(select) { appearance:base-select; }
+  .wc-priority { cursor:pointer; }
+  .wc-priority::picker(select) {
+    box-sizing:border-box;
+    width:anchor-size(width);
+    margin-block:4px;
+    padding:4px;
+    border:1px solid var(--wc-line);
+    border-radius:8px;
+    background:var(--wc-priority-panel);
+    box-shadow:0 8px 24px #172a4730;
+  }
+  .wc-priority option {
+    min-height:34px;
+    padding:6px 10px;
+    border-radius:5px;
+    cursor:pointer;
+  }
+  .wc-priority option + option { margin-top:3px; }
+  .wc-priority option:is(:hover,:focus-visible) { outline:1px solid currentColor; outline-offset:-2px; }
+}
 @keyframes wc-mgmt-line { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
