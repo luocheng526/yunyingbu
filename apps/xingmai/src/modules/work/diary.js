@@ -6,7 +6,7 @@ import { record, records, scopedDiaryRecord, writeRecord } from "./center-db.js"
 import { usesDesktopReminders } from './desktop-notices.js';
 import { listGrants, listPeople, listShops, hydratePeopleRoster } from "../people/store.js";
 import { hydrateOrgStores } from "../people/org-board.js";
-import { attendanceSnapshotStatus, savedAttendance, syncAttendanceSnapshot } from "./attendance-snapshot.js";
+import { savedAttendance, syncAttendanceSnapshot } from "./attendance-snapshot.js";
 import {
   claimReminder,
   confirmedBinds,
@@ -555,9 +555,11 @@ function attendanceRequest(date, people) {
 export async function syncDiaryAttendance(date) {
   await readyDiary();
   if ((!policy.delivery.useSchedule && !policy.delivery.useLeave) || !dingPublic().app) return;
-  if ((await attendanceSnapshotStatus(date)).status !== "waiting") return;
-  const bundle = await orgBundle();
-  return syncAttendanceSnapshot(attendanceRequest(date, bundle.people));
+  let bundle;
+  const loadPeople = async () => (bundle ??= await orgBundle()).people;
+  await syncAttendanceSnapshot(attendanceRequest(date), { loadPeople });
+  const yesterday = shiftDate(date, -1);
+  await syncAttendanceSnapshot(attendanceRequest(yesterday), { loadPeople, retryOnly: true });
 }
 
 export async function obligationBundle(date) {

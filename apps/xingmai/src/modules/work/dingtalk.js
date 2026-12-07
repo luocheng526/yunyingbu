@@ -412,8 +412,8 @@ async function leavesFor(userids, date) {
   const grouped = new Map();
   const start = dayStart(date);
   const end = start + 24 * 3600 * 1000 - 1;
-  for (let index = 0; index < userids.length; index += 100) {
-    const slice = userids.slice(index, index + 100);
+  for (let index = 0; index < userids.length; index += 20) {
+    const slice = userids.slice(index, index + 20);
     let offset = 0;
     for (let page = 0; page < 20; page += 1) {
       const result = await oapi("/topapi/attendance/getleavestatus", {
@@ -423,17 +423,20 @@ async function leavesFor(userids, date) {
         offset,
         size: 20
       });
-      const rows = result.leave_status || result.leave_status_list || [];
+      const rows = result?.leave_status || result?.leave_status_list || [];
       for (const row of rows) {
         const id = String(row.userid || "");
         const list = grouped.get(id) || [];
         list.push(row);
         grouped.set(id, list);
       }
-      if (!result.has_more) {
+      if (result?.has_more !== true && result?.has_more !== "true" && result?.has_more !== 1) {
         break;
       }
-      offset += rows.length || 20;
+      if (rows.length === 0 || page === 19) {
+        throw new Error("钉钉请假分页未完整返回");
+      }
+      offset += rows.length;
     }
   }
   return grouped;
@@ -535,7 +538,7 @@ async function fetchAttendance({ date, useSchedule, useLeave, operator, bindings
         reason = reason || "钉钉半天假，当天仍要交";
       }
     }
-    map.set(row.personId, { pending: pending && !exempt, exempt, half, reason });
+    map.set(row.personId, { pending: pending && !exempt, exempt, half, reason, leaveFailed: Boolean(leaveError) });
   }
   return { map, failed: Boolean(scheduleError || leaveError) };
 }

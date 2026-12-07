@@ -22,9 +22,76 @@ import {
 } from "../src/modules/work/dingtalk.js";
 import { diaryObligation, resetDiaryStore, runDiaryReminder, saveDiaryRest, saveDiarySettings, saveDingBinds } from "../src/modules/work/diary.js";
 import { resetWorkStore, saveMembers } from "../src/modules/work/store.js";
+import { savedAttendance, syncAttendanceSnapshot } from "../src/modules/work/attendance-snapshot.js";
+import { exportCenterRecords, importCenterRecords, record, resetCenterRecords, writeRecord } from "../src/modules/work/center-db.js";
 
 const luocheng = { username: "罗成", displayName: "罗成" };
 const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+
+test("请假失败快照按间隔重读，成功后保存全天请假并停止重试", async t => {
+  resetCenterRecords();
+  resetDingStore();
+  for (const [name, value] of Object.entries({ DINGTALK_CLIENT_ID: "leave-key", DINGTALK_CLIENT_SECRET: "leave-secret" })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => previous === undefined ? delete process.env[name] : (process.env[name] = previous));
+  }
+  t.after(() => { resetDingStore(); resetCenterRecords(); });
+
+  const date = "2026-12-07";
+  const now = hm => new Date(date + "T" + hm + ":00+08:00");
+  const id = "work-attendance:" + date;
+  const people = Array.from({ length: 21 }, (_, index) => ({ id: index + 1 }));
+  await saveBinds(people.map(person => ({ personId: person.id, userid: "leave-" + person.id })));
+  const request = { date, people, useSchedule: false, useLeave: true };
+  const batchSizes = [];
+  let fail = true;
+  setDingTransport(async (url, options) => {
+    if (String(url).endsWith("/accessToken")) return { json: async () => ({ accessToken: "test-token" }) };
+    assert.equal(new URL(url).pathname, "/topapi/attendance/getleavestatus");
+    const { userid_list, start_time } = JSON.parse(options.body);
+    const users = userid_list.split(",");
+    batchSizes.push(users.length);
+    if (users.length === 1 && fail) throw new Error("temporary leave failure");
+    const leave_status = users.length === 1 ? [{
+      userid: users[0], start_time, end_time: start_time + 86400000 - 1, duration_percent: 100
+    }] : [];
+    return { json: async () => ({ errcode: 0, result: { leave_status, has_more: false } }) };
+  });
+
+  await syncAttendanceSnapshot(request, { now: now("10:00") });
+  assert.deepEqual(batchSizes, [20, 1]);
+  assert.equal((await record(id)).status, "needs_review");
+  assert.equal((await savedAttendance(request)).get(21).pending, true);
+  const persisted = exportCenterRecords();
+  resetCenterRecords();
+  importCenterRecords(persisted);
+  await syncAttendanceSnapshot(request, { now: now("10:01") });
+  assert.deepEqual(batchSizes, [20, 1]);
+  fail = false;
+  await Promise.all([
+    syncAttendanceSnapshot(request, { now: now("10:02") }),
+    syncAttendanceSnapshot(request, { now: now("10:02") })
+  ]);
+  assert.deepEqual(batchSizes, [20, 1, 20, 1]);
+  assert.equal((await savedAttendance(request)).get(21).exempt, true);
+  assert.equal((await record(id)).status, "ready");
+  await syncAttendanceSnapshot(request, { now: now("10:30") });
+  assert.deepEqual(batchSizes, [20, 1, 20, 1]);
+
+  const saved = await record(id);
+  const legacyPeople = Object.fromEntries(Object.entries(saved.people).map(([personId, entry]) => [
+    personId, { binding: entry.binding, mark: { pending: true, reason: "钉钉请假接口失败" } }
+  ]));
+  await writeRecord("attendance", id, { date, settings: saved.settings, status: "needs_review", people: legacyPeople }, saved.revision);
+  fail = true;
+  await syncAttendanceSnapshot(request, { now: now("11:00"), retryOnly: true });
+  await syncAttendanceSnapshot(request, { now: now("11:10"), retryOnly: true });
+  await syncAttendanceSnapshot(request, { now: now("12:00"), retryOnly: true });
+  assert.equal((await record(id)).attempts, 3);
+  assert.equal((await record(id)).status, "needs_review");
+  assert.deepEqual(batchSizes, [20, 1, 20, 1, 20, 1, 20, 1]);
+});
 
 test("应用凭证只保存在服务端，返回值里没有密钥", async () => {
   setDingTransport(async (url) => {
