@@ -2,9 +2,9 @@
 (function () {
   const ASSET_VER = "20261124-permission-catalog-2";
   const chartMotion = document.createElement("script");
-  chartMotion.src = "/shared/chart-motion.js?v=20261203-dashboard-motion-coverage";
+  chartMotion.src = "/shared/chart-motion.js?v=20261207-workspace-performance";
   chartMotion.async = true;
-  chartMotion.fetchPriority = "high";
+  chartMotion.fetchPriority = "low";
   document.head.appendChild(chartMotion);
   // Called by confirmed save handlers only; reads, pending jobs and errors do
   // not trigger this feedback. Keep it outside module DOM that may be repainted.
@@ -3025,7 +3025,7 @@
     });
   }
 
-  function go(href, push) {
+  function go(href, push, workQuery = "") {
     if (!allowSiteRoute(href, "enter")) {
       if (normalize(href) !== "/me") go("/me", push);
       return;
@@ -3065,7 +3065,7 @@
       history.pushState(
         { xm: key },
         "",
-        key === "/people" && window.__xmOrgPane === "notices" ? "/people?pane=notices" : key
+        key === "/people" && window.__xmOrgPane === "notices" ? "/people?pane=notices" : key === "/work" ? key + workQuery : key
       );
     }
     setPhoneNav(false);
@@ -3101,6 +3101,18 @@
     paintWatermark(currentStaffUser() || bootUser());
   }
   window.__xmGo = go;
+
+  window.__xmOpenWorkFromDesktop = function (path) {
+    if (!window.XmDesktop || !allowSiteRoute("/work", "enter") || !allowDeskRoute("/work")) return false;
+    let target;
+    try { target = new URL(path, window.location.origin); } catch { return false; }
+    if (target.origin !== window.location.origin || target.pathname !== "/work" || target.username || target.password) return false;
+    const pane = paneFor("/work", false);
+    if (pane?.querySelector('dialog[open] form')) return "editing";
+    if (target.search || (current === "/work" && window.location.search)) disposePane("/work");
+    go("/work", true, target.search);
+    return true;
+  };
 
   function openNotice(id) {
     window.__xmOrgPane = "notices";
@@ -3928,10 +3940,11 @@
     bootNoticePopup();
   }
 
-  function mountShell() {
+  function mountShell(boot) {
+    const label = boot?.displayName || boot?.username;
     if (document.querySelector(".xm-shell")) {
       document.body.classList.add("xm-app");
-      bindChrome();
+      bindChrome(label, boot);
       return;
     }
 
@@ -3990,7 +4003,7 @@
     }
     document.body.insertBefore(shell, document.body.firstChild);
     document.body.classList.add("xm-app");
-    bindChrome();
+    bindChrome(label, boot);
   }
 
   function paintNow() {
@@ -3998,14 +4011,11 @@
       document.addEventListener("DOMContentLoaded", paintNow);
       return;
     }
-    mountShell();
     const boot = window.__xmBootUser;
-    if (boot && (boot.displayName || boot.username)) {
-      bindChrome(boot.displayName || boot.username, boot);
-    }
+    mountShell(boot);
     paintWatermark(boot);
     watchScope();
-    readScopeMe();
+    if (!boot?.username || !boot.siteAcl) readScopeMe();
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", bootCurrentModule);
     } else {
