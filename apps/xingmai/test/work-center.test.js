@@ -11,6 +11,7 @@ import { publishTask,listTasks,actTask,readTaskFile,resetTaskStore,setTaskNotifi
 import { centerBadges,centerData,saveDaily,saveWork,saveIssue,saveSettings } from '../src/modules/work/center.js';
 import { workRouter } from '../src/modules/work/router.js';
 import { DAILY_IMAGE_CHUNK_BYTES } from '../src/modules/work/composer-images.js';
+import { enableDesktopReminders, unreadDesktopNotices } from '../src/modules/work/desktop-notices.js';
 const users={director:{username:'罗成'},managerB:{username:'韩梦凯'},manager:{username:'沈子晗'},lead:{username:'杨润泽'},leadB:{username:'高丽男'},op:{username:'张文静'},assistant:{username:'陈明婧'},opB:{username:'郭桂良'},assistantB:{username:'王博'}};
 const today=()=>day();
 beforeEach(async()=>{
@@ -817,6 +818,54 @@ test('concurrent retries use task id and revision to avoid duplicate actions',as
   const id='dedupe-task-0001';const a=await create(users.manager,{id}),b=await publishTask(users.manager,draft({id}));assert.equal(b.duplicate,true);
   const results=await Promise.all([actTask(users.assistant,{id:a.id,revision:1,action:'start'}),actTask(users.assistant,{id:a.id,revision:1,action:'start'})]);assert.equal(results.filter(r=>r.ok).length,1);assert.equal(results.filter(r=>r.statusCode===409).length,1);
 });
+test('joint assignees share execution and progress is read from their notes',async()=>{
+  const sent=[];
+  setTaskNotifier(async id=>{sent.push(id);return 'test';});
+  let task=await create(users.manager,{assignees:['5','4','4'],description:'第一行\n第二行',criteria:'确认三项'});
+  assert.deepEqual(task.assignees,['5','4']);
+  assert.deepEqual(sent.sort(),['4','5']);
+  assert.equal((await centerBadges(users.op)).badges.tasks,1);
+  const row=(await centerData(users.op,{person:'4'})).tasks.find(item=>item.id===task.id);
+  assert.deepEqual(row.assigneePeople.map(p=>p.id),['5','4']);
+  assert.equal(row.description,'第一行\n第二行');
+  assert.equal(row.criteria,'确认三项');
+  assert.ok(row.actions.includes('progress'));
+  task=await act(users.op,task,'progress',{note:'整体进度：已完成 3/5 项'});
+  assert.equal(task.progress,60);
+  task=await act(users.assistant,task,'progress',{note:'已完成 ７５％'});
+  assert.equal(task.progress,75);
+  task=await act(users.op,task,'progress',{note:'商品点击率为 95%，明日继续核对'});
+  assert.equal(task.progress,75);
+  task=await act(users.op,task,'submit');
+  assert.equal(task.progress,100);
+  task=await act(users.manager,task,'return');
+  assert.equal(task.progress,75);
+  task=await act(users.manager,task,'edit',{assignees:['4']});
+  assert.equal(task.assignee,'4');
+  assert.equal(task.progress,75);
+  assert.equal((await listTasks(users.assistant,'mine')).rows.some(row=>row.id===task.id),false);
+  assert.equal((await publishTask(users.manager,draft({assignees:['5','3']}))).statusCode,403);
+});
+test('reply to a progress record delivers an unread reminder only to its author',async()=>{
+  await enableDesktopReminders('5');
+  let task=await create();
+  task=await act(users.assistant,task,'progress',{note:'已完成 30%'});
+  const progress=task.events.at(-1),updatedAt=task.updated_at;
+  assert.equal((await actTask(users.manager,{id:task.id,revision:task.revision,action:'reply',note:'收到',replyTo:task.events[0].id})).statusCode,404);
+  task=await act(users.manager,task,'reply',{note:'请核对库存',replyTo:progress.id});
+  const reply=task.events.at(-1);
+  assert.equal(reply.replyTo,progress.id);
+  assert.equal(task.updated_at,updatedAt);
+  assert.equal(task.progress,30);
+  const [popup]= (await centerBadges(users.assistant)).replyNotices;
+  assert.equal(popup.eventId,reply.id);
+  assert.match(popup.text,/请核对库存/);
+  assert.equal((await record(popup.id)).channel,'desktop');
+  assert.match((await unreadDesktopNotices('5')).find(n=>n.id===popup.id).url,new RegExp('reply='+reply.id+'$'));
+  assert.deepEqual((await centerBadges(users.manager)).replyNotices,[]);
+  task=await act(users.assistant,task,'reply',{note:'已核对',replyTo:reply.id});
+  assert.equal((await centerBadges(users.manager)).replyNotices[0].eventId,task.events.at(-1).id);
+});
 test('files respect team visibility and reject unsafe extensions',async()=>{
   const t=await create(users.manager,{files:[{name:'result.txt',data:Buffer.from('work').toString('base64'),mime:'text/plain'}]});
   assert.equal((await readTaskFile(users.lead,t.files[0].id)).ok,true);assert.equal((await readTaskFile(users.leadB,t.files[0].id)).statusCode,404);
@@ -826,20 +875,20 @@ test('work tab badges follow personal pending tasks and today’s report indepen
   const first=await create(),second=await create();
   await create(users.manager,{assignee:'4'});
   const oldDate=day(new Date(Date.now()-86400000));
-  assert.deepEqual((await centerData(users.assistant,{date:oldDate,person:'4'})).badges,{tasks:2,reports:1});
+  assert.deepEqual((await centerData(users.assistant,{date:oldDate,person:'4'})).badges,{tasks:2,reports:1,acceptance:0});
   assert.equal((await centerBadges(users.manager)).badges.tasks,0);
 
   const draftReport=await saveDaily(users.assistant,{date:today(),submit:false,notes:{'今日工作':'日报草稿'}});
-  assert.deepEqual((await centerBadges(users.assistant)).badges,{tasks:2,reports:1});
+  assert.deepEqual((await centerBadges(users.assistant)).badges,{tasks:2,reports:1,acceptance:0});
   await act(users.assistant,first,'start');
-  assert.deepEqual((await centerBadges(users.assistant)).badges,{tasks:1,reports:1});
+  assert.deepEqual((await centerBadges(users.assistant)).badges,{tasks:1,reports:1,acceptance:0});
   await act(users.manager,second,'cancel');
   await saveDaily(users.assistant,{date:today(),revision:draftReport.revision,submit:true});
-  assert.deepEqual((await centerBadges(users.assistant)).badges,{tasks:0,reports:0});
+  assert.deepEqual((await centerBadges(users.assistant)).badges,{tasks:0,reports:0,acceptance:0});
 
   const cfg=await settings();
   await saveSettings(users.director,{revision:cfg.revision,restDays:[today()]});
-  assert.deepEqual((await centerBadges(users.op)).badges,{tasks:1,reports:0});
+  assert.deepEqual((await centerBadges(users.op)).badges,{tasks:1,reports:0,acceptance:0});
 });
 test('daily snapshot is server generated, versioned and independent from live task',async()=>{
   let t=await create();await saveWork(users.assistant,{title:'主动优化',date:today(),result:'完成一项优化'});

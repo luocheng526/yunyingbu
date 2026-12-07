@@ -32,6 +32,18 @@ export async function records(kind) {
   const [rows] = await query('SELECT body FROM work_center_record WHERE kind = ?', [kind]);
   return rows.map(row => JSON.parse(row.body));
 }
+export async function unreadTaskReplies(personId) {
+  await ensureCenterSchema();
+  if (dbMode() !== 'mysql') {
+    return [...memory.values()].filter(row=>row.kind==='notice'&&row.eventKind==='task_reply'&&row.personId===personId&&!row.readAt&&row.deliveryStatus!=='cancelled').map(copy);
+  }
+  const [rows] = await query(`SELECT body FROM work_center_record WHERE kind = 'notice' AND JSON_VALID(body)
+    AND JSON_UNQUOTE(JSON_EXTRACT(body, '$.eventKind')) = 'task_reply'
+    AND JSON_UNQUOTE(JSON_EXTRACT(body, '$.personId')) = ?
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(body, '$.readAt')), 'null') IN ('null', '')
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(body, '$.deliveryStatus')), '') <> 'cancelled'`, [personId]);
+  return rows.map(row=>JSON.parse(row.body));
+}
 export async function record(id) {
   await ensureCenterSchema();
   if (dbMode() !== 'mysql') return memory.has(id) ? copy(memory.get(id)) : null;

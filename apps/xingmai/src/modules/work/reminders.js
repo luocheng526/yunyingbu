@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { dbMode } from '../profile/auth.js';
-import { organizationContext } from './center-access.js';
+import { organizationContext, taskAssigneeIds } from './center-access.js';
 import { record, records, day } from './center-db.js';
 import { eligibility } from './center-reporting.js';
 import { readyDiary, syncDiaryAttendance } from './diary.js';
@@ -47,12 +47,14 @@ export function taskReminderPlan(tasks, ctx, now = new Date()) {
     }
     const due = time(task.due_at);
     if (!Number.isFinite(due)) continue;
-    if (at < due && at >= due - ctx.config.dueSoonMinutes * MINUTE) {
-      append(task, 'task_due', task.assignee, task.due_at, '任务即将到期',
-        `「${task.title}」将于 ${labelTime(task.due_at)} 截止，请及时提交成果。`, 'taskMine');
-    } else if (at >= due && (day(new Date(due)) === clock.date || clock.hm >= ctx.config.repeatReminderAt)) {
-      append(task, 'task_overdue', task.assignee, [task.due_at, clock.date], '任务已逾期',
-        `「${task.title}」已超过截止时间 ${labelTime(task.due_at)}，请尽快处理。`, 'taskMine');
+    for (const assignee of taskAssigneeIds(task)) {
+      if (at < due && at >= due - ctx.config.dueSoonMinutes * MINUTE) {
+        append(task, 'task_due', assignee, task.due_at, '任务即将到期',
+          `「${task.title}」将于 ${labelTime(task.due_at)} 截止，请及时提交成果。`, 'taskMine');
+      } else if (at >= due && (day(new Date(due)) === clock.date || clock.hm >= ctx.config.repeatReminderAt)) {
+        append(task, 'task_overdue', assignee, [task.due_at, clock.date], '任务已逾期',
+          `「${task.title}」已超过截止时间 ${labelTime(task.due_at)}，请尽快处理。`, 'taskMine');
+      }
     }
   }
   return result;

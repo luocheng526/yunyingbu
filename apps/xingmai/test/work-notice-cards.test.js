@@ -97,7 +97,7 @@ test('all four scheduled cases use the shared brand card and real task/report fa
   assert.equal(review.personId, '8'); assert.equal(review.button, '立即验收');
   assert.equal(daily.card.fields[0].value, '2026-11-23'); assert.match(daily.url, /date=2026-11-23&compose=1/);
   for (const n of [due,late,review,daily]) assert.match(cardMarkdown(n.card), /甄选未来 · 工作中心/);
-  assert.equal(Object.keys(NOTICE_TYPES).length, 16);
+  assert.equal(Object.keys(NOTICE_TYPES).length, 17);
 });
 
 test('failed events survive process reload, retry concurrently once and preserve read state', async () => {

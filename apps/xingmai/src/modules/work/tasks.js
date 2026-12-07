@@ -3,7 +3,7 @@ import { saveComposerImages } from './composer-images.js';
 /* 工作任务：发布、执行、检查走同一条记录。 */
 import { randomUUID } from "node:crypto";
 import { dbMode, query, getPool } from "../profile/auth.js";
-import { access, canAssign, taskVisible, canEditTask, canReviewTask, allowedReviewers, reviewerOptions, managedRecord, taskScope } from './center-access.js';
+import { access, canAssign, taskVisible, canEditTask, canReviewTask, canReplyToTask, allowedReviewers, reviewerOptions, managedRecord, taskScope, taskAssigneeIds, isTaskAssignee } from './center-access.js';
 import { fault, copy, writeRecord, records, record, ensureCenterSchema } from './center-db.js';
 import { deliverNotice } from './notice-delivery.js';
 import { taskNoticePlan, taskNoticeCurrent } from './task-notices.js';
@@ -53,6 +53,22 @@ function cleanId(value) {
 
 function clip(value, max) {
   return String(value || "").trim().slice(0, max);
+}
+
+function assigneeSelection(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map(id => clip(id, 80)).filter(Boolean))];
+}
+
+function progressFromNote(note) {
+  const normalized = note.normalize('NFKC');
+  const readings = normalized.matchAll(/(?:已完成|完成了|(?:当前|整体|总体|任务)?(?:完成度|进度)(?:约为|为|达到|更新至|约)?)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:%|\/\s*(\d+)(?![\d.]))/g);
+  const values = new Set();
+  for (const [, amount, total] of readings) {
+    const progress = total === undefined ? Number(amount) : Number(amount) / Number(total) * 100;
+    if (Number.isFinite(progress) && progress <= 100) values.add(Math.round(progress));
+  }
+  return values.size === 1 ? [...values][0] : null;
 }
 
 function clock(value) {
@@ -240,7 +256,7 @@ export async function taskContext(user) {
 export async function listTasks(user, queue) {
   if (!QUEUES.has(String(queue||''))) return fail('任务列表不存在');
   const {ctx,rows} = await visibleTasks(user);
-  return {ok:true, me:ctx.me.id, rows:rows.filter(t => queue==='published' ? t.publisher===ctx.me.id : queue==='mine' ? t.assignee===ctx.me.id || (t.collaborators||[]).includes(ctx.me.id) : queue==='review' ? t.reviewer===ctx.me.id : true).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)))};
+  return {ok:true, me:ctx.me.id, rows:rows.filter(t => queue==='published' ? t.publisher===ctx.me.id : queue==='mine' ? isTaskAssignee(t,ctx.me.id) || (t.collaborators||[]).includes(ctx.me.id) : queue==='review' ? t.reviewer===ctx.me.id : true).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)))};
 }
 
 export async function publishTask(user, input) {
@@ -264,15 +280,17 @@ export async function publishTask(user, input) {
       return fail("请填写任务标题");
     }
     const people = await peopleMap();
-    const assignee = String(input?.assignee || "");
+    const assignees = assigneeSelection(input?.assignees ?? [input?.assignee]);
+    const assignee = assignees[0];
+    if (!assignee) return fail('请至少选择一位负责人');
     const reviewer = String(input?.reviewer || me.id);
-    if (assignee === reviewer) return fail('检查人和执行人必须为不同人员');
+    if (assignees.includes(reviewer)) return fail('检查人和执行人必须为不同人员');
     const target = ctx.byId.get(assignee);
-    if (!canAssign(ctx,target)) return fail('没有向此员工分派任务的权限',403);
-    if (!allowedReviewers(ctx,target).some(p=>p.id===reviewer)) return fail('验收人不在授权范围内',403);
+    if (assignees.some(id=>!canAssign(ctx,ctx.byId.get(id)))) return fail('没有向此员工分派任务的权限',403);
+    if (assignees.some(id=>!allowedReviewers(ctx,ctx.byId.get(id)).some(p=>p.id===reviewer))) return fail('验收人不在所有负责人的授权范围内',403);
     const parentId = String(input?.parent_id || '');
     const parent = parentId ? tasks.get(parentId) : null;
-    if (parentId && (!parent || !taskVisible(ctx,parent) || (!(ctx.director||ctx.manager&&managedRecord(ctx,parent)) && parent.assignee!==me.id))) return fail('无权拆分此任务',403);
+    if (parentId && (!parent || !taskVisible(ctx,parent) || (!(ctx.director||ctx.manager&&managedRecord(ctx,parent)) && !isTaskAssignee(parent,me.id)))) return fail('无权拆分此任务',403);
     if (parent && ['已完成','已取消','待检查'].includes(parent.status)) return fail('父任务当前状态不能拆分');
     const collaborators = [...new Set(Array.isArray(input?.collaborators) ? input.collaborators.map(String) : [])].filter(id=>id!==assignee);
     if (collaborators.some(id=>!canAssign(ctx,ctx.byId.get(id)))) return fail('协作人不在可分派范围内',403);
@@ -281,9 +299,6 @@ export async function publishTask(user, input) {
     const category = ctx.config.categories?.includes(input?.category) ? input.category : '';
     if (!people.has(assignee) || !people.has(reviewer)) {
       return fail("请选择执行人和检查人");
-    }
-    if (assignee === reviewer) {
-      return fail("检查人和执行人必须为不同人员");
     }
     const startAt = clock(input?.start_at);
     const dueAt = clock(input?.due_at);
@@ -327,6 +342,7 @@ export async function publishTask(user, input) {
       category, priority: ['紧急','高','普通','低'].includes(input?.priority) ? input.priority : '普通',
       original_due_at: dueAt, progress: 0, returned: false, return_count: 0, blocked: false, delayed: false,
       assignee,
+      assignees,
       reviewer,
       start_at: startAt,
       due_at: dueAt,
@@ -360,19 +376,25 @@ export async function actTask(user, input) {
     const original=tasks.get(id); if(!original || !taskVisible(ctx,original)) return fail('没有这条任务',404);
     const task=copy(original); const revision=Number(input?.revision);
     if(revision!==task.revision) return fail('任务已经更新，请刷新后再操作',409);
-    const action=String(input?.action||''); if(!ctx.permissions.can(workTaskActionFeature(action),'edit'))return fail('组织中心未授予此任务操作权限',403); const note=clip(input?.note,2000); const now=shanghaiStamp();
+    const action=String(input?.action||'');
+    if(action==='reply'?!canReplyToTask(ctx,task):!ctx.permissions.can(workTaskActionFeature(action),'edit'))return fail('组织中心未授予此任务操作权限',403);
+    const note=clip(input?.note,2000); const now=shanghaiStamp();
     const terminal=['已完成','已取消'].includes(task.status); const editor=canEditTask(ctx,task);
-    const actor=task.assignee===me.id; const reviewer=task.reviewer===me.id;
-    const changed={}; let stored=[];
+    const actor=isTaskAssignee(task,me.id); const reviewer=task.reviewer===me.id;
+    const changed={}; let stored=[], replyTo;
     const requireNote=()=>{if(!note) fault('请填写说明或原因');};
     if(action==='start') {
       if(!actor || !['待执行','已退回'].includes(task.status)) return fail('当前状态不能开始执行',403);
       task.status='进行中'; task.started_at ||= now;
     } else if(action==='progress') {
       if(!actor || terminal || task.status==='待检查') return fail('无权更新此任务进度',403);
-      requireNote(); const progress=Number(input?.progress);
-      if(!Number.isFinite(progress)||progress<0||progress>100) return fail('进度应在 0～100 之间');
-      changed.progress={before:task.progress||0,after:progress}; task.progress=progress; task.blocked=Boolean(input?.blocked); task.status='进行中';
+      requireNote();
+      const progress=Object.hasOwn(input,'progress')?Number(input.progress):progressFromNote(note);
+      if(progress!==null){
+        if(!Number.isFinite(progress)||progress<0||progress>100) return fail('进度应在 0～100 之间');
+        changed.progress={before:task.progress||0,after:progress}; task.progress=progress;
+      }
+      task.blocked=Boolean(input?.blocked); task.status='进行中';
     } else if(action==='submit') {
       if(!actor || !['待执行','进行中','已退回'].includes(task.status)) return fail('无权提交此任务',403);
       requireNote();
@@ -382,33 +404,60 @@ export async function actTask(user, input) {
       const links=Array.isArray(input?.links)?input.links:[];
       if(links.some(link=>!/^https?:\/\//i.test(String(link)))) return fail('成果链接必须使用 http 或 https');
       changed.links=links.map(link=>String(link).slice(0,1000));
+      task.execution_progress=task.progress||0;
       task.status='待检查'; task.first_submitted_at ||= now; task.submitted_at=now; task.progress=100; task.blocked=false; task.returned=false;
     } else if(action==='approve' || action==='return') {
       if(!reviewer || task.status!=='待检查') return fail('只有指定验收人可以处理待验收任务',403);
-      if(action==='return') {requireNote();task.status='进行中';task.returned=true;task.return_count=(task.return_count||0)+1;}
+      if(action==='return') {
+        requireNote();task.status='进行中';task.returned=true;task.return_count=(task.return_count||0)+1;
+        task.progress=task.execution_progress??task.events.slice(task.events.findLastIndex(e=>e.changes?.assignee)+1).findLast(e=>e.changes?.progress)?.changes.progress.after??0;
+      }
       else {task.status='已完成';task.completed_at=now;task.accepted_submission_at=task.submitted_at||'';task.returned=false;}
     } else if(action==='edit') {
       if(!editor || terminal) return fail('无权修改此任务',403); requireNote();
-      for(const key of ['title','description','criteria','due_at','reviewer','assignee','priority']) {
+      const previousAssignees=taskAssigneeIds(task);
+      const assignees=Object.hasOwn(input,'assignees')?assigneeSelection(input.assignees):
+        Object.hasOwn(input,'assignee')?assigneeSelection([input.assignee,...previousAssignees.slice(1)]):previousAssignees;
+      if(!assignees.length)return fail('请至少选择一位负责人');
+      if(assignees.some(id=>(!previousAssignees.includes(id)||(id===assignees[0]&&id!==task.assignee))&&!canAssign(ctx,ctx.byId.get(id))))return fail('负责人不在授权范围内',403);
+      for(const key of ['title','description','criteria','due_at','reviewer','priority']) {
         if(!Object.hasOwn(input,key))continue; const value=clip(input[key],key==='description'?4000:2000);
         if(value===String(task[key]||''))continue;
         if(key==='title'&&!value) return fail('标题不能为空');
         if(key==='due_at'&&(!clock(value)||clock(value)<task.start_at))return fail('截止时间不合法');
-        if(key==='assignee'&&!canAssign(ctx,ctx.byId.get(value)))return fail('负责人不在授权范围内',403);
         if(key==='priority'&&!['紧急','高','普通','低'].includes(value))return fail('优先级不合法');
         changed[key]={before:task[key]||'',after:value}; task[key]=value;
       }
-      if(task.assignee===task.reviewer)return fail('执行人与验收人不能相同');
-      if((changed.assignee||changed.reviewer)&&!allowedReviewers(ctx,ctx.byId.get(task.assignee)).some(p=>p.id===task.reviewer))return fail('请为调整后的负责人选择授权范围内的验收人',403);
+      if(assignees.includes(task.reviewer))return fail('执行人与验收人不能相同');
+      const assignmentChanged=assignees.length!==previousAssignees.length||assignees.some((id,i)=>id!==previousAssignees[i]);
+      const reviewerTargets=changed.reviewer?assignees:assignees.filter(id=>!previousAssignees.includes(id)||(id===assignees[0]&&id!==task.assignee));
+      if(reviewerTargets.some(id=>!allowedReviewers(ctx,ctx.byId.get(id)).some(p=>p.id===task.reviewer)))return fail('请为调整后的负责人选择授权范围内的验收人',403);
+      if(assignmentChanged){
+        changed.assignees={before:previousAssignees,after:assignees};
+        task.assignees=assignees;
+      }
+      if(assignees[0]!==task.assignee){
+        changed.assignee={before:task.assignee,after:assignees[0]};
+        task.assignee=assignees[0];
+      }
       // Text edits replace the current text while retaining original rich content in the audit trail.
       for(const key of ['description','criteria']) if(changed[key]) {
         changed[key].beforeDoc=copy(task[key+'_doc']||null);
         const images=(task[key+'_doc']||[]).filter(n=>n.type==='image');
         task[key+'_doc']=[{type:'text',text:task[key]},...images];
       }
-      if(changed.assignee){task.assignee_name=ctx.byId.get(task.assignee)?.name||'';task.status='待执行';task.progress=0;task.blocked=false;task.returned=false;task.submitted_at='';}
+      if(changed.assignee){
+        if(!previousAssignees.some(id=>assignees.includes(id))){
+          task.status='待执行';task.progress=0;task.execution_progress=0;task.blocked=false;task.returned=false;task.submitted_at='';
+        }
+        task.assignee_name=ctx.byId.get(task.assignee)?.name||'';
+      }
       if(changed.reviewer)task.reviewer_name=ctx.byId.get(task.reviewer)?.name||'';
       task.original_due_at ||= original.due_at; task.delayed=task.due_at>task.original_due_at;
+    } else if(action==='reply') {
+      requireNote();
+      replyTo=task.events.find(event=>event.id===input.replyTo);
+      if(!replyTo||!['更新进度','提交检查','回复进度'].includes(replyTo.action))return fail('找不到要回复的进度记录',404);
     } else if(action==='cancel') {
       if(!editor || terminal)return fail('无权取消此任务',403); requireNote();
       if([...tasks.values()].some(t=>t.parent_id===id&&!['已完成','已取消'].includes(t.status)))return fail('请先处理未完成子任务');
@@ -421,16 +470,17 @@ export async function actTask(user, input) {
       changed.team_id={before:'',after:lead.teamId};task.team_id=lead.teamId;task.team_name=lead.teamName;task.supervisor_id=lead.id;
       task.scope_ids=[lead.id,...lead.scopeIds];task.manager_ids=[...lead.managerIds];task.team_leader_id=lead.id;task.department=lead.department;task.board=lead.board;
     } else return fail('不支持此操作');
-    const composerImages=await saveComposerImages(input.composerImages,action==='edit'?['description','criteria','note']:['note'],action==='edit'?task.composerImages||[]:[],me.id);
+    const composerImages=action==='reply'?[]:await saveComposerImages(input.composerImages,action==='edit'?['description','criteria','note']:['note'],action==='edit'?task.composerImages||[]:[],me.id);
     if(stored.length+composerImages.length>3||stored.reduce((n,f)=>n+f.bytes.length,0)+composerImages.reduce((n,f)=>n+f.size,0)>3*1024*1024)return fail('图片和附件合计最多 3 个、3 MB');
     if(action==='edit'&&input.composerImages!==undefined) {
       for(const key of ['description','criteria']) {changed[key] ||= {before:task[key]||'',after:task[key]||''};changed[key].beforeDoc ||= copy(original[key+'_doc']||null);task[key+'_doc']=[{type:'text',text:task[key]||''}];}
       changed.composerImages={before:copy(task.composerImages||[]),after:composerImages.filter(i=>i.field!=='note')};
       task.composerImages=composerImages.filter(i=>i.field!=='note');
     }
-    const labels={start:'开始执行',progress:'更新进度',submit:'提交检查',approve:'检查通过',return:'退回修改',edit:'修改任务',cancel:'取消任务',review:me.role+'复核',confirmTeam:'确认历史归属'};
-    task.revision++;task.updated_at=now;
-    task.events.push({id:randomUUID(),action:labels[action],actor:me.id,actor_name:me.name,at:now,note,composerImages,changes:changed,files:stored.map(f=>({id:f.id,name:f.name,mime:f.mime}))});
+    const labels={start:'开始执行',progress:'更新进度',submit:'提交检查',approve:'检查通过',return:'退回修改',edit:'修改任务',reply:'回复进度',cancel:'取消任务',review:me.role+'复核',confirmTeam:'确认历史归属'};
+    task.revision++;
+    if(action!=='reply')task.updated_at=now;
+    task.events.push({id:randomUUID(),action:labels[action],actor:me.id,actor_name:me.name,at:now,note,composerImages,changes:changed,files:stored.map(f=>({id:f.id,name:f.name,mime:f.mime})),...(replyTo?{replyTo:replyTo.id}:{})});
     const notices = taskNoticePlan(action, task, original, task.events.at(-1), ctx);
     await saveTask(task,stored,revision,notices);
     await dispatchNotices(notices,ctx);
@@ -447,7 +497,7 @@ export async function taskCounts(user) {
   let mine = 0;
   let review = 0;
   for (const task of tasks.values()) {
-    if (task.assignee === me.id && ["待执行", "进行中", "已退回"].includes(task.status)) {
+    if (isTaskAssignee(task,me.id) && ["待执行", "进行中", "已退回"].includes(task.status)) {
       mine += 1;
     }
     if (task.reviewer === me.id && task.status === "待检查") {

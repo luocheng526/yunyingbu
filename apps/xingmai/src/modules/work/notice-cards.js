@@ -3,6 +3,7 @@ export const NOTICE_TYPES = Object.freeze({
   assigned: ['任务执行', '待执行', '你有一项新任务', '查看任务', 'blue'],
   started: ['任务执行', '进行中', '任务已开始执行', '查看进展', 'blue'],
   progress: ['任务执行', '进行中', '任务进度已更新', '查看进展', 'blue'],
+  task_reply: ['任务回复', '待查看', '你的任务进度收到回复', '查看回复', 'blue'],
   blocked: ['任务执行', '需要支持', '任务执行遇到阻碍', '查看问题', 'orange'],
   task_due: ['定时催办', '即将到期', '任务即将到期', '提交成果', 'orange'],
   task_overdue: ['定时催办', '已逾期', '任务已逾期，请尽快处理', '处理任务', 'red'],
@@ -36,6 +37,12 @@ export function noticeCard(kind, { task = {}, original = {}, event = {}, recipie
   if (kind === 'daily_missing') {
     card.description = '请记录今天的工作进展与明日安排。';
     add('日报日期', date); add('提交时间', deadline); add('提交状态', '尚未提交');
+    return card;
+  }
+  if (kind === 'task_reply') {
+    add('回复人', event.actor_name);
+    card.noteLabel = '回复内容';
+    card.note = clean(event.note, 200);
     return card;
   }
   if (kind === 'reassigned') {

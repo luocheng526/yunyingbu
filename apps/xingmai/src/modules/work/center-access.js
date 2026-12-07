@@ -155,9 +155,20 @@ export function managedRecord(ctx,row){
   return Boolean(team)&&ctx.visiblePeople.some(p=>p.teamId===team);
 }
 export function recordVisible(ctx,row){return row.personId===ctx.me.id||managedRecord(ctx,row)||inReserveTeam(ctx,row.teamId);}
-export function taskVisible(ctx,t){return [t.publisher,t.assignee,t.reviewer,...(t.collaborators||[])].includes(ctx.me.id)||managedRecord(ctx,t)||inReserveTeam(ctx,t.team_id);}
+export function taskAssigneeIds(task){
+  return [...new Set([task.assignee,...(task.assignees||[])].filter(Boolean))];
+}
+export function isTaskAssignee(task,personId){return taskAssigneeIds(task).includes(personId);}
+export function taskVisible(ctx,t){return isTaskAssignee(t,ctx.me.id)||[t.publisher,t.reviewer,...(t.collaborators||[])].includes(ctx.me.id)||managedRecord(ctx,t)||inReserveTeam(ctx,t.team_id);}
 export function canEditTask(ctx,t){return ctx.director||t.publisher===ctx.me.id||(ctx.manager&&managedRecord(ctx,t)&&['主管','运营','助理','运营助理','员工'].includes(t.publisher_role));}
 export function canReviewTask(ctx,t){return ctx.director||(ctx.manager&&managedRecord(ctx,t));}
+export function canReplyToTask(ctx,task){
+  if(!ctx.permissions.can('messages','enter'))return false;
+  return (task.publisher===ctx.me.id&&ctx.permissions.can('publish','edit'))||
+    (task.reviewer===ctx.me.id&&ctx.permissions.can('acceptance','edit'))||
+    (isTaskAssignee(task,ctx.me.id)&&ctx.permissions.can('execute','edit'))||
+    (canReviewTask(ctx,task)&&ctx.permissions.can('acceptance','edit'));
+}
 export function allowedReviewers(ctx,target){
   if(!target)return [];
   if(ctx.director||ctx.manager)return ctx.active.filter(p=>p.id!==target.id&&(p.id===ctx.me.id||(target.ancestorIds.includes(p.id)&&['经理','主管'].includes(p.role)&&roleLevel(p.role)<roleLevel(ctx.me.role))));

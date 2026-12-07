@@ -14,6 +14,8 @@ import { reminderStatus } from './reminders.js';
 import { acknowledgeNotice, enableDesktopReminders, unreadDesktopNotices } from './desktop-notices.js';
 import { exportWorkCenter } from './center-export.js';
 import { workLink } from './dingtalk.js';
+import { taskAssigneeIds, isTaskAssignee, canReplyToTask } from './center-access.js';
+import { unreadTaskReplies } from './center-db.js';
 
 const MAX_RANGE=366;
 const clean=(v,n=4000)=>String(v||'').trim().slice(0,n);
@@ -29,7 +31,7 @@ function range(query={}) {
   return {from,to};
 }
 async function navigationBadges(ctx,rows,today,report,absence) {
-  const tasks=ctx.permissions.can('tasks')?rows.filter(t=>t.assignee===ctx.me.id&&t.status==='待执行').length:0;
+  const tasks=ctx.permissions.can('tasks')?rows.filter(t=>isTaskAssignee(t,ctx.me.id)&&t.status==='待执行').length:0;
   const acceptance=ctx.permissions.can('acceptance')?rows.filter(t=>t.reviewer===ctx.me.id&&t.status==='待检查').length:0;
   if(!ctx.permissions.can('reports')||report?.submittedAt)return {tasks,acceptance,reports:0};
   const obligations=absence??await eligibility(ctx,today,[ctx.me]);
@@ -37,8 +39,14 @@ async function navigationBadges(ctx,rows,today,report,absence) {
 }
 export async function centerBadges(user) {
   const today=day(),{ctx,rows}=await visibleTasks(user);
-  const report=ctx.permissions.can('reports')?await record('daily:'+ctx.me.id+':'+today):null;
-  return {ok:true,today,badges:await navigationBadges(ctx,rows,today,report)};
+  const [report,replies]=await Promise.all([
+    ctx.permissions.can('reports')?record('daily:'+ctx.me.id+':'+today):null,
+    ctx.permissions.can('messages')?unreadTaskReplies(ctx.me.id):[]
+  ]);
+  const visibleIds=new Set(rows.map(task=>task.id));
+  const replyNotices=replies.filter(n=>visibleIds.has(n.taskId))
+    .map(({id,taskId,eventId,title,text,createdAt})=>({id,taskId,eventId,title,text,createdAt}));
+  return {ok:true,today,badges:await navigationBadges(ctx,rows,today,report),replyNotices};
 }
 function visibleRecord(ctx,r) {
   return recordVisible(ctx,r);
@@ -54,13 +62,13 @@ function dailyForViewer(ctx,report) {
 function personSnapshot(p) {return {personId:p.id,personName:p.name,role:p.role,teamId:p.teamId,teamName:p.teamName,supervisorId:p.supervisorId,...scopeSnapshot(p)};}
 function actionOptions(ctx,t) {
   const actions=[];
-  if(t.assignee===ctx.me.id&&!terminal(t)&&t.status!=='待检查') {
+  if(isTaskAssignee(t,ctx.me.id)&&!terminal(t)&&t.status!=='待检查') {
     if(['待执行','已退回'].includes(t.status))actions.push('start');
     actions.push('progress','submit');
   }
   if(t.reviewer===ctx.me.id&&t.status==='待检查')actions.push('approve','return');
   if(canEditTask(ctx,t)&&!terminal(t))actions.push('edit','cancel');
-  if((ctx.director||ctx.manager&&managedRecord(ctx,t)||t.assignee===ctx.me.id)&&!terminal(t)&&t.status!=='待检查'&&ctx.active.some(p=>canAssign(ctx,p)))actions.push('split');
+  if((ctx.director||ctx.manager&&managedRecord(ctx,t)||isTaskAssignee(t,ctx.me.id))&&!terminal(t)&&t.status!=='待检查'&&ctx.active.some(p=>canAssign(ctx,p)))actions.push('split');
   if(canReviewTask(ctx,t)&&t.status==='已完成')actions.push('review');
   if(ctx.director&&!t.team_id)actions.push('confirmTeam');
   return actions.filter(action=>ctx.permissions.can(workTaskActionFeature(action),"edit"));
@@ -68,10 +76,13 @@ function actionOptions(ctx,t) {
 function decorate(ctx,t,now=Date.now()) {
   const overdue=!terminal(t)&&time(t.due_at)<now;
   const reviewHours=t.status==='待检查'&&t.submitted_at?Math.max(0,(now-time(t.submitted_at))/3600000):0;
+  const assigneePeople=taskAssigneeIds(t).map(id=>({
+    id,name:(id===t.assignee&&t.assignee_name)||ctx.byId.get(id)?.name||'历史员工',teamName:ctx.byId.get(id)?.teamName||''
+  }));
   return {...t,state:stateOf(t),overdue,reviewHours:Math.floor(reviewHours),reviewLate:reviewHours>ctx.config.reviewHours,
     stale:!terminal(t)&&['紧急','高'].includes(t.priority)&&(now-time(t.updated_at))/3600000>ctx.config.staleHours,
     publisherName:t.publisher_name||ctx.byId.get(t.publisher)?.name||'历史发布人',assigneeName:t.assignee_name||ctx.byId.get(t.assignee)?.name||'历史员工',reviewerName:t.reviewer_name||ctx.byId.get(t.reviewer)?.name||'历史验收人',
-    actions:actionOptions(ctx,t)};
+    assigneePeople,actions:actionOptions(ctx,t)};
 }
 function stats(tasks,from,to) {
   const active=tasks.filter(t=>t.status!=='已取消');
@@ -90,7 +101,7 @@ function stats(tasks,from,to) {
 async function dailyDraft(ctx,allTasks,date,workRows,dailyRows=[],issueRows=[]) {
   const relevant=allTasks.filter(t=>localDay(t.created_at||t.events?.[0]?.at)<=date&&(within(t.created_at,date,date)||within(t.completed_at,date,date)||within(t.submitted_at,date,date)||(t.events||[]).some(e=>within(e.at,date,date))||(!terminal(t)&&localDay(t.start_at)<=date)));
   const snapshot=t=>({id:t.id,title:t.title,status:stateOf(t),publisher:t.publisher,assignee:t.assignee,assigneeName:t.assignee_name||ctx.byId.get(t.assignee)?.name||'',reviewer:t.reviewer,teamId:t.team_id,shopId:t.shop_id||'',shopName:t.shop_name||'',dueAt:t.due_at,progress:t.progress||0,completedAt:t.completed_at||'',submittedAt:t.submitted_at||''});
-  const result={tasks:relevant.filter(t=>[t.assignee,t.publisher,t.reviewer].includes(ctx.me.id)).map(snapshot),work:workRows.filter(w=>w.personId===ctx.me.id&&w.date===date).map(copy)};
+  const result={tasks:relevant.filter(t=>isTaskAssignee(t,ctx.me.id)||[t.publisher,t.reviewer].includes(ctx.me.id)).map(snapshot),work:workRows.filter(w=>w.personId===ctx.me.id&&w.date===date).map(copy)};
   if(['经理','主管'].includes(ctx.me.role)) {
     const absence=await eligibility(ctx,date);
     result.team={id:ctx.me.teamId,name:ctx.me.name+'管理范围',tasks:relevant.filter(t=>managedRecord(ctx,t)||t.assignee===ctx.me.id).map(snapshot),
@@ -116,7 +127,7 @@ export async function centerData(user,query={}) {
     diaryReportTemplate(diaryOwner)
   ]);
   let tasks=rows.map(t=>decorate(ctx,t)).filter(t=>localDay(t.created_at||t.events?.[0]?.at)<=to && (within(t.due_at,from,to)||within(t.created_at||t.events?.[0]?.at,from,to)||within(t.completed_at,from,to)||(!terminal(t)&&localDay(t.start_at)<=to)));
-  const relevant=(t,includePerson=true)=>(!query.team||t.team_id===query.team)&&(!includePerson||!query.person||t.assignee===query.person)&&(!query.shop||t.shop_id===query.shop)&&(!query.role||ctx.byId.get(t.assignee)?.role===query.role)&&(!query.department||(t.department||ctx.byId.get(t.assignee)?.department)===query.department)&&(!query.board||(t.board||ctx.byId.get(t.assignee)?.board)===query.board);
+  const relevant=(t,includePerson=true)=>(!query.team||t.team_id===query.team)&&(!includePerson||!query.person||isTaskAssignee(t,query.person))&&(!query.shop||t.shop_id===query.shop)&&(!query.role||ctx.byId.get(t.assignee)?.role===query.role)&&(!query.department||(t.department||ctx.byId.get(t.assignee)?.department)===query.department)&&(!query.board||(t.board||ctx.byId.get(t.assignee)?.board)===query.board);
   const publishedTasks=query.person?tasks.filter(t=>t.publisher===query.person&&relevant(t,false)):[];
   tasks=tasks.filter(t=>relevant(t));
   const selectedShop=ctx.bundle.shops.find(s=>String(s.id)===query.shop)?.name;
@@ -126,7 +137,7 @@ export async function centerData(user,query={}) {
   const visibleWork=works.filter(r=>visibleRecord(ctx,r)&&recordMatches(r)&&r.date>=from&&r.date<=to);
   const visibleIssues=issues.filter(r=>visibleRecord(ctx,r)&&recordMatches(r)&&r.date<=to);
   const people=filteredPeople.map(p=>{
-    const own=tasks.filter(t=>t.assignee===p.id), report=daily.find(r=>r.personId===p.id&&r.date===to);
+    const own=tasks.filter(t=>isTaskAssignee(t,p.id)), report=daily.find(r=>r.personId===p.id&&r.date===to);
     const obligation=absence.get(p.id)||{required:false,reason:'无需提交'};
     return {...p,metrics:stats(own,from,to),reportStatus:report?.submittedAt?(report.late?'迟交':'已提交'):obligation.required?'未提交':'无需提交',reportReason:obligation.reason,required:obligation.required,
       received:own.length,published:tasks.filter(t=>t.publisher===p.id).length,workCount:visibleWork.filter(w=>w.personId===p.id).length};
@@ -383,7 +394,7 @@ centerRouter.get('/tasks/:id',wrap(async req=>{
   if(!['tasks','acceptance','overview','people','management','reports','statistics'].some(f=>permissionsFor(req.user,'work').can(f)))fault('组织中心未授予查看任务权限',403);
   const {ctx,rows}=await visibleTasks(req.user);const task=rows.find(t=>t.id===req.params.id);
   if(!task)fault('没有这条任务',404);
-  return {ok:true,task:decorate(ctx,task),children:rows.filter(t=>t.parent_id===task.id).map(t=>decorate(ctx,t))};
+  return {ok:true,task:{...decorate(ctx,task),canReply:canReplyToTask(ctx,task)},children:rows.filter(t=>t.parent_id===task.id).map(t=>decorate(ctx,t))};
 }));
 centerRouter.get('/export',wrap(async(req,res)=>{
   const data=await centerData(req.user,req.query);
