@@ -141,20 +141,22 @@
   const table=(headers,rows,centerMetrics=false)=>rows.length?`<div class="wc-table-wrap"><table class="wc-table${centerMetrics?' wc-table-metrics':''}"><thead><tr>${headers.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty('暂无记录','调整筛选条件，或开始记录工作。');
   const personCell=p=>`<div class="wc-person"><span class="wc-avatar">${esc(p.name?.slice(-2))}</span><div>${link(p.name,'person',p.id)}<div class="wc-small">${esc(p.role)}${p.orgRole&&p.orgRole!==p.role&&p.role==='员工'?' · '+esc(p.orgRole):''}</div></div></div>`;
   const progress=(n,label='')=>`<span class="wc-small">${esc(label||n+'%')}</span><div class="wc-progress"><span style="width:${Math.max(0,Math.min(100,Number(n)||0))}%"></span></div>`;
-  async function api(path,body,method='POST'){
-    const res=await fetch('/api/work/'+path,{credentials:'same-origin',method:body===undefined?'GET':method,headers:body instanceof FormData?{}:{'Content-Type':'application/vnd.xm-work+json'},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
+  async function api(path,body,method='POST',signal){
+    const res=await fetch('/api/work/'+path,{credentials:'same-origin',method:body===undefined?'GET':method,headers:body instanceof FormData?{}:{'Content-Type':'application/vnd.xm-work+json'},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body),signal});
     if(path==='center/daily'&&res.status===413)throw new Error('本次日报内容过大，请精简日报内容后重试');
-    let data;try{data=await res.json();}catch{throw new Error('服务暂不可用，请稍后重试');}
+    let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-open-recovery',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
+    let initial=true;
+    const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
     let settingsSection='policy';
     const hiddenTabs=new Set(['overview','people','supervisors','statistics']);
     const canOpenManagement=()=>Boolean(data?.canViewManagement)&&can('management');
     const dashboardAvailable=()=>can('overview')||canOpenManagement()||can('statistics');
     const tabBadgeLabels={tasks:'项任务待开始',reports:'份今日日报未提交'};
-    let refreshingBadges=false, loadingDaily=false;
+    let refreshingBadges=false;
     let filters={from:'',to:'',team:'',person:'',role:'',department:'',shop:'',board:'',sku:''};let chartMode='bar',distributionMode='team',overviewFollow='all',overviewTrend=null;const drafts={},taskCache=new Map(),workCache=new Map(),dailyCache=new Map();
     const reportTemplateDrafts=new Map();
     const can=(feature,right='enter')=>Boolean(data?.permissions?.['work.'+feature]?.[right]);
@@ -185,20 +187,28 @@
     if(deep.get('tab')==='settings')tab='settings';
     async function reload({focusDate='',diaryTeamId=data?.diarySettingsTeamId||'',keepDialog=false}={}){
       const id=++request;
+      if(initial)root.innerHTML='<main class="wc"><div class="wc-loading" role="status">正在读取团队与工作记录…</div></main>';
       try{
         const query=new URLSearchParams(Object.entries(filters).filter(([key,value])=>key!=='sku'&&value));
         if(tab==='reports')query.set('view','reports');
         if(tab==='settings'&&diaryTeamId)query.set('diaryTeamId',diaryTeamId);
-        const next=await api('center?'+query);
+        const next=await api('center?'+query,undefined,'GET',readSignal());
         if(!alive||id!==request)return;
         if(tab==='settings'&&(data?.diarySettingsTeamId||'')!==(next.diarySettingsTeamId||''))stashReportTemplateDraft();
         data=next;filters.from=next.from;filters.to=next.to;
         overviewTrend=null;
         paint({keepDialog});
+        if(initial){
+          initial=false;
+          const taskId=deep.get('task')||deep.get('taskId');
+          if(taskId&&(can('tasks')||can('acceptance')))taskDetail(taskId);
+          else if(can('reports','edit')&&deep.get('tab')==='reports'&&deep.get('compose')==='1')writeDaily();
+        }
         if(focusDate&&tab==='overview')root.querySelector(focusDate)?.focus({preventScroll:true});
       }catch(error){
         if(!alive||id!==request)return;
-        if(!data)root.innerHTML=`<main class="wc">${card('工作中心',`<div class="wc-error">${esc(error.message)}</div>`,btn('重新加载','refresh'))}</main>`;
+        const message=error.name==='TimeoutError'?'工作中心响应较慢，请重新加载。':error.message;
+        if(initial)root.innerHTML=`<main class="wc">${card('工作中心',`<div class="wc-error" role="alert">${esc(message)}</div>`,btn('重新加载','refresh'))}</main>`;
         else {
           if(focusDate){
             filters.from=data.from;filters.to=data.to;
@@ -206,8 +216,8 @@
             if(picker)picker.value=data.to;
           }
           const feedback=keepDialog&&dialog?.querySelector('[data-diary-team-error]');
-          if(feedback){feedback.textContent=error.message;feedback.hidden=false;}
-          else notify(error.message,true);
+          if(feedback){feedback.textContent=message;feedback.hidden=false;}
+          else notify(message,true);
         }
       }
     }
@@ -229,11 +239,11 @@
       });
     }
     async function refreshTabBadges(){
-      if(!alive||!data||document.hidden||refreshingBadges)return;
+      if(!alive||initial||document.hidden||root.closest('[hidden]')||refreshingBadges)return;
       refreshingBadges=true;
       const id=request;
       try{
-        const next=await api('center/badges');
+        const next=await api('center/badges',undefined,'GET',readSignal());
         if(!alive||id!==request)return;
         data.today=next.today;
         data.badges=next.badges;
@@ -1183,21 +1193,26 @@
     async function mutate(path,body,method){try{await api(path,body,method);closeDialog();notify('已保存');await reload();}catch(e){notify(e.message,true);}}
     function teamSnapshot(team){return team?`<details><summary>团队日结快照 · ${esc(team.name)} · ${team.tasks.length} 项任务</summary>${table(['团队任务','负责人','状态','进度'],team.tasks.map(t=>[link(t.title,'task',t.id),esc(t.assigneeName),status(t.status),t.progress+'%']))}<p class="wc-small">自主工作 ${team.work.length} 项 · 团队问题 ${team.issues.length} 项 · 应交日报 ${team.members.filter(p=>p.required).length} 人 / 已交 ${team.members.filter(p=>p.required&&p.submitted).length} 人</p></details>`:'';}
     async function writeDaily() {
-      if (loadingDaily) return;
       const date = filters.to;
       const openTab = tab;
-      loadingDaily = true;
+      modal('填写 '+date+' 日报','<p class="wc-loading" role="status">正在准备日报表单…</p>');
+      const loading = dialog;
+      const read = new AbortController();
+      loading.addEventListener('close',()=>read.abort(),{once:true});
+      const current = ()=>alive&&dialog===loading&&loading.open&&filters.to===date&&tab===openTab;
       let shopDiary;
       try {
-        shopDiary = await api('diary?format=combined&date=' + encodeURIComponent(date));
+        shopDiary = await api('diary?format=combined&date=' + encodeURIComponent(date),undefined,'GET',AbortSignal.any([read.signal,readSignal()]));
+        if (!current()) return;
         if (shopDiary.shops?.length) await window.XmWorkLegacy.loadShopDiaryUi();
       } catch (error) {
-        if (alive) notify(error.message, true);
+        if(current()){
+          const message=error.name==='TimeoutError'?'日报加载超时，请重试。':error.message;
+          loading.querySelector('.wc-dialog-body .wc').innerHTML=`<p class="wc-error" role="alert">${esc(message)}</p>${btn('重新加载','writeDaily','primary')}`;
+        }
         return;
-      } finally {
-        loadingDaily = false;
       }
-      if (!alive || filters.to !== date || tab !== openTab) return;
+      if (!current()) return;
 
       const previous = data.currentDaily;
       const draft = drafts[date] || previous?.notes || {};
@@ -1224,7 +1239,7 @@
       }
       const tasks = table(['任务','状态','进度'],data.draft.tasks.map(t=>[esc(t.title),status(t.status),t.progress+'%']));
       const submitLabel = ['经理','主管'].includes(data.me.role) ? '提交日报与管理日结' : '提交日报';
-      modal('填写 '+date+' 日报',`
+      loading.querySelector('.wc-dialog-body .wc').innerHTML=`
         <div class="wc-note">已自动关联 ${data.draft.tasks.length} 项任务、${data.draft.work.length} 项自主工作。提交时保存快照；任务状态需在任务中更新。</div>
         <details><summary>查看自动关联任务</summary>${tasks}</details>
         ${teamSnapshot(data.draft.team)}
@@ -1243,8 +1258,10 @@
               </div>
             </div>
           </div>
-        </form>`);
+        </form>`;
       const form = dialog.querySelector('form');
+      window.XmWorkRich.upgrade(form);
+      applyPermissions();
       if (hasShops) {
         const pending = new Map((previous?.pendingShopReports || []).map(row => [String(row.shopId), row]));
         shopDiary.mine = (shopDiary.mine || []).map(row => {
@@ -1673,7 +1690,7 @@
       if(form._files){const rich=kind==='publish'&&form._wtRichPayload?form._wtRichPayload():null;if(rich)Object.assign(body,rich.fields);const files=await Promise.all((rich?rich.files:form._files()).map(f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({name:f.name,mime:f.type||'application/octet-stream',data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(new Error('附件读取失败'));reader.readAsDataURL(f);})));body.files=files;}
       await api(path,body,method);if(kind==='daily')delete drafts[body.date];closeDialog();notify('已保存');await reload();
     }catch(err){if(error)error.innerHTML=`<div class="wc-error">${esc(err.message)}</div>`;else notify(err.message,true);}finally{buttons.forEach(b=>b.disabled=false);}}, {signal:abort.signal});
-    root.innerHTML='<main class="wc"><div class="wc-loading">正在读取团队与工作记录…</div></main>';reload().then(()=>{const taskId=deep.get('task')||deep.get('taskId');if(taskId&&data&&(can('tasks')||can('acceptance')))taskDetail(taskId);else if(data&&can('reports','edit')&&deep.get('tab')==='reports'&&deep.get('compose')==='1')writeDaily();});
+    reload();
     const badgeTimer=setInterval(refreshTabBadges,30000);
     document.addEventListener('visibilitychange',refreshTabBadges,{signal:abort.signal});
     return ()=>{alive=false;clearInterval(badgeTimer);abort.abort();closeDialog();root.innerHTML='';};

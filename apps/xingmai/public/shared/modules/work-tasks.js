@@ -257,14 +257,15 @@
     function allEntries() { return editors.reduce(function (all, editor) { return all.concat(editor._wtImages || []); }, []); }
     function pendingFiles() { return editors.flatMap(function (editor) { return editor._wtPendingFiles || []; }); }
     form._wtInlineFiles = function () { return allEntries().map(function (entry) { return entry.file; }); };
-    function draw(editor) {
+    function draw(editor, newEntries) {
       var box = editor.closest('.wt-rich-field').querySelector('[data-rich-images]');
-      box.replaceChildren();
-      editor._wtImages.forEach(function (entry) {
+      if (!newEntries) box.replaceChildren();
+      (newEntries || editor._wtImages).forEach(function (entry) {
         var card = document.createElement('div'); card.className = 'wt-compose-image';
         var preview = document.createElement('button'); preview.type = 'button'; preview.className = 'wt-compose-preview';
         preview.setAttribute('aria-label', '放大图片：' + entry.file.name);
         var img = document.createElement('img'); img.alt = entry.file.name;
+        if (daily) img.decoding = 'async';
         if (entry.src) img.src = entry.src;
         else preview.textContent = entry.error ? '读取失败' : '正在读取…';
         preview.appendChild(img); preview.disabled = !entry.src;
@@ -278,7 +279,7 @@
           if (busy()) return;
           if (entry.objectUrl) URL.revokeObjectURL(entry.src);
           editor._wtImages = editor._wtImages.filter(function (item) { return item !== entry; });
-          draw(editor); tell(editor, '图片已删除', false); editor.focus({ preventScroll: true });
+          card.remove(); tell(editor, '图片已删除', false); editor.focus({ preventScroll: true });
         });
         card.append(preview, remove); box.appendChild(card);
       });
@@ -288,8 +289,9 @@
       var error = attachmentError(attachments().concat(form._wtInlineFiles(), pendingFiles(), files), daily);
       if (error) { tell(editor, daily ? error : '图片和附件合计' + error.replace('最多上传', '最多'), true); return; }
       if (daily) {
-        files.forEach(function (file) { editor._wtImages.push({ file: file, src: URL.createObjectURL(file), objectUrl: true }); });
-        draw(editor);
+        var added = files.map(function (file) { return { file: file, src: URL.createObjectURL(file), objectUrl: true }; });
+        editor._wtImages.push(...added);
+        draw(editor, added);
         tell(editor, '已添加原图，保存日报时上传', false);
         return;
       }
@@ -362,7 +364,7 @@
           var entries = await Promise.all(images.map(async function (image) {
             return { id: image.id, src: await source(image), file: { size: image.size, name: image.name || '图片' } };
           }));
-          if (editor.isConnected && generation === editor._wtLoadGeneration) { editor._wtImages = entries; draw(editor); }
+          if (editor.isConnected && generation === editor._wtLoadGeneration) { editor._wtImages = entries.concat(editor._wtImages); draw(editor); }
         } else {
           var files=await Promise.all(images.map(async function(image){var response=await fetch(await source(image),{credentials:'same-origin'});if(!response.ok)throw new Error('图片加载失败');return normalizeImage(await response.blob(),image.mime);}));
           if(editor.isConnected&&generation===editor._wtLoadGeneration){editor._wtPendingFiles=[];addImages(editor,files);}
@@ -786,5 +788,5 @@
   }
 
   window.XmWorkTasks = { mount: mount };
-  window.XmWorkRich = { version: "daily-image-uploads", editor: richEditor, bind: bindRichEditors, style: ensureStyle, upgrade: upgradeEditors, preview: zoomImage };
+  window.XmWorkRich = { version: "daily-image-uploads", entryVersion: "work-open-recovery", editor: richEditor, bind: bindRichEditors, style: ensureStyle, upgrade: upgradeEditors, preview: zoomImage };
 })();

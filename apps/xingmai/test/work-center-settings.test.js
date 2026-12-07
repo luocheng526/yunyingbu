@@ -27,6 +27,7 @@ test('经理工作设置保留工作规则入口，组织关系由组织中心�
   runInNewContext(source, {
     window,
     AbortController,
+    AbortSignal,
     FormData,
     URLSearchParams,
     location: { search: '?tab=settings' },

@@ -2369,7 +2369,10 @@
  }
 
  function bind(root, viewDaily) {
-  var pasteUploads = new Map();
+  var pasteUploads = new Set();
+  var galleryPastes = new Set();
+  var imageUploads = new AbortController();
+  root.closest('dialog')?.addEventListener('close', function () { imageUploads.abort(); }, { once: true });
 
   root.addEventListener("keydown", function (event) {
    var dialog = root.querySelector(".work-review-dialog");
@@ -2396,7 +2399,6 @@
   });
 
   async function saveDiaryImage(picked, fieldKey, pasteTarget) {
-   readDiarySheet(root);
    var imageKind = pasteTarget?.dataset.listingPaste;
    var orderPaste = pasteTarget?.hasAttribute("data-order-paste");
    var metricPhotoPaste = pasteTarget?.hasAttribute("data-metric-photo-paste");
@@ -2406,8 +2408,8 @@
    var shopId = state.diaryShop;
    var shopDrafts = state.diaryDraft;
    var uploadKey = shopId + "/" + fieldKey;
-   var pending = pasteUploads.get(uploadKey) || 0;
-   if (pasteTarget && !metricPhotoPaste && pending) return;
+   if (pasteTarget && pasteUploads.has(uploadKey)) return;
+   readDiarySheet(root);
 
    function visiblePasteContainer() {
     if (state.diaryShop !== shopId) return null;
@@ -2425,9 +2427,23 @@
     setPasteStatus("每条订单说明最多粘贴 3 张截图");
     return;
    }
+   var localPreview, localUrl;
    if (pasteTarget) {
-    pasteUploads.set(uploadKey, pending + 1);
-    setPasteStatus("正在粘贴图片…");
+    pasteUploads.add(uploadKey);
+    setPasteStatus("已收到截图，正在上传…");
+    var previews = galleryPaste && visiblePasteContainer()?.querySelector('[data-diary-photo-previews]');
+    if (previews) {
+     localUrl = URL.createObjectURL(picked);
+     localPreview = document.createElement('span');
+     localPreview.className = 'work-photo-thumb';
+     localPreview.setAttribute('aria-busy', 'true');
+     var thumbnail = document.createElement('img');
+     thumbnail.alt = '待上传截图';
+     thumbnail.decoding = 'async';
+     thumbnail.src = localUrl;
+     localPreview.appendChild(thumbnail);
+     previews.appendChild(localPreview);
+    }
    }
    root.dataset.diaryUploads = String(Number(root.dataset.diaryUploads || 0) + 1);
    try {
@@ -2438,7 +2454,8 @@
     if (root.hasAttribute("data-shop-diary-form")) form.append("format", "combined");
     var image = await prepareDiaryImage(picked);
     form.append("file", image, image.name || "截图." + image.type.split("/")[1]);
-    var response = await fetch("/api/work/diary/image", { method: "POST", credentials: "same-origin", body: form });
+    var response = await fetch("/api/work/diary/image", { method: "POST", credentials: "same-origin", body: form,
+     signal: AbortSignal.any([imageUploads.signal, AbortSignal.timeout(30000)]) });
     if (response.status === 413) throw new Error("截图超过上传大小限制，请缩小截图范围后重试");
     if (response.status === 401) throw new Error("登录已失效，请重新登录后粘贴截图");
     var saved = await response.json().catch(function () { return null; });
@@ -2474,7 +2491,7 @@
      galleryItem.images = (galleryItem.images || []).concat([saved.image]);
      var previews = visiblePasteContainer()?.querySelector("[data-diary-photo-previews]");
      if (previews) previews.insertAdjacentHTML("beforeend", diaryPhotoPreview(saved.image));
-     if (pasteUploads.get(uploadKey) === 1) setPasteStatus("");
+     setPasteStatus("截图已添加");
     } else {
      draft.items[fieldKey] = draft.items[fieldKey] || { count: 0, detail: "", spus: "", actions: [], images: [] };
      draft.items[fieldKey].images = (draft.items[fieldKey].images || []).concat([saved.image]);
@@ -2482,24 +2499,24 @@
      if (state.diaryShop === shopId) paint(root);
     }
    } catch (error) {
-    if (!root.isConnected || state.diaryDraft !== shopDrafts) return;
+    if (imageUploads.signal.aborted || !root.isConnected || state.diaryDraft !== shopDrafts) return false;
     if (pasteTarget) {
-     setPasteStatus(error.message);
+     setPasteStatus(error.name === 'TimeoutError' ? '截图上传超时，请重新粘贴。' : error.message);
     } else {
      readDiarySheet(root);
      oops(root)(error);
     }
+    return false;
    } finally {
-    if (pasteTarget) {
-     var remaining = pasteUploads.get(uploadKey) - 1;
-     if (remaining) pasteUploads.set(uploadKey, remaining);
-     else pasteUploads.delete(uploadKey);
-    }
+    if (localPreview) localPreview.remove();
+    if (localUrl) URL.revokeObjectURL(localUrl);
+    if (pasteTarget) pasteUploads.delete(uploadKey);
     root.dataset.diaryUploads = String(Number(root.dataset.diaryUploads) - 1);
    }
+   return true;
   }
 
-  root.addEventListener("paste", function (event) {
+  root.addEventListener("paste", async function (event) {
    var target = event.target.closest("[data-listing-paste], [data-order-paste], [data-metric-photo-paste]");
    if (!target) return;
    var orderPaste = target.hasAttribute("data-order-paste");
@@ -2525,7 +2542,15 @@
    }
    if (metricPhotoPaste) {
     var fieldKey = "通版:" + target.closest("[data-metric]").dataset.metric;
-    images.forEach(function (picture) { saveDiaryImage(picture, fieldKey, target); });
+    var key = state.diaryShop + '/' + fieldKey;
+    if (galleryPastes.has(key)) return;
+    galleryPastes.add(key);
+    try {
+     for (var picture of images) {
+      if (!target.isConnected || state.diaryShop + '/' + fieldKey !== key) break;
+      if (!await saveDiaryImage(picture, fieldKey, target)) break;
+     }
+    } finally { galleryPastes.delete(key); }
     return;
    }
    var position = target.closest("[data-listed-position]").dataset.listedPosition;
@@ -3072,16 +3097,10 @@
    css.href = "/shared/xm-ui.css";
    document.head.appendChild(css);
   }
-  if (window.XmUI) return Promise.resolve();
-  return new Promise(function (resolve, reject) {
-   var script = document.createElement("script");
-   script.src = "/shared/xm-ui.js";
-   script.onload = resolve;
-   script.onerror = function () {
-    script.remove();
-    reject(new Error("店铺日报组件加载失败，请重试"));
-   };
-   document.head.appendChild(script);
+  return loadWorkScript('/shared/xm-ui.js?v=work-open-recovery', function () {
+   return Boolean(window.XmUI);
+  }).catch(function () {
+   throw new Error('店铺日报组件加载失败，请重试');
   });
  }
 
@@ -3316,31 +3335,71 @@
    };
   }
  };
+ const workScripts = new Map();
+ function loadWorkScript(src, ready, retry) {
+  if (ready()) return Promise.resolve();
+  if (workScripts.has(src)) return workScripts.get(src);
+  const pending = new Promise(function (resolve, reject) {
+   const script = document.createElement('script');
+   script.src = retry ? src + '&retry=' + Date.now() : src;
+   const timer = setTimeout(function () { finish(false); }, 15000);
+   function finish(loaded) {
+    clearTimeout(timer);
+    script.onload = script.onerror = null;
+    if (loaded && ready()) return resolve();
+    script.remove();
+    reject(new Error('工作中心组件未能加载'));
+   }
+   script.onload = function () { finish(true); };
+   script.onerror = function () { finish(false); };
+   document.head.appendChild(script);
+  }).finally(function () { workScripts.delete(src); });
+  workScripts.set(src, pending);
+  return pending;
+ }
  window.XmModules['/work'] = {
   permissionVersion: 'catalog-2',
-  mount: function(root) {
-    var stopped=false, cleanup=null;
-    var cssPath='/shared/modules/work-center.css?v=management-banner';
-    var css=document.getElementById('work-center-css');
-    if (!css) {
-      css=document.createElement('link');css.id='work-center-css';css.rel='stylesheet';css.href=cssPath;document.head.appendChild(css);
-    } else if (css.getAttribute('href')!==cssPath) {
-      css.href=cssPath;
+  mount: function (root) {
+   let stopped = false;
+   let cleanup;
+   const cssPath = '/shared/modules/work-center.css?v=management-banner';
+   let css = document.getElementById('work-center-css');
+   if (!css) {
+    css = document.createElement('link');
+    css.id = 'work-center-css';
+    css.rel = 'stylesheet';
+    css.href = cssPath;
+    document.head.appendChild(css);
+   } else if (css.getAttribute('href') !== cssPath) {
+    css.href = cssPath;
+   }
+   async function open(retry) {
+    root.innerHTML = '<div style="padding:32px" role="status">正在打开工作中心…</div>';
+    try {
+     await Promise.all([
+      loadWorkScript('/shared/modules/work-center.js?v=work-open-recovery', function () {
+       return window.XmWorkCenter?.entryVersion === 'work-open-recovery' && typeof window.XmWorkCenter.mount === 'function';
+      }, retry),
+      loadWorkScript('/shared/modules/work-tasks.js?v=work-open-recovery', function () {
+       return window.XmWorkRich?.entryVersion === 'work-open-recovery' && typeof window.XmWorkRich.style === 'function';
+      }, retry)
+     ]);
+     if (stopped || !root.isConnected) return;
+     window.XmWorkRich.style();
+     cleanup = window.XmWorkCenter.mount(root);
+    } catch (error) {
+     if (stopped || !root.isConnected) return;
+     console.error('工作中心初始化失败', error);
+     root.innerHTML = '<div style="padding:32px"><p role="alert">工作中心暂时无法打开，请重试。</p><button type="button" class="wc-btn primary">重新加载</button></div>';
+     root.querySelector('button').addEventListener('click', function () { open(true); }, { once: true });
     }
-    function run(){
-      function mount(){if(!stopped){window.XmWorkRich.style();cleanup=window.XmWorkCenter.mount(root);}}
-      if(window.XmWorkRich?.version==='daily-image-uploads'){mount();return;}
-      var editor=document.createElement('script');editor.src='/shared/modules/work-tasks.js?v=daily-image-uploads';editor.onload=mount;
-      editor.onerror=function(){if(!stopped)root.innerHTML='输入组件加载失败，请刷新重试。';};document.head.appendChild(editor);
-    }
-    if(window.XmWorkCenter?.permissionVersion==='catalog-2')run();
-    else {
-      root.innerHTML='<div style="padding:32px">正在打开工作中心…</div>';
-      var script=document.createElement('script');script.src='/shared/modules/work-center.js?v=management-banner';script.onload=run;
-      script.onerror=function(){if(!stopped)root.innerHTML='<div style="padding:32px">工作中心加载失败，请刷新页面重试。</div>';};
-      document.head.appendChild(script);
-    }
-    return function(){stopped=true;if(cleanup)cleanup();root.innerHTML='';};
+   }
+   open(false);
+   return function () {
+    stopped = true;
+    if (cleanup) cleanup();
+    root.innerHTML = '';
+   };
   }
  };
 })();
