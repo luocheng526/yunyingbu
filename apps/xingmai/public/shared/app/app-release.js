@@ -7,6 +7,30 @@
   const valid = value => value && Number.isSafeInteger(value.id) && value.id >= 0 &&
     Number.isSafeInteger(value.at) && value.at >= 0;
 
+  function clearReleaseMarker(marker) {
+    function clear() {
+      const url = new URL(location.href);
+      if (url.searchParams.get(urlKey) !== marker) return;
+      url.searchParams.delete(urlKey);
+      history.replaceState(history.state, "", url);
+    }
+
+    if (!window.XmDesktop || document.getElementById("xd-controls")) {
+      clear();
+      return;
+    }
+
+    // The desktop main process checks the navigation URL before attaching its
+    // controls. Keep that URL stable until it has completed the check.
+    const observer = new MutationObserver(() => {
+      if (!document.getElementById("xd-controls")) return;
+      observer.disconnect();
+      clear();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener("pagehide", () => observer.disconnect(), { once: true });
+  }
+
   function start() {
     const toolbar = document.querySelector(".xm-user");
     if (!toolbar || !document.documentElement.classList.contains("xm-installed-app")) return;
@@ -26,8 +50,7 @@
     if (token) {
       const loaded = { id: Number(token[1]), at: Number(token[2]) };
       if (valid(loaded) && (!applied || compare(loaded, applied) > 0)) remember(loaded);
-      url.searchParams.delete(urlKey);
-      history.replaceState(history.state, "", url);
+      clearReleaseMarker(token[0]);
     }
 
     const style = document.createElement("link");
