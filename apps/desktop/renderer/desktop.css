@@ -66,6 +66,7 @@ html.xm-native .xm-tabs { display: flex !important; font-size: 12px; gap: 5px; }
 html.xm-native .xm-tab { min-height: 28px; font-size: 12px; padding: 4px 11px; }
 html.xm-native .xm-user { gap: 10px; margin-left: auto; flex-shrink: 0; }
 html.xm-native .xm-user :is(.xg-install-entry, .xm-styles, .xm-date) { display: none !important; }
+html.xm-native :is(#xm-refresh, #me-hard-reload) { display: none !important; }
 html.xm-native .xm-username { font-size: 12px; }
 html.xm-native .xm-notice-bar { padding-inline: 82px 18px; }
 
@@ -324,7 +325,6 @@ html.xm-native :is(.xm-hm-sales-tip, .xm-hm-tip, .xm-hm-pop, .xm-hm-head-pop) {
 @media (max-width: 1050px) {
   html.xm-native .xm-workspace { padding-inline: 72px 13px !important; }
   html.xm-native .xm-notice-bar { padding-left: 72px; }
-  html.xm-native .xm-refresh { display: none; }
   .xd-rail { left: 13px; }
   .xd-controls button { width: 28px; }
 }
