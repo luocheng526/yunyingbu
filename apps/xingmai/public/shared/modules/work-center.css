@@ -26,11 +26,26 @@ html[data-theme=dark] .wc .wc-people-picker>summary,html[data-theme=dark] .wc-pe
 .wc-task-image{margin:10px 0;max-width:100%;width:fit-content}
 .wc-task-image-preview:not([hidden]){display:block;max-width:100%;padding:0;border:1px solid var(--wc-line);border-radius:8px;overflow:hidden;background:var(--wc-bg);cursor:zoom-in}
 .wc-task-image img{display:block;max-width:100%;max-height:min(64vh,520px);width:auto;height:auto;object-fit:contain}
-.wc-task-list-item,.wc-task-owner-names{white-space:normal;overflow-wrap:anywhere}
-.wc-task-list-description{margin-top:7px;line-height:1.55}
-.wc-task-list-description .wc-small{margin-bottom:2px;font-weight:600}
-.wc-task-list-description .wc-task-image{margin:5px 0}
-.wc-task-list-description .wc-task-image img{max-width:160px;max-height:84px}
+.wc-table.wc-task-table{table-layout:fixed;min-width:1050px}
+.wc-task-table th:nth-child(1){width:18%}
+.wc-task-table th:nth-child(3){width:126px}
+.wc-task-table th:nth-child(4){width:95px}
+.wc-task-table th:nth-child(5){width:129px}
+.wc-task-table th:nth-child(6){width:82px}
+.wc-task-table th:nth-child(7){width:106px}
+.wc-task-table th:nth-child(8){width:78px}
+.wc-task-table td{vertical-align:top}
+.wc-task-table :is(th,td):nth-child(2){border-inline:1px solid var(--wc-dash-line,var(--wc-line))}
+.wc-task-table td:nth-child(-n+4){white-space:normal;overflow-wrap:anywhere}
+.wc-task-list-title .wc-link{font-weight:600}
+.wc-task-list-title .wc-small{margin-top:3px}
+.wc-task-list-description{line-height:1.6}
+.wc-task-list-description p.wc-text{margin:0}
+.wc-task-list-criteria{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px}
+.wc-task-list-criteria .wc-small{font-weight:600;line-height:inherit}
+.wc-task-list-description>div + .wc-task-list-criteria{margin-top:5px}
+.wc-task-list-description .wc-task-image{max-width:min(160px,100%);margin:6px 0 0}
+.wc-task-list-description .wc-task-image img{max-height:84px}
 .wc-task-reply{margin-top:5px}
 .wc .wc-task-reply>summary{width:fit-content;padding:2px 0}
 .wc-task-reply .wc-form{max-width:560px;margin-top:8px}

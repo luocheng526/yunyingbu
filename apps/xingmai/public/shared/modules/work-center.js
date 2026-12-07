@@ -87,7 +87,7 @@
     form.closest('dialog').addEventListener('click',e=>{if(!picker.contains(e.target))picker.open=false;});
     refresh();
   }
-  const table=(headers,rows,centerMetrics=false)=>rows.length?`<div class="wc-table-wrap"><table class="wc-table${centerMetrics?' wc-table-metrics':''}"><thead><tr>${headers.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty('暂无记录','调整筛选条件，或开始记录工作。');
+  const table=(headers,rows,centerMetrics=false,className='')=>rows.length?`<div class="wc-table-wrap"><table class="wc-table${centerMetrics?' wc-table-metrics':''}${className?' '+className:''}"><thead><tr>${headers.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty('暂无记录','调整筛选条件，或开始记录工作。');
   const personCell=p=>`<div class="wc-person"><span class="wc-avatar">${esc(p.name?.slice(-2))}</span><div>${link(p.name,'person',p.id)}<div class="wc-small">${esc(p.role)}${p.orgRole&&p.orgRole!==p.role&&p.role==='员工'?' · '+esc(p.orgRole):''}</div></div></div>`;
   const progress=(n,label='')=>`<span class="wc-small">${esc(label||n+'%')}</span><div class="wc-progress"><span style="width:${Math.max(0,Math.min(100,Number(n)||0))}%"></span></div>`;
   async function api(path,body,method='POST',signal){
@@ -697,10 +697,21 @@
       const query=ignoreSearch?'':search.toLowerCase();
       return query?rows.filter(t=>[t.title,ownerNames(t),t.publisherName,t.shop_name,t.description,t.criteria].join(' ').toLowerCase().includes(query)):rows;
     }
-    function taskTable(rows){return table(['任务','负责人 / 团队','实际发布人','截止时间','进度','状态','操作'],rows.map(t=>{
-      const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
-      return [`<div class="wrap wc-task-list-item">${link(t.title,'task',t.id)}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}${taskListBody(t)}</div>`,`<div class="wc-task-owner-names">${esc(ownerNames(t))}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,`<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,`<span>${esc(when(t.due_at))}</span>`,progress(t.progress||0,taskProgress(t)),`<div class="wc-badges">${status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>`,link('查看详情','task',t.id)];
-    }));}
+    function taskTable(rows){
+      return table(['任务','任务说明','负责人 / 团队','实际发布人','截止时间','进度','状态','操作'],rows.map(t=>{
+        const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
+        return [
+          `<div class="wc-task-list-title">${link(t.title,'task',t.id)}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}</div>`,
+          taskListBody(t),
+          `<div>${esc(ownerNames(t))}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,
+          `<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,
+          esc(when(t.due_at)),
+          progress(t.progress||0,taskProgress(t)),
+          `<div class="wc-badges">${status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>`,
+          link('查看详情','task',t.id)
+        ];
+      }),false,'wc-task-table');
+    }
     function tasks(){
       const acceptance=taskView==='acceptance';
       const modes=acceptance?[['all','待验收','review'],['review','由我验收','task'],['processed','我已处理','done']]
@@ -1113,10 +1124,13 @@
       return content+taskComposerImages(task.composerImages,task.id,field)||empty;
     }
     function taskListBody(task){
-      return [['description','任务说明'],['criteria','验收要求']].map(([field,label])=>{
-        const body=taskBody(task,field,'');
-        return body?`<div class="wc-task-list-description"><div class="wc-small">${label}</div>${body}</div>`:'';
-      }).join('');
+      const description=taskBody(task,'description','');
+      const criteria=taskBody(task,'criteria','');
+      if(!description&&!criteria)return '<span class="wc-muted" aria-label="暂无说明">—</span>';
+      return `<div class="wc-task-list-description">
+        ${description?`<div>${description}</div>`:''}
+        ${criteria?`<div class="wc-task-list-criteria"><span class="wc-small">验收要求</span><div>${criteria}</div></div>`:''}
+      </div>`;
     }
     function taskOutcomeLinks(event){
       const links=event.changes?.links;
