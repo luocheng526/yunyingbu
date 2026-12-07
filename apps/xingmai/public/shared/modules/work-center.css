@@ -868,7 +868,7 @@ html[data-theme=dark] .wc:is(.wc-overview-page,.wc-work-page) { --wc-dash-canvas
   background:var(--wc-dash-soft,var(--xm-surface,#fff));
 }
 .wc-assistant-daily .wc-overview-icon { width:34px; height:34px; border-radius:9px; grid-row:1; }
-.wc-assistant-daily .wc-btn { grid-column:2 / -1; justify-self:start; }
+.wc-assistant-daily .wc-actions { grid-column:2 / -1; }
 .wc-assistant-daily small { display:block; margin-top:3px; overflow-wrap:anywhere; }
 .wc-assistant-records ul { gap:0; }
 .wc-assistant-records li { display:flex; justify-content:space-between; align-items:start; gap:10px; padding:8px 0; border-top:1px solid var(--wc-dash-line); }
@@ -1040,8 +1040,12 @@ html[data-theme=dark] .wc:is(.wc-overview-page,.wc-work-page) { --wc-dash-canvas
 .work-listed-heading { display:flex; flex:0 1 350px; align-items:center; gap:6px 12px; flex-wrap:wrap; width:350px; max-width:100%; min-width:0; }
 .work-listed-heading strong { white-space:nowrap; }
 .work-listed-heading [data-add-product-proof] { flex:none; white-space:nowrap; }
-.work-page .work-listed-heading .work-listed-sku { flex:1 1 160px; flex-direction:row; align-items:center; min-width:0; gap:8px; white-space:nowrap; }
-.work-page .work-listed-sku input { width:100%; min-width:100px; height:32px; }
+.work-listed-sku { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 6px; flex:1 0 min(215px,100%); min-width:0; }
+.work-page .work-listed-sku .work-field { flex-direction:row; align-items:center; gap:6px; min-width:0; }
+.work-listed-sku label span { flex:none; white-space:nowrap; }
+.work-page .work-listed-sku input { flex:1 1 0; width:100%; min-width:0; height:32px; }
+.work-listed-sku [data-sku-paste-status] { grid-column:1 / -1; color:var(--xm-ui-text-secondary); overflow-wrap:anywhere; }
+.work-listed-sku [data-sku-paste-status]:empty { display:none; }
 .work-page .work-listed-fields { display:flex; flex-wrap:wrap; gap:6px; min-width:0; max-width:100%; }
 .work-page [data-listed-slot] {
   box-sizing:border-box;

@@ -583,8 +583,11 @@
    rows.push(
     '<section class="' + productClass + '" data-listed-position="' + position + '" aria-label="第 ' + position + ' 个商品">' +
     '<header class="work-listed-heading"><strong>商品 ' + position + '</strong>' +
-    '<label class="work-field work-listed-sku">第一个 SKU<input data-listed-sku maxlength="64" value="' +
-    esc(product.sku || "") + '" placeholder="填写商品的第一个 SKU"></label>' +
+     '<div class="work-listed-sku"><label class="work-field"><span>第一个 SKU</span>' +
+     '<input type="text" data-listed-sku maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" value="' +
+     esc(product.sku || "") + '" placeholder="填写商品的第一个 SKU"></label>' +
+     uiButton("粘贴", 'data-paste-sku aria-label="粘贴第 ' + position + ' 个商品的 SKU"', { variant: "secondary" }) +
+     '<small data-sku-paste-status role="status"></small></div>' +
     uiButton("＋ 新增截图", 'data-add-product-proof aria-label="第 ' + position + ' 个商品新增截图"', { variant: "secondary" }) +
     '</header><div class="work-listed-fields">' + renderProductProofSlots(metricId, product, position) + '</div></section>'
    );
@@ -2569,6 +2572,37 @@
   });
 
   root.addEventListener("click", function (event) {
+   var pasteSku = event.target.closest("[data-paste-sku]");
+   if (pasteSku) {
+    var skuField = pasteSku.closest(".work-listed-sku");
+    var input = skuField.querySelector("[data-listed-sku]");
+    var status = skuField.querySelector("[data-sku-paste-status]");
+    input.focus({ preventScroll: true });
+    status.textContent = "";
+    var value = input.value;
+    var start = input.selectionStart;
+    var end = input.selectionEnd;
+    Promise.resolve().then(function () {
+     return navigator.clipboard.readText();
+    }).then(function (text) {
+     if (!input.isConnected || document.activeElement !== input || input.value !== value ||
+         input.selectionStart !== start || input.selectionEnd !== end) return;
+     var sku = text.trim().replace(/[\r\n]/g, "");
+     if (!sku) {
+      status.textContent = "剪贴板里没有 SKU 文本";
+      return;
+     }
+     var available = input.maxLength - value.length + end - start;
+     if (available > 0) input.setRangeText(sku.slice(0, available), start, end, "end");
+     input.dispatchEvent(new Event("input", { bubbles: true }));
+     status.textContent = sku.length > available ? "SKU 最多可输入 64 个字符" : "";
+    }).catch(function () {
+     if (input.isConnected && document.activeElement === input) {
+      status.textContent = "请在输入框按 Ctrl / ⌘ + V，或长按输入框粘贴";
+     }
+    });
+    return;
+   }
    var write = event.target.closest("[data-write]");
    if (write) {
     state.compose = true;
@@ -3029,6 +3063,10 @@
    }
   });
   root.addEventListener("input", function (event) {
+   if (event.target.matches("[data-listed-sku]")) {
+    event.target.closest(".work-listed-sku").querySelector("[data-sku-paste-status]").textContent = "";
+    return;
+   }
    var listingCount = event.target.closest('[data-metric] [data-diary-count]');
    var listingDetails = listingCount?.closest("[data-metric]").querySelector("[data-listed-details]");
    if (listingDetails) {
@@ -3362,7 +3400,7 @@
   mount: function (root) {
    let stopped = false;
    let cleanup;
-   const cssPath = '/shared/modules/work-center.css?v=management-banner';
+   const cssPath = '/shared/modules/work-center.css?v=work-diary-feedback';
    let css = document.getElementById('work-center-css');
    if (!css) {
     css = document.createElement('link');
@@ -3377,8 +3415,8 @@
     root.innerHTML = '<div style="padding:32px" role="status">正在打开工作中心…</div>';
     try {
      await Promise.all([
-      loadWorkScript('/shared/modules/work-center.js?v=work-open-recovery', function () {
-       return window.XmWorkCenter?.entryVersion === 'work-open-recovery' && typeof window.XmWorkCenter.mount === 'function';
+      loadWorkScript('/shared/modules/work-center.js?v=work-diary-feedback', function () {
+       return window.XmWorkCenter?.entryVersion === 'work-diary-feedback' && typeof window.XmWorkCenter.mount === 'function';
       }, retry),
       loadWorkScript('/shared/modules/work-tasks.js?v=work-open-recovery', function () {
        return window.XmWorkRich?.entryVersion === 'work-open-recovery' && typeof window.XmWorkRich.style === 'function';

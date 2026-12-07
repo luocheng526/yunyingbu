@@ -147,7 +147,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-open-recovery',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-diary-feedback',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -161,7 +161,7 @@
     const reportTemplateDrafts=new Map();
     const can=(feature,right='enter')=>Boolean(data?.permissions?.['work.'+feature]?.[right]);
     const isAssistant=()=>['运营助理','助理'].includes(data?.me?.role);
-    const actionFeature={newWork:'records',newIssue:'records',writeDaily:'reports',dailyHistory:'reports',dailyHistoryView:'reports',publish:'publish',export:'export',notifications:'messages',readNotice:'messages',reminderStatus:'settings'};
+    const actionFeature={newWork:'records',newIssue:'records',writeDaily:'reports',editDaily:'reports',dailyHistory:'reports',dailyHistoryView:'reports',publish:'publish',export:'export',notifications:'messages',readNotice:'messages',reminderStatus:'settings'};
     const readActions=new Set(['export','notifications','reminderStatus','dailyHistory','dailyHistoryView']);
     function actionAllowed(action,id,kind){
       if(isAssistant()&&(action==='publish'||action==='acceptance'||(['tab','taskView'].includes(action)&&id==='acceptance')))return false;
@@ -610,6 +610,12 @@
       if(task.state==='待验收')return badge('成果已提交','blue');
       return status(task.state);
     }
+    function canEditDaily(daily){
+      return Boolean(daily?.submittedAt)&&daily.date===data.today&&String(daily.personId)===String(data.me.id)&&can('reports','edit');
+    }
+    function editDailyButton(daily){
+      return btn('修改日报','editDaily','primary',`data-id="${esc(daily.date)}"`);
+    }
     function assistantDaily(){
       const daily=data.currentDaily;
       const person=data.people.find(p=>p.id===data.me.id);
@@ -619,7 +625,7 @@
       if(daily?.submittedAt){
         label='已提交';tone='green';
         detail='提交于 '+when(daily.submittedAt);
-        action=btn('查看日报','daily','',`data-id="${esc(daily.id)}"`);
+        action=btn('查看日报','daily','',`data-id="${esc(daily.id)}"`)+(canEditDaily(daily)?editDailyButton(daily):'');
       }else if(daily||required){
         label=daily?'有草稿':'待提交';tone='orange';
         detail=required&&data.settings.deadline?'截止 '+data.settings.deadline:'请填写所选日期的日报';
@@ -627,7 +633,7 @@
       }
       return `<section class="wc-assistant-daily" aria-label="我的日报">
         ${overviewIcon('daily')}<div><h2>我的日报</h2><small>${esc(data.to)} · ${esc(detail)}</small></div>
-        ${badge(label,tone)}${action}
+        ${badge(label,tone)}<div class="wc-actions">${action}</div>
       </section>`;
     }
     function assistantRecords(){
@@ -804,7 +810,7 @@
       const personal=compactCard('我的日报',`
         <div class="wc-report-facts"><span>工作日期 <b>${esc(filters.to)}</b></span><span>关联任务 <b>${data.draft.tasks.length} 项</b></span><span>自主工作 <b>${data.draft.work.length} 项</b></span></div>
         <p class="wc-small">经理和主管日报包含管理范围日结；提交时保存当时的任务快照，修改保留版本。</p>
-        <div class="wc-actions">${btn('填写日报','writeDaily','primary')}${btn('登记自主工作','newWork')}</div>`,
+        <div class="wc-actions">${canEditDaily(current)?editDailyButton(current)+btn('查看日报','daily','',`data-id="${esc(current.id)}"`):btn('填写日报','writeDaily','primary')}${btn('登记自主工作','newWork')}</div>`,
         status(state),'wc-work-sheet wc-report-self');
       const submission=compactCard('日报提交进度',`
         <div class="wc-report-totals">${[['应交',c.should],['已交',c.reported],['未交',c.missing]].map(([label,count])=>
@@ -1192,32 +1198,43 @@
     function taskAction(id,kind){const t=taskCache.get(id)||data.tasks.find(t=>t.id===id);if(!t)return;if(kind==='split'){publish(t);return;}if(kind==='start'){mutate('tasks/action',{id,action:kind,revision:t.revision});return;}const title=({progress:'更新进度',submit:'提交成果',approve:'验收通过',return:'退回修改',edit:'修改任务 / 申请延期',cancel:'取消任务',review:'管理复核',confirmTeam:'确认历史任务团队'})[kind];let body='';if(kind==='progress')body=field('完成进度（0～100）','progress','number',t.progress||0,false,'min="0" max="100" required')+select('执行情况','blocked',[{id:'false',name:'正常执行'},{id:'true',name:'遇到阻碍'}],String(Boolean(t.blocked)),null);if(kind==='edit')body=field('任务标题','title','text',t.title,true,'required')+select('负责人','assignee',data.options.assignees.some(p=>p.id===t.assignee)?data.options.assignees:[{id:t.assignee,name:t.assigneeName},...data.options.assignees],t.assignee,null)+select('验收人','reviewer',data.options.reviewers.some(p=>p.id===t.reviewer)?data.options.reviewers:[{id:t.reviewer,name:t.reviewerName},...data.options.reviewers],t.reviewer,null)+field('新的截止时间','due_at','datetime-local',t.due_at)+select('优先级','priority',['普通','高','紧急','低'],t.priority||'普通',null)+field('任务说明','description','textarea',t.description,true)+field('验收要求','criteria','textarea',t.criteria,true);if(kind==='confirmTeam')body=select('任务当时所属主管','supervisor_id',data.options.people.filter(p=>p.role==='主管'));body+=field(kind==='submit'?'执行内容与成果说明 *':kind==='return'?'退回原因 *':kind==='edit'?'修改原因 *':'说明 / 验收意见','note','textarea','',true,kind==='approve'?'':'required');if(kind==='submit')body+=field('成果链接（每行一个 https / http 链接）','links','textarea','',true)+fileInput();modal(title,`<form data-form="taskAction" data-id="${id}" data-kind="${kind}" data-revision="${t.revision}" class="wc-form">${body}${formEnd(title)}</form>`);if(kind==='submit')setupFiles(dialog.querySelector('form'));if(kind==='edit')hydrateImages(dialog.querySelector('form'),t,true);}
     async function mutate(path,body,method){try{await api(path,body,method);closeDialog();notify('已保存');await reload();}catch(e){notify(e.message,true);}}
     function teamSnapshot(team){return team?`<details><summary>团队日结快照 · ${esc(team.name)} · ${team.tasks.length} 项任务</summary>${table(['团队任务','负责人','状态','进度'],team.tasks.map(t=>[link(t.title,'task',t.id),esc(t.assigneeName),status(t.status),t.progress+'%']))}<p class="wc-small">自主工作 ${team.work.length} 项 · 团队问题 ${team.issues.length} 项 · 应交日报 ${team.members.filter(p=>p.required).length} 人 / 已交 ${team.members.filter(p=>p.required&&p.submitted).length} 人</p></details>`:'';}
-    async function writeDaily() {
-      const date = filters.to;
+    async function writeDaily({date=filters.to,editing=false}={}) {
+      if (editing && date!==data.today) return;
       const openTab = tab;
-      modal('填写 '+date+' 日报','<p class="wc-loading" role="status">正在准备日报表单…</p>');
+      modal((editing?'修改 ':'填写 ')+date+' 日报','<p class="wc-loading" role="status">正在准备日报表单…</p>');
       const loading = dialog;
       const read = new AbortController();
       loading.addEventListener('close',()=>read.abort(),{once:true});
-      const current = ()=>alive&&dialog===loading&&loading.open&&filters.to===date&&tab===openTab;
-      let shopDiary;
+      const current = ()=>alive&&dialog===loading&&loading.open&&tab===openTab&&(editing||filters.to===date);
+      const signal = AbortSignal.any([read.signal,readSignal()]);
+      let shopDiary, formData=data;
       try {
-        shopDiary = await api('diary?format=combined&date=' + encodeURIComponent(date),undefined,'GET',AbortSignal.any([read.signal,readSignal()]));
+        const diaryRequest=api('diary?format=combined&date=' + encodeURIComponent(date),undefined,'GET',signal);
+        if (editing) {
+          const dayQuery=new URLSearchParams({view:'reports',from:date,to:date});
+          [shopDiary,formData]=await Promise.all([diaryRequest,api('center?'+dayQuery,undefined,'GET',signal)]);
+        } else {
+          shopDiary=await diaryRequest;
+        }
         if (!current()) return;
+        if (editing && (!canEditDaily(formData.currentDaily)||date!==formData.today||!formData.permissions?.['work.reports']?.edit)) {
+          throw new Error('这份日报当前无法修改，请刷新后查看。');
+        }
         if (shopDiary.shops?.length) await window.XmWorkLegacy.loadShopDiaryUi();
       } catch (error) {
         if(current()){
           const message=error.name==='TimeoutError'?'日报加载超时，请重试。':error.message;
-          loading.querySelector('.wc-dialog-body .wc').innerHTML=`<p class="wc-error" role="alert">${esc(message)}</p>${btn('重新加载','writeDaily','primary')}`;
+          loading.querySelector('.wc-dialog-body .wc').innerHTML=`<p class="wc-error" role="alert">${esc(message)}</p>${btn('重新加载',editing?'editDaily':'writeDaily','primary',`data-id="${esc(date)}"`)}`;
         }
         return;
       }
       if (!current()) return;
 
-      const previous = data.currentDaily;
-      const draft = drafts[date] || previous?.notes || {};
+      const previous = formData.currentDaily;
+      const revision = previous?.revision || 0;
+      const draft = drafts[date]?.revision===revision ? drafts[date].notes : previous?.notes || {};
       const hasShops = Boolean(shopDiary.shops?.length);
-      const reportFields = shopDiary.reportFields || data.settings.reportFields;
+      const reportFields = shopDiary.reportFields || formData.settings.reportFields;
       const configured = reportFields[data.me.role] || ['今日工作', '遇到的问题', '明日计划'];
       const existingLabels = [...Object.keys(draft).filter(label=>draft[label]),...(previous?.composerImages||[]).map(image=>image.field)];
       const fields = [...new Set([...configured,...existingLabels])].map((label, index) => ({ label, index })).filter(({label}) =>
@@ -1237,13 +1254,13 @@
           <h3>当日工作补充</h3>${details}<div class="wc-daily-note-grid">${dailyFields.map(editor).join('')}</div>
         </section>` : '';
       }
-      const tasks = table(['任务','状态','进度'],data.draft.tasks.map(t=>[esc(t.title),status(t.status),t.progress+'%']));
-      const submitLabel = ['经理','主管'].includes(data.me.role) ? '提交日报与管理日结' : '提交日报';
+      const tasks = table(['任务','状态','进度'],formData.draft.tasks.map(t=>[esc(t.title),status(t.status),t.progress+'%']));
+      const submitLabel = editing?'保存修改':['经理','主管'].includes(data.me.role)?'提交日报与管理日结':'提交日报';
       loading.querySelector('.wc-dialog-body .wc').innerHTML=`
-        <div class="wc-note">已自动关联 ${data.draft.tasks.length} 项任务、${data.draft.work.length} 项自主工作。提交时保存快照；任务状态需在任务中更新。</div>
+        <div class="wc-note">已自动关联 ${formData.draft.tasks.length} 项任务、${formData.draft.work.length} 项自主工作。${editing?'保存修改后会保留原版本。':'提交时保存快照；任务状态需在任务中更新。'}</div>
         <details><summary>查看自动关联任务</summary>${tasks}</details>
-        ${teamSnapshot(data.draft.team)}
-        <form data-form="daily" data-date="${esc(date)}" data-revision="${previous?.revision||0}" class="wc-form${hasShops?' wc-daily-combined':''}">
+        ${teamSnapshot(formData.draft.team)}
+        <form data-form="daily" data-date="${esc(date)}" data-revision="${revision}"${editing?' data-editing':''} class="wc-form${hasShops?' wc-daily-combined':''}">
           ${hasShops?'<div class="wc-legacy" data-daily-shop></div>':''}
           ${notes}
           ${fields.length?'<p class="wc-small wc-field full">图片可粘贴或拖入，保存时上传原图。每份日报最多 20 张。</p>':''}
@@ -1272,12 +1289,12 @@
       }
       hydrateImages(form,previous);
       form.addEventListener('input',()=>{
-        drafts[date] = Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]));
+        drafts[date] = {revision,notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]))};
       });
     }
     function dailyDetail(id, historySearch) {
       const daily=historySearch?dialog?._dailyHistoryRows?.find(row=>row.id===id):
-        data.dailies.find(row=>row.id===id)||dailyCache.get(id);
+        data.dailies.find(row=>row.id===id)||dailyCache.get(id)||(data.currentDaily?.id===id?data.currentDaily:null);
       if(daily)showDailyDetail(daily,historySearch);
     }
 
@@ -1296,7 +1313,7 @@
       }
       const shops=(shopOnly||daily.submittedAt)&&can('reports')?'<section data-daily-shops aria-live="polite">正在读取店铺日报…</section>':'';
       const history=(daily.history||[]).slice().reverse();
-      const historyLink=can('reports')?`<span class="wc-daily-detail-nav">${link(historySearch?'返回历史日报':'查看历史日报','dailyHistory',daily.personId)}</span>`:'';
+      const historyLink=can('reports')?`<div class="wc-actions wc-daily-detail-nav">${link(historySearch?'返回历史日报':'查看历史日报','dailyHistory',daily.personId)}${canEditDaily(daily)?editDailyButton(daily):''}</div>`:'';
       modal('工作日报',report(daily,shops,historyLink)+(history.length?`<details><summary>当天修改版本（${history.length}）</summary>${history.map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));
       dialog.classList.add('wc-daily-detail');
       dialog.setAttribute('aria-label','工作日报');
@@ -1540,6 +1557,7 @@
       }
       if(action==='dailyHistory'){dailyHistory(id,dialog?._dailyHistoryRange);return;}
       if(action==='dailyHistoryView'){const range=dialog?._dailyHistoryRange;if(range)dailyDetail(id,range);return;}
+      if(action==='editDaily'){await writeDaily({date:id,editing:true});return;}
       if(action==='chartDate'){await selectOverviewDay(id);return;}
       if(action==='dashboardSwitch'){
         if(el.dataset.kind==='daily-detail'){
@@ -1688,7 +1706,7 @@
         }
       }else if(form._wtComposerPayload&&kind!=='publish')body.composerImages=form._wtComposerPayload();
       if(form._files){const rich=kind==='publish'&&form._wtRichPayload?form._wtRichPayload():null;if(rich)Object.assign(body,rich.fields);const files=await Promise.all((rich?rich.files:form._files()).map(f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({name:f.name,mime:f.type||'application/octet-stream',data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(new Error('附件读取失败'));reader.readAsDataURL(f);})));body.files=files;}
-      await api(path,body,method);if(kind==='daily')delete drafts[body.date];closeDialog();notify('已保存');await reload();
+      await api(path,body,method);if(kind==='daily')delete drafts[body.date];closeDialog();notify(form.hasAttribute('data-editing')?'日报修改已保存':'已保存');await reload();
     }catch(err){if(error)error.innerHTML=`<div class="wc-error">${esc(err.message)}</div>`;else notify(err.message,true);}finally{buttons.forEach(b=>b.disabled=false);}}, {signal:abort.signal});
     reload();
     const badgeTimer=setInterval(refreshTabBadges,30000);
