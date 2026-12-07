@@ -1797,10 +1797,14 @@
     });
   }
 
+  let queueBadgePending = false;
   function refreshQueueBadge() {
+    if (queueBadgePending || document.hidden) return;
+    queueBadgePending = true;
     fetch("/api/releases/queue", {
       credentials: "same-origin",
-      headers: { Accept: "application/json" }
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000)
     })
       .then(function (res) {
         if (!res.ok) {
@@ -1817,6 +1821,9 @@
       })
       .catch(function () {
         /* keep last count */
+      })
+      .finally(function () {
+        queueBadgePending = false;
       });
   }
 
@@ -2128,7 +2135,7 @@
     }
     loadModuleScript(current).then(function () {
       mountRoute(current);
-      bootHomePane();
+      if (current !== "/work") bootHomePane();
     });
   }
 
@@ -3630,8 +3637,15 @@
     }
   }
 
+  let scopeRequestPending = false;
   function readScopeMe() {
-    fetch("/api/auth/me", { credentials: "same-origin", headers: { Accept: "application/json" } })
+    if (scopeRequestPending || document.hidden) return;
+    scopeRequestPending = true;
+    fetch("/api/auth/me", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000)
+    })
       .then(function (res) {
         if (res.status === 401) {
           clearWatermark();
@@ -3649,6 +3663,9 @@
       })
       .catch(function () {
         /* keep current sider */
+      })
+      .finally(function () {
+        scopeRequestPending = false;
       });
   }
 
@@ -3661,7 +3678,7 @@
       if (document.visibilityState === "visible") {
         readScopeMe();
       }
-    }, 2500);
+    }, 10000);
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "visible") {
         readScopeMe();
