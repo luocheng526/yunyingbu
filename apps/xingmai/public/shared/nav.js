@@ -2135,20 +2135,6 @@
     }
     loadModuleScript(current).then(function () {
       mountRoute(current);
-      if (current !== "/work") bootHomePane();
-    });
-  }
-
-  function bootHomePane() {
-    if (isHrDesk() || current === "/home") {
-      return;
-    }
-    paneFor("/home", true);
-    if (alreadyMounted(paneFor("/home", false), "/home")) {
-      return;
-    }
-    loadModuleScript("/home").then(function () {
-      mountRoute("/home");
     });
   }
 
