@@ -38,9 +38,9 @@ Mac 包须在 macOS 上执行 `pnpm pack:mac`，正式分发需要公司的 Appl
 
 开发可设置 `XM_DESKTOP_PREVIEW=http://127.0.0.1:端口` 使用本地服务；预览使用独立用户目录，不干扰员工正在使用的 App。`XM_DESKTOP_LOGIN_PREVIEW=1` 打开登录页。打包后的应用忽略这些环境变量，固定连接正式公司站点。不要在客户端中加入管理员密码或会话。
 
-桌面二进制与网站的 `0.1.N` 发版单独管理。若修改原网站下载入口或任何 `apps/xingmai` 文件，仍须按仓库发布闸门交单；构建本地客户端本身不覆盖服务器文件。
+发布中心批准正式版本后，GitHub Actions 从 `codex/app-bottom-right-updates` 构建 Windows 安装版和免安装版。网站 `0.1.N` 对应 Windows `0.3.N`。发布单在构建期间保持发布中，只有制品上传并通过 SHA256 校验后才部署网站内容及更新清单。官网和已安装客户端使用同一份清单。
 
-## 发布 App 更新
+## 手动恢复 App 制品
 
 1. 同步修改 `package.json` 与 `release-notes.json` 的版本号和面向员工的更新说明，执行 `pnpm test`、`pnpm pack:win`。
 2. 执行 `node scripts/update-manifest.cjs`，根据刚生成的 EXE 生成 `apps/xingmai/public/shared/app/desktop-update.json.js`；不要手填哈希或混用不同构建的文件。
