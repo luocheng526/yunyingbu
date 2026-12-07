@@ -76,6 +76,22 @@ export async function writeRecord(kind, id, data, expected = 0, related = null) 
     } catch (error) { await conn.rollback(); throw error; } finally { conn.release(); }
   });
 }
+
+export function withNotice(related, notice) {
+  const next = { ...notice, kind: 'notice', revision: 1, updatedAt: stamp() };
+  return {
+    validate() { related?.validate(); },
+    async write(conn) {
+      await related?.write(conn);
+      await conn.query('INSERT IGNORE INTO work_center_record (id,kind,revision,body) VALUES (?,?,?,?)',
+        [next.id, next.kind, next.revision, JSON.stringify(next)]);
+    },
+    apply() {
+      related?.apply();
+      if (dbMode() !== 'mysql' && !memory.has(next.id)) memory.set(next.id, copy(next));
+    },
+  };
+}
 export async function audit(actor, action, before, after, reason = '') {
   return writeRecord('audit', randomUUID(), { actor, action, before, after, reason, at: stamp() });
 }
