@@ -96,7 +96,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-updates',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-list-polish',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -697,18 +697,21 @@
       const query=ignoreSearch?'':search.toLowerCase();
       return query?rows.filter(t=>[t.title,ownerNames(t),t.publisherName,t.shop_name,t.description,t.criteria].join(' ').toLowerCase().includes(query)):rows;
     }
+    function taskListButton(label,id,className){
+      return `<button type="button" class="wc-task-open ${className}" data-action="task" data-id="${esc(id)}" title="查看任务详情"><span>${esc(label)}</span></button>`;
+    }
     function taskTable(rows){
-      return table(['任务','任务说明','负责人 / 团队','实际发布人','截止时间','进度','状态','操作'],rows.map(t=>{
+      return table(['负责人 / 团队','任务','任务说明','截止时间','进度','状态','实际发布人','操作'],rows.map(t=>{
         const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
         return [
-          `<div class="wc-task-list-title">${link(t.title,'task',t.id)}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}</div>`,
-          taskListBody(t),
           `<div>${esc(ownerNames(t))}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,
-          `<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,
+          `${taskListButton(t.title,t.id,'wc-task-list-title')}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}`,
+          taskListPreview(t),
           esc(when(t.due_at)),
           progress(t.progress||0,taskProgress(t)),
           `<div class="wc-badges">${status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>`,
-          link('查看详情','task',t.id)
+          `<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,
+          taskListButton('查看详情',t.id,'wc-task-list-action')
         ];
       }),false,'wc-task-table');
     }
@@ -735,8 +738,8 @@
           </form>
         </div>
         ${taskTable(rows.slice((page-1)*size,page*size))}
-        <div class="wc-foot"><span>第 ${page} / ${max} 页，共 ${rows.length} 项</span><div class="wc-actions">${btn('上一页','prev')}${btn('下一页','next')}</div></div>`,
-        views,'wc-work-sheet')}`;
+        <div class="wc-foot"><span>第 ${page} / ${max} 页，共 ${rows.length} 项</span><div class="wc-actions">${btn('上一页','prev','',page===1?'disabled':'')}${btn('下一页','next','',page===max?'disabled':'')}</div></div>`,
+        views,'wc-work-sheet wc-task-sheet')}`;
     }
     function timeline(rows){return rows.length?`<div class="wc-timeline">${rows.slice(0,100).map(e=>`<div class="wc-event"><div class="wc-small">${esc(when(e.at))} · ${esc(e.actor||'')}</div><b>${esc(e.action)}</b> ${e.taskId?link(e.title,'task',e.taskId):esc(e.title)}${e.note?`<p class="wc-muted">${esc(e.note)}</p>`:''}</div>`).join('')}</div>`:empty('这段时间暂无工作记录','系统操作会自动记录到时间线。');}
     function departmentTable(centerMetrics=false){return table(['组织板块','在职人员','独立任务 / 子任务','已验收完成','待验收','当前逾期','日报 已交 / 应交'],(data.departments||[]).map(d=>[link(d.name,'board',d.id),d.members,d.metrics.roots+' / '+d.metrics.children,d.metrics.completedEvents,d.metrics.pending,d.metrics.overdue,d.reported+' / '+d.should]),centerMetrics);}
@@ -1123,14 +1126,18 @@
       }).join(''):task[field]?`<p class="wc-text">${esc(task[field])}</p>`:'';
       return content+taskComposerImages(task.composerImages,task.id,field)||empty;
     }
-    function taskListBody(task){
-      const description=taskBody(task,'description','');
-      const criteria=taskBody(task,'criteria','');
-      if(!description&&!criteria)return '<span class="wc-muted" aria-label="暂无说明">—</span>';
-      return `<div class="wc-task-list-description">
-        ${description?`<div>${description}</div>`:''}
-        ${criteria?`<div class="wc-task-list-criteria"><span class="wc-small">验收要求</span><div>${criteria}</div></div>`:''}
-      </div>`;
+    function taskListPreview(task){
+      const preview=['description','criteria'].map(field=>{
+        const doc=task[field+'_doc'];
+        const text=doc?.length
+          ?doc.filter(node=>node.type==='text').map(node=>node.text).join(' ').trim()
+          :String(task[field]||'').trim();
+        const hasImage=doc?.some(node=>node.type==='image')
+          ||task.composerImages?.some(image=>image.field===field);
+        const content=[text,hasImage?'含图片':''].filter(Boolean).join(' · ');
+        return field==='criteria'&&content?'验收要求：'+content:content;
+      }).filter(Boolean).join(' · ');
+      return taskListButton(preview||'暂无说明',task.id,'wc-task-list-description');
     }
     function taskOutcomeLinks(event){
       const links=event.changes?.links;

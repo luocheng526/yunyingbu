@@ -3400,7 +3400,7 @@
   mount: function (root) {
    let stopped = false;
    let cleanup;
-   const cssPath = '/shared/modules/work-center.css?v=work-task-updates';
+   const cssPath = '/shared/modules/work-center.css?v=work-task-list-polish';
    let css = document.getElementById('work-center-css');
    if (!css) {
     css = document.createElement('link');
@@ -3415,8 +3415,8 @@
     root.innerHTML = '<div style="padding:32px" role="status">正在打开工作中心…</div>';
     try {
      await Promise.all([
-      loadWorkScript('/shared/modules/work-center.js?v=work-task-updates', function () {
-       return window.XmWorkCenter?.entryVersion === 'work-task-updates' && typeof window.XmWorkCenter.mount === 'function';
+      loadWorkScript('/shared/modules/work-center.js?v=work-task-list-polish', function () {
+       return window.XmWorkCenter?.entryVersion === 'work-task-list-polish' && typeof window.XmWorkCenter.mount === 'function';
       }, retry),
       loadWorkScript('/shared/modules/work-tasks.js?v=work-open-recovery', function () {
        return window.XmWorkRich?.entryVersion === 'work-open-recovery' && typeof window.XmWorkRich.style === 'function';
