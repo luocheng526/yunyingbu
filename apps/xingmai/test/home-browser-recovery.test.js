@@ -190,6 +190,28 @@ test("manual login uses the same native merchant proof and refuses a shared merc
   }
 });
 
+test("manual Jingmai keeps the panel open until it can verify the renamed shop's visible ID", async () => {
+  const desk = { store: "旧店名旗舰店", shopId: "25014869", merchantId: "25019321", human: true, ws: {},
+    accessWatch: { read: () => ({ identity: "店铺信息接口受限" }) } };
+  let text = "";
+  const verify = vm.runInNewContext(extract("async function verifiedDeskSession", "async function finishOpen") +
+    '\n() => verifiedDeskSession(desk, cookies, "https://shop.jd.com/jdm/home")', {
+      desk, cookies: jar("session"), sessionReady, nativeMerchantMatches, assertPageShopIdentity, sleep: async () => {},
+      readShopBaseIdentity: async () => pageShopIdentity("新店名专卖店", text)
+    });
+  const waiting = await verify();
+  assert.equal(waiting.status, "verify");
+  assert.equal(waiting.identityPending, true);
+  assert.match(waiting.message, /展开店铺信息.*25014869/);
+  assert.equal(waiting.cookies, undefined);
+  text = "商家ID：25019321\t店铺ID：25014868";
+  assert.equal((await verify()).status, "login");
+  text = "商家ID：25019321\t店铺ID：25014869";
+  assert.equal((await verify()).status, "ok");
+  text += "  店铺ID：25014868";
+  assert.equal((await verify()).status, "login");
+});
+
 for (const value of ["-", "0", "12"]) {
   test(`current trade response ${value} completes without waiting for the 25-second fallback`, { timeout: 1000 }, async () => {
     const ws = new EventTarget(); let cleared = false;
@@ -400,6 +422,7 @@ test("multiple labeled shop IDs are ambiguous and never selected arbitrarily", (
   assert.equal(pageShopIdentity("本店", "店铺ID：1\n店铺ID：2").shopId, "");
   assert.throws(() => assertPageShopIdentity({ store: "本店", shopId: "1", requireIdentity: true }, "本店", pageShopIdentity("本店", "店铺ID：1\n店铺ID：2")), e => e.code === "identity");
   assert.equal(pageShopIdentity("本店", "商家ID：1").shopId, "");
+  assert.equal(pageShopIdentity("本店", "备注引用商家ID：9 店铺ID：1").shopId, "");
   assert.equal(pageShopIdentity("本店", "店铺ID：1\n店铺ID：1").shopId, "1");
 });
 

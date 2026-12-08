@@ -2625,8 +2625,16 @@ async function verifiedDeskSession(desk, cookies, href) {
       (!desk.shopId || identity.shopId !== String(desk.shopId).trim())) {
     return { status: "login", message: "京麦当前账号商家身份不符，未保存数据" };
   }
+  if (identity.ambiguousShopId) {
+    return { status: "login", message: "京麦页面出现多个店铺ID，未保存数据" };
+  }
   if (!nativeMatch && ((desk.shopId && !identity.shopId) || (!identity.shopId && !identity.shopName))) {
     const limited = desk.accessWatch && desk.accessWatch.read().identity;
+    if (desk.human && desk.shopId) {
+      return { status: "verify", identityPending: true,
+        message: (limited ? limited + "。已进入京麦，" : "已进入京麦，") +
+          "请在画面右上角展开店铺信息，等待核验店铺ID " + desk.shopId };
+    }
     if (limited) return { status: "login", message: limited + "；店铺身份尚未核验，保留原登录档案" };
     return { status: "verify", message: "已进入京麦，正在等待店铺身份信息", href: String(href || "") };
   }
@@ -3720,14 +3728,17 @@ function watchVaneIdentity(ws) {
 }
 
 export function pageShopIdentity(name, text) {
-  const readId = label => {
-    const pattern = new RegExp("(?:^|\\n)\\s*" + label + "\\s*ID\\s*[：:]?\\s*(\\d+)(?=\\s|$)", "gi");
-    const ids = [...new Set(Array.from(String(text || "").matchAll(pattern), hit => hit[1]))];
-    return { id: ids.length === 1 ? ids[0] : "", ambiguous: ids.length > 1 };
-  };
-  const shop = readId("店铺"), merchant = readId("商家");
-  return { shopName: String(name || "").trim(), shopId: shop.id, merchantId: merchant.id,
-    ...(shop.ambiguous ? { ambiguousShopId: true } : {}) };
+  // The account panel can render both labeled IDs on one line.
+  const rows = /(?:^|\n)\s*((?:(?:商家|店铺)\s*ID\s*[：:]?\s*\d+(?=\s|$|(?:商家|店铺)\s*ID)[^\S\r\n]*)+)/gi;
+  const ids = { 店铺: new Set(), 商家: new Set() };
+  for (const [, fields] of String(text || "").matchAll(rows)) {
+    for (const [, label, value] of fields.matchAll(/(店铺|商家)\s*ID\s*[：:]?\s*(\d+)/gi)) {
+      ids[label].add(value);
+    }
+  }
+  const onlyId = values => values.size === 1 ? [...values][0] : "";
+  return { shopName: String(name || "").trim(), shopId: onlyId(ids.店铺), merchantId: onlyId(ids.商家),
+    ...(ids.店铺.size > 1 ? { ambiguousShopId: true } : {}) };
 }
 
 async function readShopBaseIdentity(ws) {

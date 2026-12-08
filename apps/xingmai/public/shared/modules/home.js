@@ -1,6 +1,6 @@
 /* xm-module-home 0.1.1315-smslogin */
 (function () {
-  var HOME_JS_STAMP = "home-xingmai-duty-erp";
+  var HOME_JS_STAMP = "home-jingmai-collection-status";
   var VIEWS = [
     { key: "company", label: "数据总揽" },
     { key: "overview", label: "团队概括" },
@@ -3112,7 +3112,8 @@
     }
     if (typeof liveScope !== "undefined" && liveScope === "live2") {
       if (row && row.platformLimited === true && !row.loginExpired) {
-        return { label: "平台限制", kind: "warn" };
+        return { label: row.platformLimitSource === "browser_identity" || row.platformLimitSource === "legacy_identity"
+          ? "身份核验受限" : "采集受限", kind: "limit" };
       }
       if (row && row.pendingCollect) {
         return { label: "待接入", kind: "wait" };
@@ -3213,6 +3214,24 @@
     }
     if (key === "liveOn") {
       var link = liveLinkOf(row);
+      if (link.kind === "limit") {
+        var retryAt = Number(row.platformRetryAt);
+        var next = Number.isFinite(retryAt) && retryAt > Date.now()
+          ? "最早 " + new Intl.DateTimeFormat("zh-CN", {
+            timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+          }).format(retryAt) + " 重试"
+          : "等待下一轮重试";
+        var detail = (row.offlineReason || "京东限制了服务器采集请求") + "；" + next;
+        if (row.checkedAt) detail += "；最近检查 " + row.checkedAt;
+        if (row.capturedAt) detail += "；保留 " + row.capturedAt + " 的采集数据";
+        var verify = link.label === "身份核验受限"
+          ? '<button type="button" class="xm-hm-login-link is-relogin" data-live-login="' +
+            escapeHtml(shop) + '" title="打开服务器京麦窗口，核对店铺ID">核对店铺</button>'
+          : "";
+        return '<td class="xm-hm-num is-fee-warm" title="' + escapeHtml(detail) + '">' +
+          '<span class="xm-hm-login-cell"><span>' + escapeHtml(link.label) + '</span>' + verify + '</span>' +
+          '<br><small>' + escapeHtml(next) + '</small></td>';
+      }
       if (link.kind === "off") {
         var reason = row && row.offlineReason ? String(row.offlineReason) : "";
         if (typeof liveScope !== "undefined" && liveScope === "live2" && row && row.loginExpired === true) {
@@ -3925,6 +3944,8 @@
         partialData: hit.partialData === true,
         dataUnavailable: hit.dataUnavailable === true,
         platformLimited: hit.platformLimited === true,
+        platformLimitSource: hit.platformLimitSource || "",
+        platformRetryAt: Number(hit.platformRetryAt) || 0,
         checkedAt: hit.checkedAt || "",
         dealFailed: hit.dealFailed === true,
         dealReason: hit.dealReason || "",

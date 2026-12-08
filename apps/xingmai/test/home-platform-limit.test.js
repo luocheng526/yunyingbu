@@ -11,7 +11,7 @@ import { createLive2Collector } from "../src/modules/home/live2-collect.js";
 import { patchHomeClientSource } from "../src/modules/home/router.js";
 import { getSession, listSessions, resetJingmaiStore, saveSession, sessionVersionOf } from "../src/modules/home/jingmai-store.js";
 
-test("the served homepage labels a deferred store as platform-limited without a relogin button", () => {
+test("the served homepage distinguishes an identity limit and a collection limit from expired login", () => {
   const page = patchHomeClientSource(fs.readFileSync(new URL("../public/shared/modules/home.js", import.meta.url), "utf8"));
   function pick(name) {
     const start = page.indexOf("  function " + name + "(");
@@ -21,12 +21,20 @@ test("the served homepage labels a deferred store as platform-limited without a 
   const context = vm.createContext({
     liveScope: "live2", fmtMoney: String, fmtRate: String, asNum: Number,
     feeMonitorOf: () => ({}), escapeHtml: String,
-    pack: { records: [{ shop: "A", platformLimited: true, offline: true, offlineReason: "京东提示操作频繁；暂停重试20分钟", dealReason: "旧的成交错误" }] }
+    Date: class extends Date { static now() { return Date.parse("2026-12-08T18:25:00+08:00"); } },
+    pack: { records: [{ shop: "A", platformLimited: true, offline: true, offlineReason: "京东提示操作频繁；暂停重试20分钟", dealReason: "旧的成交错误",
+      platformRetryAt: Date.parse("2026-12-08T18:35:00+08:00"), platformLimitSource: "browser_identity" }] }
   });
   const html = vm.runInContext(pick("applyLive2Pack") + pick("liveLinkOf") + pick("liveShopCellHtml") +
     '\nconst row=applyLive2Pack([{shop:"A"}],pack)[0];liveShopCellHtml({key:"liveOn"},row,0);', context);
-  assert.match(html, /平台限制/); assert.match(html, /暂停重试20分钟/);
-  assert.doesNotMatch(html, /data-live-login|重新登录|掉线|旧的成交错误/);
+  assert.match(html, /身份核验受限/); assert.match(html, /暂停重试20分钟/);
+  assert.match(html, /最早 18:35 重试/);
+  assert.match(html, /data-live-login="A"[^>]+>核对店铺/);
+  assert.doesNotMatch(html, /重新登录|掉线|旧的成交错误/);
+  const trade = vm.runInContext('liveShopCellHtml({key:"liveOn"},{...row,platformLimitSource:"browser_trade",platformRetryAt:0},0)', context);
+  assert.match(trade, /采集受限/);
+  assert.match(trade, /等待下一轮重试/);
+  assert.doesNotMatch(trade, /data-live-login/);
   assert.equal(vm.runInContext('liveLinkOf({...row,loginExpired:true}).kind', context), "off");
 });
 

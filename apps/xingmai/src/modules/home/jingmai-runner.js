@@ -1254,7 +1254,7 @@ export async function reloginState(store) {
     loginCursor.phase = "screen";
     loginCursor.step = "京麦登录页";
     const kept = /点登录|账号和密码|验证码/.test(String(loginCursor.message || "")) ? loginCursor.message : "";
-    loginCursor.message = kept || state.message || LOGIN_SCREEN_MESSAGE;
+    loginCursor.message = (state.identityPending ? state.message : kept || state.message) || LOGIN_SCREEN_MESSAGE;
     return publicState({
       status: "screen",
       store: name,
