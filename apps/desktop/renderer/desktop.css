@@ -88,13 +88,14 @@ html.xm-native .xd-sidebar {
   --xd-sidebar: #151d32;
   --xd-line: #32405a;
   --xd-ink: #edf2ff;
-  --xd-muted: #c8d1e3;
+  --xd-muted: #d3dced;
   --xd-focus: #fff;
   --xd-hover: #25314b;
-  --xd-selected: #2a4692;
+  --xd-selected: #294782;
   --xd-sidebar-reveal: 0;
   --xd-sidebar-inset: 10px;
-  --xd-sidebar-item-indent: calc((var(--xd-sidebar-w) - 18px) / 2 - var(--xd-sidebar-inset));
+  --xd-sidebar-icon-size: 24px;
+  --xd-sidebar-item-indent: calc((var(--xd-sidebar-w) - var(--xd-sidebar-icon-size)) / 2 - var(--xd-sidebar-inset));
   position: absolute !important;
   inset: 0 auto 0 0 !important;
   z-index: 1200;
@@ -203,11 +204,23 @@ html.xm-native .xd-sidebar .xm-ico {
   height: 17px;
   flex: 0 0 17px;
 }
+html.xm-native .xd-sidebar .xm-menu-item:not(.xm-menu-child) > .xm-ico {
+  width: var(--xd-sidebar-icon-size);
+  height: var(--xd-sidebar-icon-size);
+  flex-basis: var(--xd-sidebar-icon-size);
+  opacity: 1;
+}
+html.xm-native .xd-sidebar .xm-menu-item:not(.xm-menu-child) > .xm-ico svg {
+  width: 100%;
+  height: 100%;
+  stroke-width: 2;
+}
 html.xm-native .xd-sidebar .xm-menu-item:hover { background: var(--xd-hover); color: var(--xd-ink); }
 html.xm-native .xd-sidebar .xm-menu-parent[aria-expanded="true"] { background: var(--xd-hover); color: var(--xd-ink); }
-html.xm-native .xd-sidebar .xm-menu-item:is(.is-active, [aria-current="page"]) {
+html.xm-native .xd-sidebar .xm-menu .xm-menu-item:is(.is-active, [aria-current="page"], .xm-menu-group.is-current > .xm-menu-parent) {
   background: var(--xd-selected);
   color: var(--xd-focus);
+  box-shadow: inset 0 0 0 1px rgb(158 191 255 / .24);
   font-weight: 650;
 }
 html.xm-native .xd-sidebar .xm-menu-item:is(.is-active, [aria-current="page"])::before { content: none; }
