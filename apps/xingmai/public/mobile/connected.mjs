@@ -1,15 +1,17 @@
 import {api,archiveFloor,cash,feeCategory,homeSnapshot,loadArchiveHistory,loadRoute,session,shiftDay,today,validArchive} from './connected-api.mjs';
-import {archive,attrs,button,connection,esc,home,hr,liveChart,reportDetail,rows,scopeRows,shopRows,work} from './connected-view.mjs';
+import {archive,archiveDates,archiveDetail,archiveList,attrs,button,connection,esc,home,hr,liveChart,profitTrend,reportDetail,rows,scopeRows,shopRows,work} from './connected-view.mjs';
 import {chartGeometry,drawLiveLines} from './home-realtime.mjs';
 import {bindBusinessNavigation,mountBusiness} from './mobile-business.js';
 
 const app=document.querySelector('#app');
-const pageNames={'/home':'首页','/data/overview':'数据总揽','/data/shops':'店铺数据','/data/goods':'商品数据','/work':'工作中心','/hr':'智能人事','/me':'个人中心'};
+const pageNames={'/home':'首页','/data/overview':'数据总览','/data/shops':'店铺数据','/data/goods':'商品数据','/work':'工作中心','/hr':'智能人事','/me':'个人中心'};
 const defaultTabs=['home','data','work','hr'];
 const lastArchive=()=>shiftDay(today(),-1);
 const presets={day:1,week:7,month:30};
 const initialArchive=()=>({from:lastArchive(),to:lastArchive()});
+const initialMarket=()=>({query:'',limit:8,goodsPage:1,shop:'',shopName:''});
 const state={phase:'loading',user:null,modules:[],route:null,businessKey:'',dataTab:null,data:null,error:'',panel:null,preset:'day',archive:initialArchive(),
+  market:initialMarket(),
   query:new URLSearchParams(),workDate:today(),workSection:'reports',reportFilter:'',taskFilter:'',workLimit:8,
   tabs:[],live:{scope:'',status:'',query:'',fee:'',metric:'deal',hour:null,columns:new Set(['deal','spend','fee'])}};
 const readCache=new Map(), reads=new Map();
@@ -73,9 +75,9 @@ function hasSummary(route){
 const hasMobileOverview=route=>{
   if(route==='/work')return !workDesk()&&(canFeature('work','reports')||canFeature('work','tasks'));
   if(route==='/hr')return !hrDesk()&&hrTab()==='attendance';
-  return ['/home','/data/overview'].includes(route)&&hasSummary(route);
+  return dataRoute(route)||route==='/home'&&hasSummary(route);
 };
-const businessRoute=()=>state.route&&(!['/home','/work','/hr'].includes(state.route)||
+const businessRoute=()=>state.route&&!dataRoute(state.route)&&(!['/home','/work','/hr'].includes(state.route)||
   (state.route==='/hr'?hrDesk():!hasMobileOverview(state.route)));
 const firstRoute=()=>state.modules[0]?.pages[0]?.href;
 function clearReadCache(){
@@ -92,7 +94,7 @@ const signInRequired=()=>{
   clearReadCache();
   delete window.__xmBootUser;
   Object.assign(state,{phase:'login',user:null,modules:[],route:null,businessKey:'',dataTab:null,data:null,panel:null,tabs:[],error:'',reportFilter:'',
-    archive:initialArchive(),preset:'day',workDate:today()});
+    archive:initialArchive(),market:initialMarket(),preset:'day',workDate:today()});
   Object.assign(state.live,{scope:'',status:'',query:'',fee:'',metric:'deal',hour:null,columns:new Set(['deal','spend','fee'])});
   render();
 };
@@ -108,10 +110,14 @@ const readLocation=()=>{
 
 function navigate(route,{replace=false,query=new URLSearchParams(),hash=''}={}){
   const next=allowed(route)?route:firstRoute();
+  const previous=state.route;
   state.route=next??null;
   state.live.hour=null;chartPointer=undefined;
   state.panel=null;
-  if(dataRoute(next))state.dataTab=next;
+  if(dataRoute(next)){
+    state.dataTab=next;
+    if(next!==previous)Object.assign(state.market,{query:'',limit:8,goodsPage:1});
+  }
   const url=new URL('/mobile/index.html',location.origin);
   if(next===route)url.search=query.toString();
   if(next)url.searchParams.set('page',next);else url.searchParams.delete('page');
@@ -182,7 +188,10 @@ function refreshAccess(){
 }
 
 function dataKey(route,view){
-  if(route==='/data/overview')return 'archive:'+view.archive.from+':'+view.archive.to;
+  if(dataRoute(route)){
+    const dates=view.archive.from+':'+view.archive.to;
+    return route==='/data/goods'?'archive:goods:'+dates+':'+view.market.shop+':'+view.market.goodsPage:'archive:'+dates;
+  }
   return route==='/work'?route+':'+view.workDate:route;
 }
 
@@ -204,7 +213,7 @@ function load(key,request){
 
 async function reload(force=false){
   const version=++navigationVersion, route=state.route;
-  const view={...state,archive:{...state.archive}};
+  const view={...state,archive:{...state.archive},market:{...state.market}};
   activeRead=route&&hasMobileOverview(route)?dataKey(route,view):'';
   const key=activeRead, cached=readCache.get(key);
   const historyKey=route==='/data/overview'&&view.archive.from!==view.archive.to?'trend:'+key:'';
@@ -275,8 +284,9 @@ function body(){
   if(state.phase!=='ready')return `<p class="connected-boot" role="status">${phaseNames.loading}</p>`;
   if(!state.route)return message('当前账号暂无可进入的模块。','logout','退出登录');
   const module=moduleFor(state.route);
-  const heading=`<div class="page-heading"><h3 tabindex="-1">${esc(titleFor(state.route))}</h3></div>`;
-  const submenu=module.pages.length>1?`<nav class="subpages" aria-label="${esc(module.name)}">${module.pages.map(({href,label})=>
+  const dataPage=dataRoute(state.route);
+  const heading=`<div class="page-heading"><h3 tabindex="-1">${esc(titleFor(state.route))}</h3>${dataPage?'<p>星脉数据中心</p>':''}</div>`;
+  const submenu=module.pages.length>1?`<nav class="subpages${dataPage?' market-subpages':''}" aria-label="${esc(module.name)}">${module.pages.map(({href,label})=>
     button(pageNames[href]??label,'open',href,'',href===state.route?'aria-current="page"':'')).join('')}</nav>`:'';
   const hrMenu=state.route==='/hr'? `<nav class="mobile-hr-tabs" aria-label="智能人事功能">${hrChoices().map(([id,label])=>
     button(label,'hr-tab',id,'',id===hrTab()?'aria-current="page"':'')).join('')}</nav>`:'';
@@ -284,7 +294,7 @@ function body(){
   if(state.route==='/hr'&&!hrTab())return heading+message('当前账号暂无可查看的人事功能。');
   if(state.route==='/hr'&&hrDesk())return heading+hrMenu;
   if(!hasMobileOverview(state.route))return heading+submenu;
-  if(!state.data)return heading+hrMenu+submenu+(state.error?message(state.error,'reload'):
+  if(!state.data)return heading+hrMenu+submenu+(dataPage?archiveDates(state):'')+(state.error?message(state.error,'reload'):
     businessRoute()?'':'<p class="connected-boot" role="status">正在读取数据…</p>');
   const content=state.route==='/home'?home(state):dataRoute(state.route)?archive(state,allowed):state.route==='/work'?work(state):hr(state.data);
   return (state.route==='/work'&&content?'':heading)+hrMenu+submenu+content+(state.error?message(state.error,'reload'):'');
@@ -316,9 +326,24 @@ function editTabs(){
 
 function archiveForm(){
   const {from,to}=state.archive;
-  return `<form class="form market-date-form" data-form="range"><label>开始日期<input name="from" type="date" value="${from}" min="${archiveFloor}" max="${lastArchive()}" required></label>
-    <label>结束日期<input name="to" type="date" value="${to}" min="${archiveFloor}" max="${lastArchive()}" required></label>
-    <p class="sheet-copy market-date-hint">查看单日时，开始与结束日期选同一天。</p><button class="primary" type="submit">应用日期</button><p class="connected-error" role="alert" data-form-error hidden></p></form>`;
+  const single=from===to;
+  return `<form class="form market-date-form" data-form="range"><label>选择方式<select name="mode" data-field="archive-mode">
+    <option value="single"${single?' selected':''}>单日</option><option value="range"${single?'':' selected'}>日期范围</option></select></label>
+    <label><span data-archive-from>${single?'日期':'开始日期'}</span><input name="from" type="date" value="${from}" min="${archiveFloor}" max="${lastArchive()}" required></label>
+    <label data-archive-end${single?' hidden':''}>结束日期<input name="to" type="date" value="${to}" min="${archiveFloor}" max="${lastArchive()}" required${single?' disabled':''}></label>
+    <p class="sheet-copy market-date-hint">可查询 ${archiveFloor} 至 ${lastArchive()} 的归档数据</p><button class="primary" type="submit">应用日期</button><p class="connected-error" role="alert" data-form-error hidden></p></form>`;
+}
+
+function setArchive(archive,preset){
+  state.archive=archive;
+  state.preset=preset;
+  Object.assign(state.market,{limit:8,goodsPage:1});
+  return reload();
+}
+
+function renderArchiveList(){
+  const list=app.querySelector('[data-archive-list]');
+  if(list)list.innerHTML=archiveList(state,allowed);
 }
 
 function showPanel(type,title,content){
@@ -453,11 +478,48 @@ app.addEventListener('click',async event=>{
   if(action==='edit-tabs'){state.panel={type:'tabs',title:'编辑底栏',draft:[...state.tabs]};render();return;}
   if(action.startsWith('tab-')){updateTabs(action,value);return;}
   if(action==='close'){closePanel();return;}
-  if(!state.data)return;
   if(action==='preset'){
     if(value==='custom'){showPanel('range','日期筛选',archiveForm());return;}
     if(!Object.hasOwn(presets,value))return;
-    const to=lastArchive();state.archive={from:shiftDay(to,1-presets[value]),to};state.preset=value;void reload();return;
+    const to=lastArchive(), lower=shiftDay(to,1-presets[value]);
+    void setArchive({from:lower<archiveFloor?archiveFloor:lower,to},value);return;
+  }
+  if(!state.data)return;
+  if(action==='archive-more'){state.market.limit+=8;renderArchiveList();return;}
+  if(action==='archive-page'&&state.route==='/data/goods'){
+    const page=Number(value);
+    if(!Number.isInteger(page)||page<1||page>state.data.pagination?.pages)return;
+    Object.assign(state.market,{goodsPage:page,query:'',limit:8});
+    app.querySelector('.app-scroll').scrollTop=0;
+    void reload();return;
+  }
+  if(action==='archive-trend'&&state.route==='/data/overview'){
+    showPanel('archive-trend','预估利润趋势',profitTrend(state.data.history??[],true));return;
+  }
+  if(action==='archive-detail'||action==='archive-store'){
+    const record=state.data.records?.[Number(value)];
+    if(!record||!dataRoute(state.route))return;
+    if(action==='archive-store'&&allowed('/data/shops')){
+      const title=record.shopName;
+      navigate('/data/shops');
+      if(state.route!=='/data/shops')return;
+      Object.assign(state.market,{query:title,limit:8});
+      const search=app.querySelector('[data-field="archive-search"]');
+      if(search)search.value=title;
+      renderArchiveList();
+      return;
+    }
+    const product=state.route==='/data/goods';
+    showPanel('archive-detail',product?record.productName||'商品详情':record.shopName,archiveDetail(record,product,allowed));return;
+  }
+  if(action==='archive-shop-goods'&&allowed('/data/goods')){
+    const record=state.data.records?.find(item=>String(item.erpShopId)===value);
+    if(!record)return;
+    Object.assign(state.market,{shop:value,shopName:record.shopName,goodsPage:1});
+    navigate('/data/goods');return;
+  }
+  if(action==='archive-all-goods'&&state.route==='/data/goods'){
+    state.market=initialMarket();void reload();return;
   }
   if(action==='profit-point'){
     const chart=target.closest('.connected-profit-chart');
@@ -519,6 +581,10 @@ app.addEventListener('input',event=>{
   if(input.dataset.field==='modules'&&state.panel?.type==='all'){
     state.panel.query=input.value;app.querySelector('[data-module-results]').innerHTML=moduleResults(input.value);
   }
+  if(input.dataset.field==='archive-search'){
+    Object.assign(state.market,{query:input.value,limit:8});
+    renderArchiveList();
+  }
   if(input.dataset.field==='shop-search'){
     state.live.query=input.value;
     app.querySelector('[data-live-stores]').innerHTML=shopRows(state);
@@ -531,6 +597,12 @@ app.addEventListener('input',event=>{
 app.addEventListener('change',event=>{
   const input=event.target;
   if(input.closest('.mobile-business'))return;
+  if(input.dataset.field==='archive-mode'){
+    const single=input.value==='single';
+    input.form.querySelector('[data-archive-from]').textContent=single?'日期':'开始日期';
+    input.form.querySelector('[data-archive-end]').hidden=single;
+    input.form.elements.to.disabled=single;
+  }
   if(input.dataset.field==='scope'){Object.assign(state.live,{scope:input.value,fee:'',hour:null});render();}
   if(input.dataset.column){
     if(input.checked)state.live.columns.add(input.dataset.column);else state.live.columns.delete(input.dataset.column);
@@ -558,9 +630,9 @@ app.addEventListener('submit',async event=>{
       await api('/api/auth/login',{body:{username:values.get('username').trim(),password:values.get('password'),remember:false}});
       form.reset();await connect();
     }else if(type==='range'){
-      const from=values.get('from'),to=values.get('to');
+      const from=values.get('from'),to=values.get('mode')==='single'?from:values.get('to');
       if(!validArchive(from,to,lastArchive()))throw new Error('请选择归档范围内的日期，结束日期不能早于开始日期。');
-      state.archive={from,to};state.preset='custom';await reload();
+      await setArchive({from,to},'custom');
     }
   }catch(error){
     if(error.status===401&&type!=='login'){signInRequired();return;}

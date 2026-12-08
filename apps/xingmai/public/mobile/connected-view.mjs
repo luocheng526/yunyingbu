@@ -74,7 +74,7 @@ export function home(state){
 
 export const presetLabels=[['day','昨天'],['week','近7天'],['month','近30天'],['custom','日期筛选']];
 
-function profitTrend(history){
+export function profitTrend(history,expanded=false){
   const data=history.filter(row=>number(row.profit)!==null).sort((a,b)=>a.name.localeCompare(b.name));
   if(data.length<2)return '';
   const count=Math.min(7,data.length);
@@ -92,19 +92,71 @@ function profitTrend(history){
       return `<button type="button" ${attrs('profit-point',label)} aria-label="${esc(label)}" aria-pressed="false"><span class="${point.value<0?'negative':''}"
         style="--h:${Math.abs(point.value)/span*100}%;--bottom:${(Math.min(0,point.value)-min)/span*100}%"></span></button>`;
     }).join('')}</div><div class="chart-labels" aria-hidden="true">${columns.map(point=>`<span>${esc(point.axis)}</span>`).join('')}</div>
-    <div class="chart-meta"><output class="chart-value" aria-live="polite">点按查看分段数据</output></div></div></section>`;
+    <div class="chart-meta"><output class="chart-value" aria-live="polite">点按查看分段数据</output>${expanded?'':button('放大趋势','archive-trend','','text-button')}</div></div></section>`;
+}
+
+export function archiveDates(state){
+  const {from,to}=state.archive;
+  return `<div class="market-archive-periods"><div class="chips date-chips" role="group" aria-label="归档日期">${presetLabels.map(([key,label])=>button(label,'preset',key,'',`aria-pressed="${state.preset===key}"`)).join('')}</div><output aria-label="归档日期范围">${esc(from===to?from:from+' 至 '+to)}</output></div>`;
+}
+
+const marketMetrics=record=>[['成交额',cash(record.payAmount)],['预估利润',cash(record.profit)],['大毛利率',rate(record.profitRate)],
+  ['推广花费',cash(record.promotionCost)],['推广费比',rate(record.promotionRate)]];
+const marketFields=metrics=>metrics.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('');
+const recordType=state=>state.route==='/data/goods'?'goods':'shops';
+const marketRecords=state=>state.data?.records??[];
+export function archiveList(state,allowed){
+  const goods=recordType(state)==='goods', market=state.market;
+  const filter=market.query.trim().toLocaleLowerCase();
+  const found=marketRecords(state).map((row,index)=>({row,index})).filter(({row})=>[
+    row.shopName,row.companyName,row.productName,row.productId,row.skuId,
+  ].some(value=>String(value??'').toLocaleLowerCase().includes(filter)));
+  if(!goods)found.sort((a,b)=>(number(b.row.payAmount)??-1)-(number(a.row.payAmount)??-1));
+  const visible=found.slice(0,market.limit);
+  const listing=rows(visible.map(({row,index})=>({
+    title:goods?row.productName||'商品 '+(row.productId||row.skuId):row.shopName,
+    note:goods?[row.shopName,row.productId?'商品 '+row.productId:''].filter(Boolean).join(' · '):row.companyName,
+    value:cash(row.payAmount),tone:'up',
+    action:goods?'archive-detail':state.route==='/data/overview'?(allowed('/data/shops')?'archive-store':''):'archive-detail',id:index,
+  })));
+  return `<div class="market-native-list">${listing}${found.length>visible.length?button('查看更多','archive-more','','section-action market-more'):''}</div>`;
+}
+
+function marketListSection(state,allowed){
+  const goods=recordType(state)==='goods', overview=state.route==='/data/overview', market=state.market;
+  const title=goods?'商品列表':overview?'店铺成交排行':'店铺列表';
+  const label=goods?'搜索本页商品名称或编号':'搜索店铺';
+  const pagination=goods?state.data.pagination:null;
+  return `<section class="app-section market-records"><div class="records-head"><h4>${title}</h4>
+    ${!goods?'<span class="market-sort-note">成交额从高到低</span>':''}</div>
+    <input class="record-search" type="search" data-field="archive-search" aria-label="${label}" placeholder="${label}" value="${esc(market.query)}">
+    <div data-archive-list>${archiveList(state,allowed)}</div>
+    ${pagination?.pages>1?`<div class="market-pages">${button('上一页','archive-page',market.goodsPage-1,'section-action',market.goodsPage<=1?'disabled':'')}
+      <span>第 ${market.goodsPage} / ${esc(pagination.pages)} 页</span>
+      ${button('下一页','archive-page',market.goodsPage+1,'section-action',market.goodsPage>=pagination.pages?'disabled':'')}</div>`:''}
+  </section>`;
 }
 
 export function archive(state,allowed){
   const {from,to}=state.archive, data=state.data;
-  const heading=`<div class="market-archive-periods"><div class="chips date-chips">${presetLabels.map(([key,label])=>button(label,'preset',key,'',`aria-pressed="${state.preset===key}"`)).join('')}</div><output>${esc(from===to?from:from+' 至 '+to)}</output></div>`;
-  const records=[...(data.records??data.shops??[])].sort((a,b)=>(number(b.payAmount)??-1)-(number(a.payAmount)??-1));
-  const list=rows(records.slice(0,5).map(row=>({title:row.shopName,note:row.companyName,value:cash(row.payAmount),tone:'up'})));
-  const metrics=[['成交额',cash(data.values?.payAmount)],['预估利润',cash(data.values?.profit)],['大毛利率',rate(data.values?.profitRate)],
-    ['推广花费',cash(data.values?.promotionCost)],['推广费比',rate(data.values?.promotionRate)]];
-  const card=`<section class="hero market-summary" aria-label="经营指标"><dl class="market-summary-grid">${metrics.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+  const market=state.market, goods=recordType(state)==='goods';
+  const heading=archiveDates(state);
+  const list=marketListSection(state,allowed);
+  if(state.route==='/data/shops')return heading+list;
+  if(goods)return heading+(market.shop?`<div class="market-shop-scope"><span>${esc(market.shopName||'选定店铺')}</span>
+    ${button('查看全部商品','archive-all-goods','','section-action')}</div>`:'')+
+    stats([['动销商品',data.pagination?.count??marketRecords(state).length]])+list;
+  const card=`<section class="hero market-summary" aria-label="经营指标"><dl class="market-summary-grid">${marketFields(marketMetrics(data.values??{}))}</dl>
     ${allowed('/data/shops')?button('查看店铺数据 ›','open','/data/shops','hero-link'):''}</section>`;
-  return heading+card+profitTrend(data.history??[])+section('店铺成交排行前五',list);
+  return heading+card+(from!==to?profitTrend(data.history??[]):'')+list;
+}
+
+export function archiveDetail(record,product,allowed){
+  const label=product?record.productName:record.shopName;
+  const note=product?[record.shopName,record.productId?'商品 '+record.productId:'',record.skuId?'SKU '+record.skuId:'']: [record.companyName];
+  return `<p class="sheet-copy">${esc(note.filter(Boolean).join(' · '))}</p>
+    <dl class="market-detail-grid">${marketFields(marketMetrics(record))}</dl>
+    ${!product&&allowed('/data/goods')&&record.erpShopId?button('查看该店商品','archive-shop-goods',record.erpShopId,'primary'):''}`;
 }
 
 const canWork=grant=>grant?.see===true&&grant.enter===true;

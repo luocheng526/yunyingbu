@@ -133,10 +133,23 @@ export async function loadRoute(route,state,signal){
       }):{}]);
     return {...home,board:board.saved?board.board:null,boardTime:board.saved?board.updatedAt:''};
   }
+  if(route==='/data/goods')return request('/api/data/goods/catalog?'+new URLSearchParams({
+    ...state.archive,page:String(state.market.goodsPage),pageSize:'20',dimension:'spu',sort:'payAmount',direction:'desc',
+    ...(state.market.shop?{erpShopId:state.market.shop}:{}),
+  }));
   return request('/api/data/overview/channel?'+new URLSearchParams(state.archive));
 }
 
 export async function loadArchiveHistory(archive,signal){
-  const history=await api('/api/data/bi/history?'+new URLSearchParams(archive),{signal});
-  return (history.records??[]).filter(row=>row.name>=archive.from&&row.name<=archive.to);
+  const ranges=[];
+  for(let from=archive.from;from<=archive.to;from=shiftDay(ranges.at(-1).to,1)){
+    const end=shiftDay(from,29);
+    ranges.push({from,to:end<archive.to?end:archive.to});
+  }
+  const records=[];
+  for(const range of ranges){
+    const history=await api('/api/data/bi/history?'+new URLSearchParams(range),{signal});
+    records.push(...(history.records??[]).filter(row=>row.name>=range.from&&row.name<=range.to));
+  }
+  return records;
 }
