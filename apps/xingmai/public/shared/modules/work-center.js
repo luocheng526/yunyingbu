@@ -5,6 +5,11 @@
   const btn=(label,action,cls='',extra='')=>`<button type="button" class="wc-btn ${cls}" data-action="${action}" ${extra}>${esc(label)}</button>`;
   const link=(label,action,id)=>`<button type="button" class="wc-link" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
   const badge=(label,tone='')=>`<span class="wc-badge ${tone}">${esc(label)}</span>`;
+  const taskPriorityTones=new Map([['紧急','urgent'],['高','high'],['普通','normal'],['低','low']]);
+  function taskPriorityBadge(priority){
+    const label=taskPriorityTones.has(priority)?priority:'普通';
+    return `<span class="wc-task-priority" data-priority="${taskPriorityTones.get(label)}">${label}</span>`;
+  }
   const status=s=>badge(s,['已完成','已提交','已解决'].includes(s)?'green':['未提交','已退回','已取消'].includes(s)?'red':s==='迟交'?'orange':['进行中','待验收'].includes(s)?'blue':'');
   const percent=n=>n==null?'—':n+'%';
   const daysBefore=(date,count)=>new Date(Date.parse(date)-count*86400000).toISOString().slice(0,10);
@@ -97,7 +102,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-published-at',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-list-priority',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -750,10 +755,11 @@
       return `<button type="button" class="wc-task-open ${className}" data-action="task" data-id="${esc(id)}" title="查看任务详情"><span>${esc(label)}</span></button>`;
     }
     function taskTable(rows){
-      return table(['负责人 / 团队','任务','任务说明','发布时间','截止时间','进度','状态','实际发布人','操作'],rows.map(t=>{
+      return table(['负责人 / 团队','优先级','任务','任务说明','发布时间','截止时间','进度','状态','实际发布人','操作'],rows.map(t=>{
         const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
         return [
           `<div>${esc(ownerNames(t))}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,
+          taskPriorityBadge(t.priority),
           `${taskListButton(t.title,t.id,'wc-task-list-title')}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}`,
           taskListPreview(t),
           esc(when(taskPublishedAt(t))),
