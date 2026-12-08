@@ -709,8 +709,36 @@ function serveMobileApp(req, res) {
   return true;
 }
 
+const mobileEntryPaths = new Set(["/", "/index.html", "/home", "/home.html"]);
+
+function redirectMobileBrowser(req, res) {
+  if (!isReadMethod(req)) return false;
+  const destination = req.get("Sec-Fetch-Dest");
+  if (destination && destination !== "document") return false;
+  const pathname = normalizedPath(req);
+
+  if (pathname === "/login" && req.query.mobile === "1" && req.query.out !== "1" && currentUser(req)) {
+    res.set("Cache-Control", "private, no-store").redirect(302, "/mobile/index.html");
+    return true;
+  }
+  if (!mobileEntryPaths.has(pathname)) return false;
+
+  res.vary("User-Agent").vary("Sec-CH-UA-Mobile");
+  const userAgent = req.get("User-Agent") || "";
+  const mobileHint = req.get("Sec-CH-UA-Mobile");
+  const isMobile = !/\bElectron\//i.test(userAgent) &&
+    (mobileHint === "?1" ||
+      (mobileHint !== "?0" && /\b(?:Android|iPhone|iPod|HarmonyOS|OpenHarmony|Windows Phone|Mobile)\b/i.test(userAgent)));
+  if (!isMobile) return false;
+
+  const target = currentUser(req) ? "/mobile/index.html" : "/login?mobile=1";
+  res.set("Cache-Control", "private, no-store").redirect(302, target);
+  return true;
+}
+
 export function requireLoginUnlessPublic(req, res, next) {
   if (serveMobileApp(req, res)) return;
+  if (redirectMobileBrowser(req, res)) return;
   attachGzip(req, res);
   if (isPublicRequest(req)) {
     if (serveAppIcon(req, res)) {

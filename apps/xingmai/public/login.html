@@ -532,7 +532,9 @@
             if (remember.checked) localStorage.setItem(KEY, username.value.trim());
             else localStorage.removeItem(KEY);
             var back = location.pathname + location.search;
-            var next = back.indexOf("/work") === 0 ? back : (data.user && data.user.home) || "/data";
+            var openMobile = location.pathname === "/login" && new URLSearchParams(location.search).get("mobile") === "1";
+            var next = openMobile ? "/mobile/index.html" :
+              (back.indexOf("/work") === 0 ? back : (data.user && data.user.home) || "/data");
             if (data.securityNotice) {
               securityNotice.querySelector("[data-security-detail]").textContent =
                 data.securityNotice.time + "　" + data.securityNotice.detail;
