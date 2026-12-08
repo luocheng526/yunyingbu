@@ -27,7 +27,9 @@ test("登录后的业务页铺当前查看者水印，登录页没有", async ()
   assert.match(navSrc, /user\.displayName \|\| user\.username \|\| ""/);
   assert.match(navSrc, /querySelectorAll\("\.xm-watermark"\)/);
   assert.doesNotMatch(navSrc, /username: person\.username/);
-  assert.match(layoutCss, /rgba\(140, 140, 140, 0\.28\)/);
+  assert.match(layoutCss, /\.xm-watermark-sheet span \{[^}]*color: rgba\(140, 140, 140, 0\.16\)/);
+  assert.match(layoutCss, /html\[data-theme="dark"\] \.xm-watermark-sheet span \{\s*color: rgba\(255, 255, 255, 0\.08\)/);
+  assert.match(layoutCss, /html\[data-theme="pink"\] \.xm-watermark-sheet span \{\s*color: rgba\(160, 90, 110, 0\.12\)/);
   assert.doesNotMatch(layoutCss, /rgba\(89, 89, 89, 0\.34\)/);
   assert.match(layoutCss, /\.xm-watermark \{[\s\S]*pointer-events:\s*none/);
   assert.match(layoutCss, /\.xm-watermark \{[\s\S]*user-select:\s*none/);

@@ -1166,13 +1166,13 @@ html[data-theme="dark"] .xm-collapse:hover {
   line-height: 1;
   letter-spacing: 0.04em;
   white-space: nowrap;
-  color: rgba(140, 140, 140, 0.28);
+  color: rgba(140, 140, 140, 0.16);
 }
 
 html[data-theme="dark"] .xm-watermark-sheet span {
-  color: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.08);
 }
 
 html[data-theme="pink"] .xm-watermark-sheet span {
-  color: rgba(160, 90, 110, 0.16);
+  color: rgba(160, 90, 110, 0.12);
 }
