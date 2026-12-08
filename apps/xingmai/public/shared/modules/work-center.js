@@ -96,7 +96,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-list-polish',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-history-progress',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -1159,15 +1159,54 @@
         </form>
       </details>`;
     }
-    function taskExecution(task){
+    function currentTaskEvents(task){
       const events=task.events||[];
       const assignment=events.findLastIndex(event=>event.changes?.assignee&&
         (!event.changes.assignees||!event.changes.assignees.before.some(id=>event.changes.assignees.after.includes(id))));
-      const current=events.slice(assignment+1);
+      return events.slice(assignment+1);
+    }
+    function taskExecution(task){
+      const current=currentTaskEvents(task);
       const progress=current.findLast(event=>event.action==='更新进度');
       const outcome=current.findLast(event=>event.action==='提交检查');
       const show=(label,event)=>event?`<div class="wc-task-execution"><h4>${label}</h4><div class="wc-small">${esc(when(event.at))}</div>${taskEventContent(task,event)}${replyForm(task,event)}</div>`:'';
       return card('执行内容与成果',`<div class="wc-small">执行人 · ${esc(outcome?.actor_name||progress?.actor_name||task.assigneeName)}</div>${progress||outcome?show('最近执行进度',progress)+show('提交成果',outcome):'<p class="wc-muted">暂未记录执行内容或提交成果</p>'}`);
+    }
+    function taskHistoryProgress(task){
+      const events=currentTaskEvents(task);
+      const publishedAt=task.created_at||task.events?.find(event=>event.action==='发布任务')?.at;
+      const executionAt=events.find(event=>['开始执行','更新进度'].includes(event.action))?.at;
+      const submittedAt=task.submitted_at||events.findLast(event=>event.action==='提交检查')?.at;
+      const returnedAt=events.findLast(event=>event.action==='退回修改')?.at;
+      const steps=[{label:'已发布',at:publishedAt,state:'done'}];
+
+      if(task.state==='已取消'){
+        if(executionAt||submittedAt)steps.push({label:'已执行',at:executionAt,state:'done'});
+        if(submittedAt)steps.push({label:'已提交',at:submittedAt,state:'done'});
+        steps.push({label:'已取消',at:task.cancelled_at||events.findLast(event=>event.action==='取消任务')?.at,state:'cancelled'});
+      }else{
+        const completed=task.state==='已完成';
+        const reviewing=task.state==='待验收';
+        const executing=task.state==='进行中';
+        const returned=executing&&(task.returned||task.status==='已退回');
+        const executionDone=reviewing||completed;
+        steps.push(
+          {label:executionDone?'已执行':returned?'退回修改':executing?'进行中':'待开始',
+            at:returned?returnedAt:executing||executionDone?executionAt:'',state:executionDone?'done':'current'},
+          {label:completed?'已提交':reviewing?'待验收':'提交验收',
+            at:executionDone?submittedAt:'',state:completed?'done':reviewing?'current':'pending'},
+          {label:completed?'已完成':'验收完成',
+            at:completed?(task.completed_at||events.findLast(event=>event.action==='检查通过')?.at):'',state:completed?'done':'pending'}
+        );
+      }
+
+      return `<ol class="wc-task-steps" role="list" aria-label="任务流程">${steps.map(({label,at,state},index)=>`
+        <li class="wc-task-step is-${state}"${state==='current'||state==='cancelled'?' aria-current="step"':''}>
+          <span class="wc-task-step-marker" aria-hidden="true">${state==='done'?'✓':state==='cancelled'?'×':index+1}</span>
+          <span class="wc-task-step-text"><span class="wc-task-step-label">${label}</span>
+            ${at?`<span class="wc-task-step-time">${esc(when(at))}</span>`:''}
+          </span>
+        </li>`).join('')}</ol>`;
     }
     function taskHistory(task){
       const labels={due_at:'截止时间',assignee:'负责人',assignees:'负责人',reviewer:'验收人',title:'标题',progress:'进度',team_id:'团队',description:'说明',criteria:'验收要求'};
@@ -1182,7 +1221,7 @@
         const replyContext=quoted?`<div class="wc-task-reply-context"><span class="wc-small">回复 ${esc(quoted.actor_name||name(quoted.actor))} · ${esc(quoted.action)}</span>${quoted.note?`<span class="wc-task-reply-quote">${esc(quoted.note)}</span>`:''}</div>`:'';
         return `<div class="wc-event" data-task-event="${esc(event.id||'')}" tabindex="-1"><div class="wc-small">${esc(when(event.at))} · ${esc(actor)}</div><b>${esc(event.action)}</b>${replyContext}${taskEventContent(task,event)}${changes}${replyForm(task,event)}</div>`;
       });
-      return card('操作历史',`<div class="wc-timeline">${events.join('')}</div>`);
+      return card('操作历史',`${taskHistoryProgress(task)}<div class="wc-timeline">${events.join('')}</div>`);
     }
     async function taskDetail(id,eventId){
       let detail;
