@@ -1,5 +1,5 @@
 const prefix='zhenxuan-mobile-connected:';
-const version=prefix+'46fb0217a1125c3c';
+const version=prefix+'4f97a3b72d320e0c';
 const files=["index.html","manifest.webmanifest","brand.png","preview.css","layout-b.css","home-realtime.mjs","mobile.css","install.mjs","icon-192.png","icon-512.png","icon-maskable.png","apple-touch-icon.png","connected.css","connected.mjs","connected-api.mjs","connected-view.mjs"];
 const index=new URL('index.html',self.registration.scope).href;
 const paths=new Set(files.map(file=>new URL(file,self.registration.scope).href));

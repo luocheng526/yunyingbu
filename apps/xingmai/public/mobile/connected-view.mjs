@@ -18,16 +18,18 @@ export const liveMetrics={deal:['实时总成交金额',cash],spend:['推广总�
 const feeLabels={hot:['费比超标','高于店铺上限'],cold:['费比低','低于店铺下限']};
 export const connection=row=>row.online?'在线':row.offline||row.loginExpired?'掉线':row.partialData?'部分采集':row.pendingCollect?'待采集':'未接入店铺';
 export const scopeRows=(records,scope)=>records.filter(row=>!scope||scope==='shop:'+row.shop||scope==='team:'+row.team);
+const shopAmount=row=>number(typeof row.liveAmount==='string'?row.liveAmount.replaceAll(',',''):row.liveAmount);
 
 export function shopRows(state){
   const live=state.live;
   const shops=scopeRows(state.data.records??[],live.scope).filter(row=>(!live.status||connection(row)===live.status)
-    &&String(row.shop).includes(live.query.trim())&&(!live.fee||feeCategory(row,state.data.goals)===live.fee));
+    &&String(row.shop).includes(live.query.trim())&&(!live.fee||feeCategory(row,state.data.goals)===live.fee))
+    .sort((left,right)=>(shopAmount(right)??0)-(shopAmount(left)??0));
   if(!shops.length)return empty('没有符合条件的店铺。');
   return `<div class="card-list">${shops.map(row=>{
     const category=feeCategory(row,state.data.goals);
     const goal=category?state.data.goals[row.shop]:null;
-    const details=[['deal','成交金额',cash(row.liveAmount)],['spend','推广花费',cash(row.paidAmount)],['fee','实时费比',rate(row.feeRate)]];
+    const details=[['deal','成交金额',cash(shopAmount(row))],['spend','推广花费',cash(row.paidAmount)],['fee','实时费比',rate(row.feeRate)]];
     return `<button type="button" class="live-shop" ${attrs('shop','shop:'+row.shop)}><span class="live-shop-head"><b>${esc(row.shop)}</b>${tag(connection(row),row.online?'up':'warn')}</span>
       <span class="live-shop-data">${details.filter(([key])=>live.columns.has(key)).map(([,name,value])=>`<span><small>${name}</small><b>${esc(value)}</b></span>`).join('')}</span>
       ${goal?`<span class="live-shop-fee ${category}">${feeLabels[category][0]} · 当前 ${esc(rate(row.feeRate))} / ${category==='hot'?'上限 '+esc(goal.hi):'下限 '+esc(goal.lo)}%</span>`:''}</button>`;
