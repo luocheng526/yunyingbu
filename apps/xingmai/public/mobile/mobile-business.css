@@ -88,3 +88,26 @@ html[data-runtime="mobile"] :is(.wc-dialog,.wc-dialog-card,.fb-overlay-card,.xm-
 .mobile-work-summary .work-report-counts button {min-height:46px}
 .mobile-work-summary details {margin-block:12px}
 .mobile-work-summary details summary {cursor:pointer;padding:10px 0;color:var(--accent);font-weight:650}
+.mobile-business[data-route="/me"] {margin-block-start:0}
+.mobile-business[data-route="/me"] .me-page {
+  height:auto!important;max-height:none!important;min-height:0!important;
+  overflow:visible!important;padding:0!important;gap:10px!important;
+}
+.mobile-business[data-route="/me"] .me-page > .xm-ui-page-header {display:none}
+.mobile-business[data-route="/me"] .me-banner {grid-template-columns:minmax(0,1fr)!important;gap:8px}
+.mobile-business[data-route="/me"] .me-banner .me-profile {
+  background:linear-gradient(145deg,#234b86,#132955 73%)!important;border:0!important;color:#fff!important;
+}
+.mobile-business[data-route="/me"] .me-profile :is(h2,.me-meta,.me-meta b,.me-bio) {color:#f3f7ff!important}
+.mobile-business[data-route="/me"] .me-profile .me-meta {font-size:12px;line-height:1.45}
+.mobile-business[data-route="/me"] .me-profile .me-who {min-width:0}
+.mobile-business[data-route="/me"] .me-split {overflow:visible!important;gap:10px!important}
+.mobile-business[data-route="/me"] .me-split > .me-col:nth-child(2) {grid-row:1}
+.mobile-business[data-route="/me"] .me-col {overflow:visible!important}
+.mobile-business[data-route="/me"] .me-kv strong {display:flex;justify-content:flex-end;text-align:right;overflow-wrap:anywhere}
+.mobile-business[data-route="/me"] .me-actions {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.mobile-business[data-route="/me"] #me-tabs [role="tablist"] {scrollbar-width:none}
+.mobile-business[data-route="/me"] #me-tabs [data-me-tab] {min-height:42px}
+.mobile-business[data-route="/me"] #me-tabs [data-me-tab].on {background:#e5efff;color:#1b4d9c}
+.mobile-business[data-route="/me"] .me-dev {gap:6px!important;min-width:0!important}
+.mobile-business[data-route="/me"] .me-note-item {align-items:flex-start}

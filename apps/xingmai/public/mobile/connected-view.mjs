@@ -110,8 +110,18 @@ export function archive(state,allowed){
 export function work(state){
   const data=state.data;
   const reports=data.permissions?.['work.reports']??{};
-  if(reports.see!==true||reports.enter!==true)return '';
-  const date=`<label class="work-report-date">日报日期<input type="date" data-field="work-date" max="${esc(data.today||state.workDate)}" value="${esc(state.workDate)}"></label>`;
+  const tasks=data.taskCenter;
+  const taskAccess=tasks?.permissions?.['work.tasks'];
+  const review=tasks?.permissions?.['work.acceptance'];
+  const count=tasks?.counts;
+  const taskStats=taskAccess?.see&&taskAccess.enter&&count?`<section class="app-section mobile-task-completion">
+    <div class="records-head"><h4>任务完成</h4><span>当日到期 ${esc(count.due)} 项 · ${count.completionRate==null?'—':esc(count.completionRate)+'%'}</span></div>
+    <div class="stats">${[['done','已完成',count.completed],['open','未完成',count.due-count.completed],
+      ...(review?.see&&review.enter?[['review','待验收',count.pending]]:[])].map(([key,label,value])=>
+      `<button class="stat stat-link" type="button" ${attrs('work-task-summary',key)}><span>${label}</span><b>${esc(value)}</b><small>项</small></button>`).join('')}</div>
+    ${review?.see&&review.enter?'<p class="mobile-metric-note">待验收包含其他日期到期的可见任务</p>':''}</section>`:'';
+  const date=`<label class="work-report-date">查看日期<input type="date" data-field="work-date" max="${esc(data.today||state.workDate)}" value="${esc(state.workDate)}"></label>`;
+  if(reports.see!==true||reports.enter!==true)return taskStats?date+taskStats:'';
   const people=data.people??[];
   const hasSharedScope=people.some(person=>String(person.id)!==String(data.me?.id));
   const submitted=person=>['已提交','迟交'].includes(person.reportStatus);
@@ -119,7 +129,7 @@ export function work(state){
   const should=data.counts?.should??people.filter(person=>person.required).length;
   const reported=data.counts?.reported??people.filter(person=>person.required&&submitted(person)).length;
   const missing=data.counts?.missing??should-reported;
-  const summary=hasSharedScope?`<section class="hero work-report-summary"><div class="hero-line"><h4>${state.workDate===data.today?'今日日报':'日报提交情况'}</h4><span>应提交 ${esc(should)} 人</span></div><div class="work-report-counts">
+  const summary=hasSharedScope?`<section class="hero work-report-summary"><div class="hero-line"><h4>${state.workDate===data.today?'今日日报':'日报提交情况'}</h4><span>应提交 ${esc(should)} 人${data.counts?.reportRate==null?'':' · '+esc(data.counts.reportRate)+'%'}</span></div><div class="work-report-counts">
     ${[['submitted','已提交',reported],['missing','未提交',missing]].map(([key,name,count])=>`<button type="button" ${attrs('report-filter',key)} aria-pressed="${state.reportFilter===key}"><span>${name}</span><b>${esc(count)}</b><small>人</small></button>`).join('')}</div></section>`:'';
   const mine=data.currentDaily;
   const own=`<section class="app-section personal-daily"><div class="records-head"><h4>我的日报</h4>${tag(mine?.submittedAt?'已提交':mine?'草稿':'未提交',mine?.submittedAt?'up':'warn')}</div><div class="inline-actions work-actions">
@@ -129,7 +139,7 @@ export function work(state){
     const record=reportRecords.get(String(person.id));
     return {title:person.name,note:person.teamName,value:person.reportStatus,tone:submitted(person)?'up':'warn',action:record?'report':'',id:record?.id};
   }))+'</details>':'';
-  return `<section class="mobile-work-summary">${date+summary+own+reportsList}</section>`;
+  return `<section class="mobile-work-summary">${date+summary+taskStats+own+reportsList}</section>`;
 }
 
 export function hr(data){
@@ -140,7 +150,14 @@ export function hr(data){
     const names=(data.todos??[]).find(item=>item.kind===id)?.names;
     return `<button type="button" class="stat stat-link" ${attrs('attendance',id)}><span>${name}</span><b>${Array.isArray(names)?names.length:'—'}</b><small>人</small></button>`;
   }).join('');
-  return attendance+(attendance?`<div class="stats">${counts}</div>`:section('今日考勤',`<div class="stats">${counts}</div>`));
+  const lunch=data.kpis?.lunch, birthday=data.kpis?.birthday;
+  const lunchNote=lunch?.delta==null?'':lunch.delta===0?'与昨日持平':'较昨日 '+(lunch.delta>0?'+':'')+lunch.delta+' 人';
+  const people=lunch||birthday?`<section class="app-section mobile-hr-people"><h4>人员概况</h4><div class="stats">
+    ${lunch?`<div class="stat"><span>今天午餐人数</span><b>${esc(lunch.value)}</b><small>人</small><span class="mobile-metric-note">${esc(lunchNote)}</span></div>`:''}
+    ${birthday?`<button class="stat stat-link" type="button" ${attrs('hr-birthday')} aria-label="查看本月生日明细"><span>本月生日</span>
+      <b>${esc(birthday.value)}</b><small>人</small><span class="mobile-metric-note">${esc(birthday.next?'最近 '+birthday.next.name+' '+birthday.next.date:'查看明细')}</span></button>`:''}
+  </div></section>`:'';
+  return attendance+(attendance?`<div class="stats">${counts}</div>`:section('今日考勤',`<div class="stats">${counts}</div>`))+people;
 }
 
 export function reportDetail(report){

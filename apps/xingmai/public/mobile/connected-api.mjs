@@ -112,16 +112,26 @@ export async function loadRoute(route,state,signal){
     })]);
     return {...board,goals:goals.goals??{}};
   }
-  if(route==='/work')return request('/api/work/center?'+new URLSearchParams({
-    from:state.workDate,to:state.workDate,view:'reports',detail:'1',
-  }));
+  if(route==='/work'){
+    const rights=state.user?.siteAcl;
+    const canRead=feature=>!rights?.configured||canEnter(rights.modules?.work?.features?.['work.'+feature]);
+    const work=view=>request('/api/work/center?'+new URLSearchParams({
+      from:state.workDate,to:state.workDate,view,...(view==='reports'?{detail:'1'}:{}),
+    }));
+    const [reports,tasks]=await Promise.all([
+      canRead('reports')?work('reports'):null,canRead('tasks')?work('tasks'):null,
+    ]);
+    return reports?{...reports,taskCenter:tasks}:{today:tasks?.today,taskCenter:tasks};
+  }
   if(route==='/hr'){
-    const home=await request('/api/hr/home?range=7');
-    const board=await request('/api/hr/board?date='+encodeURIComponent(today())).catch(error=>{
-      if(error.status===401||signal.aborted)throw error;
-      return {};
-    });
-    return {...home,board:board.saved?board.board:null};
+    const rights=state.user?.siteAcl;
+    const clockAllowed=!rights?.configured||canEnter(rights.modules?.hr?.features?.['hr.clock']);
+    const [home,board]=await Promise.all([request('/api/hr/home?range=30'),clockAllowed?
+      request('/api/hr/board?date='+encodeURIComponent(today())).catch(error=>{
+        if(error.status===401||signal.aborted)throw error;
+        return {};
+      }):{}]);
+    return {...home,board:board.saved?board.board:null,boardTime:board.saved?board.updatedAt:''};
   }
   return request('/api/data/overview/channel?'+new URLSearchParams(state.archive));
 }

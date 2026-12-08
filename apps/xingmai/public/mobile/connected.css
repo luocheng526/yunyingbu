@@ -10,3 +10,10 @@
 .live-plot-value[hidden],.connected-nav[hidden] {display:none}
 [data-runtime=mobile] .subpages {overflow-x:auto;white-space:nowrap;scrollbar-width:none}
 [data-runtime=mobile] .subpages button {flex:none}
+.mobile-task-completion .stats {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:7px}
+.mobile-task-completion .records-head {flex-wrap:wrap;gap:4px 9px}
+.mobile-task-completion .records-head>span,.mobile-metric-note {color:var(--muted);font-size:11px;line-height:1.45}
+.mobile-metric-note {margin:6px 0 0}
+.mobile-hr-people .stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.mobile-hr-people .stats .stat {min-height:77px}
+.mobile-hr-people .stats .mobile-metric-note {display:block;overflow-wrap:anywhere}

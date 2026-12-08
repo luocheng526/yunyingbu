@@ -225,9 +225,10 @@ function nav(){
 }
 
 function shellHeader(){
+  const initial=[...(state.user?.displayName?.trim()||'甄')][0];
   return `<header class="app-header"><div class="header-start">${state.route&&state.route!==firstRoute()?
     button('‹','back','','action-icon','aria-label="返回上一页"'):''}<div class="brand"><img src="./brand.png" alt="">甄选未来</div></div>
-    ${state.phase==='ready'&&allowed('/me')?button('甄','open','/me','action-icon profile-action','aria-label="个人中心"'):''}</header>`;
+    ${state.phase==='ready'&&allowed('/me')?button(initial,'open','/me','action-icon profile-action','aria-label="个人中心"'):''}</header>`;
 }
 
 const message=(text,action,label='重试')=>`<div class="empty-note"><p>${esc(text)}</p>${action?button(label,action):''}</div>`;
@@ -409,9 +410,29 @@ app.addEventListener('click',async event=>{
     if(report)showPanel('report','日报详情',reportDetail(report));
     return;
   }
+  if(action==='work-task-summary'){
+    const data=state.data.taskCenter;
+    const review=data?.permissions?.['work.acceptance'];
+    if(!data||!['done','open','review'].includes(value)||(value==='review'&&!(review?.see&&review.enter)))return;
+    const shanghaiDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+    const dayOf=date=>String(date??'').endsWith('Z')?shanghaiDay.format(new Date(date)):String(date??'').slice(0,10);
+    const done=task=>task.status==='已完成'&&dayOf(task.completed_at)<=state.workDate;
+    const eligible=(data.tasks??[]).filter(task=>task.status!=='已取消'&&(value==='review'?task.status==='待检查':
+      dayOf(task.due_at)===state.workDate&&(value==='done'?done(task):!done(task))));
+    const titles={done:'已完成任务',open:'未完成任务',review:'待验收任务'};
+    const details=rows(eligible.map(task=>({title:task.title,note:[task.assigneeName,task.due_at?.slice(0,16).replace('T',' ')].filter(Boolean).join(' · '),
+      value:task.status==='已完成'&&!done(task)?'后续完成':task.state||task.status})));
+    showPanel('task-summary',titles[value],details);
+    return;
+  }
   if(action==='attendance'){
     const item=(state.data.todos??[]).find(item=>item.kind===value);
     if(item)showPanel('attendance',item.title,rows((item.names??[]).map(name=>({title:name}))));
+    return;
+  }
+  if(action==='hr-birthday'){
+    showPanel('birthday','本月生日明细',rows((state.data.kpis?.birthday?.rows??[]).map(person=>
+      ({title:person.name,note:person.department,value:person.date}))));
     return;
   }
   render();
@@ -442,7 +463,10 @@ app.addEventListener('change',event=>{
     app.querySelector('[data-live-stores]').innerHTML=shopRows(state);
   }
   if(input.dataset.field==='work-date'&&input.value&&input.validity.valid){
-    navigate('/work',{query:new URLSearchParams({tab:'reports',date:input.value}),replace:true});
+    const query=readLocation().query;
+    query.set('date',input.value);
+    query.delete('compose');
+    navigate('/work',{query,replace:true});
   }
 });
 
