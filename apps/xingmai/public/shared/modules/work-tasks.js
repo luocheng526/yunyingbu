@@ -257,6 +257,11 @@
     function allEntries() { return editors.reduce(function (all, editor) { return all.concat(editor._wtImages || []); }, []); }
     function pendingFiles() { return editors.flatMap(function (editor) { return editor._wtPendingFiles || []; }); }
     form._wtInlineFiles = function () { return allEntries().map(function (entry) { return entry.file; }); };
+    if (daily) form._wtDailyHasImages = function () {
+      return editors.some(function (editor) {
+        return editor._wtImages?.length || editor._wtReading || editor._wtLoading || editor._wtLoadError;
+      });
+    };
     function draw(editor, newEntries) {
       var box = editor.closest('.wt-rich-field').querySelector('[data-rich-images]');
       if (!newEntries) box.replaceChildren();
@@ -788,5 +793,5 @@
   }
 
   window.XmWorkTasks = { mount: mount };
-  window.XmWorkRich = { version: "daily-image-uploads", entryVersion: "work-open-recovery", editor: richEditor, bind: bindRichEditors, style: ensureStyle, upgrade: upgradeEditors, preview: zoomImage };
+  window.XmWorkRich = { version: "daily-image-uploads", entryVersion: "work-daily-draft-history", editor: richEditor, bind: bindRichEditors, style: ensureStyle, upgrade: upgradeEditors, preview: zoomImage };
 })();

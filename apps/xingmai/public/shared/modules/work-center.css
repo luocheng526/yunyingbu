@@ -1316,6 +1316,11 @@ html[data-theme=dark] .wc:is(.wc-overview-page,.wc-work-page) { --wc-dash-canvas
   background:var(--wc-dash-surface,var(--xm-ui-surface,#fff));
 }
 .wc-daily-footer [data-form-error]:empty { display:none; }
+.wc-dialog.wc-daily-close { width: min(440px, calc(100vw - 32px)); }
+.wc-daily-close .wc-actions { margin-top: 18px; justify-content: flex-end; }
+.wc-draft-saves > summary .wc-small { margin-inline-start: 6px; }
+.wc-draft-saves ol { margin: 0 0 10px; padding-inline-start: 24px; }
+.wc-draft-saves li { padding-block: 3px; }
 .wc .wc-daily-submit { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px; }
 .wc .wc-daily-submit .wc-actions { margin:0 0 0 auto; }
 .wc .wc-daily-submit .wc-btn { min-height:36px; padding-inline:14px; border-radius:8px; font-weight:650; }

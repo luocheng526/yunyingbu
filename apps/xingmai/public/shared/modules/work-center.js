@@ -96,7 +96,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-history-progress',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-daily-draft-history',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -217,8 +217,40 @@
       form._wtSetImages(editor.dataset.richEditor,images,async i=>{if(!i.fileId)return imageUrl(i,item.id,task);const f=await api('tasks/file?id='+encodeURIComponent(i.fileId));return 'data:'+f.mime+';base64,'+f.data;});
     });}
     function closeDialog(){if(legacyCleanup){legacyCleanup();legacyCleanup=null;}if(dialog){dialog.close();dialog.remove();dialog=null;}}
+    function confirmDailyClose(view,form){
+      if(form._dailySaving||view.querySelector('.wc-daily-close[open]'))return true;
+      const hasNotes=[...form.querySelectorAll('[data-label]')].some(field=>field.value.trim());
+      if(!hasNotes&&!form._wtDailyHasImages?.()&&!form._shopDiary?.hasContent())return false;
+
+      const draft=form.querySelector('button[value="draft"]');
+      const submit=form.querySelector('button[value="submit"]');
+      const prompt=document.createElement('dialog');
+      prompt.className='wc-dialog wc-daily-close';
+      prompt.setAttribute('closedby','none');
+      prompt.setAttribute('aria-labelledby','wc-daily-close-title');
+      prompt.innerHTML=`<div class="wc-dialog-body"><div class="wc">
+        <h2 id="wc-daily-close-title">关闭前保存日报</h2>
+        <div class="wc-actions">
+          <button type="button" class="wc-btn" data-daily-close-choice="continue" autofocus>继续填写</button>
+          ${draft?'<button type="button" class="wc-btn" data-daily-close-choice="draft">保存草稿</button>':''}
+          <button type="button" class="wc-btn primary" data-daily-close-choice="submit">${esc(submit.textContent)}</button>
+        </div>
+      </div></div>`;
+      prompt.addEventListener('close',()=>prompt.remove(),{once:true});
+      prompt.addEventListener('click',event=>{
+        const choice=event.target.closest('[data-daily-close-choice]')?.dataset.dailyCloseChoice;
+        if(!choice)return;
+        prompt.close();
+        if(choice!=='continue')form.requestSubmit(choice==='draft'?draft:submit);
+      });
+      view.appendChild(prompt);
+      prompt.showModal();
+      return true;
+    }
     function dismissDialog(){
       const view=dialog;
+      const daily=view?.querySelector('form[data-form="daily"]');
+      if(daily&&confirmDailyClose(view,daily))return;
       if(!view?.classList.contains('wc-mgmt-dialog')||legacyCleanup||matchMedia('(prefers-reduced-motion: reduce)').matches){closeDialog();return;}
       dialog=null;
       view.close();
@@ -253,9 +285,10 @@
       root.appendChild(view);
       applyPermissions();
       view.addEventListener('cancel',event=>{
+        if(event.target!==view)return;
         event.preventDefault();
         if(dialog===view)dismissDialog();
-      },{once:true});
+      });
       view.addEventListener('click',event=>{if(event.target===view&&dialog===view)dismissDialog();});
       view.showModal();
       view.querySelectorAll('form').forEach(form=>window.XmWorkRich.upgrade(form));
@@ -573,6 +606,20 @@
     function editDailyButton(daily){
       return btn('修改日报','editDaily','primary',`data-id="${esc(daily.date)}"`);
     }
+    function draftSaves(daily){
+      if(!daily)return [];
+      return [...(daily.history||[]),daily].filter(version=>!version.submittedAt&&(version.updatedAt||version.createdAt)).reverse();
+    }
+    function draftSaveHistory(daily){
+      const saves=draftSaves(daily);
+      if(!saves.length)return '';
+      const last=saves[0].updatedAt||saves[0].createdAt;
+      return `<details class="wc-draft-saves"><summary>草稿保存记录（${saves.length}） <span class="wc-small">最近 ${esc(when(last))}</span></summary>
+        <ol>${saves.map(version=>{
+          const savedAt=version.updatedAt||version.createdAt;
+          return `<li><time datetime="${esc(savedAt)}">${esc(when(savedAt))}</time>${version.revision?` <span class="wc-small">版本 ${esc(version.revision)}</span>`:''}</li>`;
+        }).join('')}</ol></details>`;
+    }
     function assistantDaily(){
       const daily=data.currentDaily;
       const person=data.people.find(p=>p.id===data.me.id);
@@ -585,12 +632,13 @@
         action=btn('查看日报','daily','',`data-id="${esc(daily.id)}"`)+(canEditDaily(daily)?editDailyButton(daily):'');
       }else if(daily||required){
         label=daily?'有草稿':'待提交';tone='orange';
-        detail=required&&data.settings.deadline?'截止 '+data.settings.deadline:'请填写所选日期的日报';
+        const savedAt=daily?.updatedAt||daily?.createdAt;
+        detail=savedAt?'草稿保存于 '+when(savedAt):required&&data.settings.deadline?'截止 '+data.settings.deadline:'请填写所选日期的日报';
         action=btn(daily?'继续填写':'写日报','writeDaily','primary');
       }
       return `<section class="wc-assistant-daily" aria-label="我的日报">
         ${overviewIcon('daily')}<div><h2>我的日报</h2><small>${esc(data.to)} · ${esc(detail)}</small></div>
-        ${badge(label,tone)}<div class="wc-actions">${action}</div>
+        ${badge(label,tone)}<div class="wc-actions">${action}${link('历史日报','dailyHistory',data.me.id)}</div>
       </section>`;
     }
     function assistantRecords(){
@@ -777,11 +825,11 @@
         return assistantDaily()+summary+compactCard('个人汇报明细',rows+legacy,navigation,'wc-work-sheet');
       }
       const current=data.currentDaily,c=data.counts;
-      const state=current?.submittedAt?'已提交':'未提交';
+      const state=current?.submittedAt?'已提交':current?'草稿':'未提交';
       const personal=compactCard('我的日报',`
         <div class="wc-report-facts"><span>工作日期 <b>${esc(filters.to)}</b></span><span>关联任务 <b>${data.draft.tasks.length} 项</b></span><span>自主工作 <b>${data.draft.work.length} 项</b></span></div>
         <p class="wc-small">经理和主管日报包含管理范围日结；提交时保存当时的任务快照，修改保留版本。</p>
-        <div class="wc-actions">${canEditDaily(current)?editDailyButton(current)+btn('查看日报','daily','',`data-id="${esc(current.id)}"`):btn('填写日报','writeDaily','primary')}${btn('登记自主工作','newWork')}</div>`,
+        <div class="wc-actions">${canEditDaily(current)?editDailyButton(current)+btn('查看日报','daily','',`data-id="${esc(current.id)}"`):btn(current&&!current.submittedAt?'继续填写':'填写日报','writeDaily','primary')}${btn('登记自主工作','newWork')}${link('历史日报','dailyHistory',data.me.id)}</div>`,
         status(state),'wc-work-sheet wc-report-self');
       const submission=compactCard('日报提交进度',`
         <div class="wc-report-totals">${[['应交',c.should],['已交',c.reported],['未交',c.missing]].map(([label,count])=>
@@ -1021,7 +1069,7 @@
         <div class="wc-work-content">${body}</div>
       </div>`;
       const markup=`<main class="wc ${tab==='overview'?'wc-overview-page':'wc-work-page'}"><div data-wc-body>${pageBody}</div><footer class="wc-foot"><span>北京时间 · 数据来自组织、任务及工作记录</span>${tab==='overview'?'':btn('刷新数据','refresh')}</footer></main>`;
-      if(keepDialog&&dialog?.open){
+      if(dialog?.open&&(keepDialog||dialog.querySelector('form[data-form="daily"]'))){
         const page=document.createElement('template');
         page.innerHTML=markup;
         root.querySelector('main').replaceWith(page.content);
@@ -1339,6 +1387,7 @@
       const submitLabel = editing?'保存修改':['经理','主管'].includes(data.me.role)?'提交日报与管理日结':'提交日报';
       loading.querySelector('.wc-dialog-body .wc').innerHTML=`
         <div class="wc-note">已自动关联 ${formData.draft.tasks.length} 项任务、${formData.draft.work.length} 项自主工作。${editing?'保存修改后会保留原版本。':'提交时保存快照；任务状态需在任务中更新。'}</div>
+        ${draftSaveHistory(previous)}
         <details><summary>查看自动关联任务</summary>${tasks}</details>
         ${teamSnapshot(formData.draft.team)}
         <form data-form="daily" data-date="${esc(date)}" data-revision="${revision}"${editing?' data-editing':''} class="wc-form${hasShops?' wc-daily-combined':''}">
@@ -1347,7 +1396,7 @@
           ${fields.length?'<p class="wc-small wc-field full">图片可粘贴或拖入，保存时上传原图。每份日报最多 20 张。</p>':''}
           <div class="wc-field full wc-daily-footer">
             <div class="wc-small" data-daily-upload-progress role="status"></div>
-            <div data-form-error role="alert"></div>
+            <div data-form-error role="alert" tabindex="-1"></div>
             <div class="wc-daily-submit">
               ${hasShops?`<span class="wc-muted">${previous?.submittedAt?'已提交':previous?'草稿':'未提交'}</span>`:''}
               <div class="wc-actions">
@@ -1358,6 +1407,16 @@
           </div>
         </form>`;
       const form = dialog.querySelector('form');
+      loading.setAttribute('closedby','none');
+      loading.addEventListener('keydown',event=>{
+        if(event.key!=='Escape'||event.defaultPrevented)return;
+        const top=event.target.closest('dialog');
+        if(top!==loading&&!top?.classList.contains('wc-daily-close'))return;
+        event.preventDefault();
+        if(event.repeat)return;
+        if(top===loading)dismissDialog();
+        else top.close();
+      });
       window.XmWorkRich.upgrade(form);
       applyPermissions();
       if (hasShops) {
@@ -1372,6 +1431,46 @@
       form.addEventListener('input',()=>{
         drafts[date] = {revision,notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]))};
       });
+    }
+    async function saveDailyForm(form,submitter){
+      if(form._dailySaving)return;
+      form._dailySaving=true;
+      const submit=submitter?.value==='submit';
+      const error=form.querySelector('[data-form-error]');
+      const progress=form.querySelector('[data-daily-upload-progress]');
+      const buttons=[...form.querySelectorAll('.wc-daily-footer button[type="submit"]:enabled')];
+      const fields=[...form.children].filter(field=>!field.inert&&!field.classList.contains('wc-daily-footer'));
+      buttons.forEach(button=>button.disabled=true);
+      fields.forEach(field=>field.inert=true);
+      error.innerHTML='';
+      progress.textContent=submit?'正在提交日报…':'正在保存草稿…';
+      try{
+        const date=form.dataset.date;
+        const body={date,revision:Number(form.dataset.revision),submit,
+          notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(field=>[field.dataset.label,field.value]))};
+        if(form._shopDiary)body.shopDiary=form._shopDiary.collect();
+        if(form._wtDailyComposerPayload){
+          body.composerImages=await form._wtDailyComposerPayload((current,total)=>{
+            progress.textContent=`正在上传图片 ${current}/${total}…`;
+          });
+          if(!form.isConnected||!form.closest('dialog')?.open)return;
+        }
+        progress.textContent=submit?'正在提交日报…':'正在保存草稿…';
+        await api('center/daily',body);
+        if(!dialog?.contains(form))return;
+        delete drafts[date];
+        closeDialog();
+        notify(form.hasAttribute('data-editing')?'日报修改已保存':submit?'日报已提交':'草稿已保存');
+        await reload();
+      }catch(err){
+        error.innerHTML=`<div class="wc-error">${esc(err.message)}</div>`;
+        error.focus();
+      }finally{
+        form._dailySaving=false;
+        progress.textContent='';
+        buttons.forEach(button=>button.disabled=false);
+        fields.forEach(field=>field.inert=false);
+      }
     }
     function dailyDetail(id, historySearch) {
       const daily=historySearch?dialog?._dailyHistoryRows?.find(row=>row.id===id):
@@ -1395,7 +1494,7 @@
       const shops=(shopOnly||daily.submittedAt)&&can('reports')?'<section data-daily-shops aria-live="polite">正在读取店铺日报…</section>':'';
       const history=(daily.history||[]).slice().reverse();
       const historyLink=can('reports')?`<div class="wc-actions wc-daily-detail-nav">${link(historySearch?'返回历史日报':'查看历史日报','dailyHistory',daily.personId)}${canEditDaily(daily)?editDailyButton(daily):''}</div>`:'';
-      modal('工作日报',report(daily,shops,historyLink)+(history.length?`<details><summary>当天修改版本（${history.length}）</summary>${history.map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));
+      modal('工作日报',report(daily,shops,historyLink)+draftSaveHistory(daily)+(history.length?`<details><summary>当天修改版本（${history.length}）</summary>${history.map(v=>`<div class="wc-version">${report(v)}</div>`).join('')}</details>`:''));
       dialog.classList.add('wc-daily-detail');
       dialog.setAttribute('aria-label','工作日报');
       dialog._dailyHistoryRange=historySearch;
@@ -1466,15 +1565,17 @@
             selectPerson.innerHTML=opts(people,selected,'请选择人员');
             selectPerson.disabled=false;
           }
-          const rows=history.dailies.filter(r=>selected&&String(r.personId)===selected&&r.submittedAt)
+          const rows=history.dailies.filter(r=>selected&&String(r.personId)===selected&&(r.submittedAt||selected===String(data.me.id)))
             .sort((a,b)=>b.date.localeCompare(a.date));
           view._dailyHistoryRows=rows;
           view._dailyHistoryRange={person:selected,from:dateFrom,to:dateTo};
           if(!selected)result.innerHTML='<p class="wc-muted">选择人员和日期后查询。</p>';
-          else if(!rows.length)result.innerHTML=empty('所选日期内暂无已提交日报');
-          else result.innerHTML=table(['工作日期','状态','操作'],rows.map(row=>[
-            esc(row.date),status(row.late?'迟交':'已提交'),link('查看日报','dailyHistoryView',row.id)
-          ]));
+          else if(!rows.length)result.innerHTML=empty('所选日期内暂无日报');
+          else result.innerHTML=table(['工作日期','状态','最近保存草稿','操作'],rows.map(row=>{
+            const [latest]=draftSaves(row);
+            return [esc(row.date),status(row.submittedAt?(row.late?'迟交':'已提交'):'草稿'),
+              esc(when(latest?.updatedAt||latest?.createdAt)),link('查看日报','dailyHistoryView',row.id)];
+          }));
         } catch(error) {
           if(view.isConnected&&view.open&&id===requestId) {
             result.innerHTML=`<p class="wc-error" role="alert">${esc(error.message)}</p>`;
@@ -1793,7 +1894,7 @@
         return;
       }
       if(!e.target.matches('[data-quick-range]')||!e.target.value)return;const end=data.today,value=e.target.value;let from=end,to=end;if(value==='yesterday')from=to=daysBefore(end,1);if(value==='30days')from=new Date(Date.parse(end)-29*86400000).toISOString().slice(0,10);if(value==='month')from=end.slice(0,8)+'01';if(value==='lastmonth'){to=new Date(Date.parse(end.slice(0,8)+'01')-86400000).toISOString().slice(0,10);from=to.slice(0,8)+'01';}filters.from=from;filters.to=to;page=1;await reload();},{signal:abort.signal});
-    root.addEventListener('submit',async e=>{const form=e.target.closest('[data-form]');if(!form)return;e.preventDefault();const kind=form.dataset.form,fd=new FormData(form),values=Object.fromEntries(fd),submitter=e.submitter;if(kind==='filter'){for(const key of Object.keys(filters))if(fd.has(key))filters[key]=values[key];if(tab==='overview'){filters.to=filters.from;overviewFollow='all';}page=1;await reload();return;}if(kind==='search'){search=values.search;page=1;paint();return;}const buttons=[...form.querySelectorAll('button[type=submit]')];if(kind==='reportTemplates'){const picker=root.querySelector('[name=diarySettingsTeam]');if(picker)buttons.push(picker);}buttons.forEach(b=>b.disabled=true);const error=form.querySelector('[data-form-error]');if(error)error.innerHTML='';try{
+    root.addEventListener('submit',async e=>{const form=e.target.closest('[data-form]');if(!form)return;e.preventDefault();const kind=form.dataset.form,fd=new FormData(form),values=Object.fromEntries(fd),submitter=e.submitter;if(kind==='daily'){await saveDailyForm(form,submitter);return;}if(kind==='filter'){for(const key of Object.keys(filters))if(fd.has(key))filters[key]=values[key];if(tab==='overview'){filters.to=filters.from;overviewFollow='all';}page=1;await reload();return;}if(kind==='search'){search=values.search;page=1;paint();return;}const buttons=[...form.querySelectorAll('button[type=submit]')];if(kind==='reportTemplates'){const picker=root.querySelector('[name=diarySettingsTeam]');if(picker)buttons.push(picker);}buttons.forEach(b=>b.disabled=true);const error=form.querySelector('[data-form-error]');if(error)error.innerHTML='';try{
       if(form._taskAssignees&&!form._taskAssignees().length){
         form.querySelector('.wc-people-picker>summary').focus();
         throw new Error('请至少选择一位负责人');
@@ -1802,19 +1903,8 @@
         path='tasks/action';
         body={id:form.dataset.id,action:'reply',revision:Number(form.dataset.revision),note:values.note,replyTo:form.dataset.replyTo};
       }
-      if(kind==='taskAction'&&form.dataset.kind==='edit')body.assignees=form._taskAssignees();if(kind==='daily'){path='center/daily';body={date:form.dataset.date,revision:Number(form.dataset.revision),submit:submitter?.value==='submit',notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(el=>[el.dataset.label,el.value]))};if(form._shopDiary)body.shopDiary=form._shopDiary.collect();}if(kind==='work'){path='center/work';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(kind==='issue'){path='center/issue';body={...values,taskId:form.dataset.task,escalated:values.escalated==='true'};}if(kind==='resolveIssue'){path='center/issue';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(['policy','reportTemplates','reminders'].includes(kind)){path='center/settings';method='PUT';body={revision:data.settings.revision||0};if(kind==='reminders')Object.assign(body,{taskReminders:values.taskReminders==='true',dailyReminders:values.dailyReminders==='true',dueSoonMinutes:Number(values.dueSoonMinutes),repeatReminderAt:values.repeatReminderAt,reason:'调整自动钉钉提醒'});if(kind==='policy')Object.assign(body,{deadline:values.deadline,reviewHours:Number(values.reviewHours),staleHours:Number(values.staleHours),allowLate:values.allowLate==='true',reportRoles:fd.getAll('reportRoles'),weekdays:fd.getAll('weekdays').map(Number),restDays:values.restDays.split(/[,，\s]+/).filter(Boolean)});if(kind==='reportTemplates'){body.revision=Number(form.dataset.templateRevision);body.sourceScope=form.dataset.templateSource;body.diaryTeamId=form.dataset.diaryTeamId;body.reportFields=Object.fromEntries(Object.entries(values).map(([k,v])=>[k.replace('fields_',''),v.split('\n').map(s=>s.trim()).filter(Boolean)]));}}
-      if(kind==='daily'&&form._wtDailyComposerPayload){
-        const progress=form.querySelector('[data-daily-upload-progress]');
-        const inputs=form.querySelectorAll('textarea:not([readonly])');
-        inputs.forEach(input=>input.readOnly=true);
-        try{
-          body.composerImages=await form._wtDailyComposerPayload((current,total)=>{progress.textContent=`正在上传图片 ${current}/${total}…`;});
-          if(!form.isConnected||!form.closest('dialog')?.open)return;
-        }finally{
-          progress.textContent='';
-          inputs.forEach(input=>input.readOnly=false);
-        }
-      }else if(form._wtComposerPayload&&kind!=='publish'&&kind!=='taskReply')body.composerImages=form._wtComposerPayload();
+      if(kind==='taskAction'&&form.dataset.kind==='edit')body.assignees=form._taskAssignees();if(kind==='work'){path='center/work';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(kind==='issue'){path='center/issue';body={...values,taskId:form.dataset.task,escalated:values.escalated==='true'};}if(kind==='resolveIssue'){path='center/issue';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(['policy','reportTemplates','reminders'].includes(kind)){path='center/settings';method='PUT';body={revision:data.settings.revision||0};if(kind==='reminders')Object.assign(body,{taskReminders:values.taskReminders==='true',dailyReminders:values.dailyReminders==='true',dueSoonMinutes:Number(values.dueSoonMinutes),repeatReminderAt:values.repeatReminderAt,reason:'调整自动钉钉提醒'});if(kind==='policy')Object.assign(body,{deadline:values.deadline,reviewHours:Number(values.reviewHours),staleHours:Number(values.staleHours),allowLate:values.allowLate==='true',reportRoles:fd.getAll('reportRoles'),weekdays:fd.getAll('weekdays').map(Number),restDays:values.restDays.split(/[,，\s]+/).filter(Boolean)});if(kind==='reportTemplates'){body.revision=Number(form.dataset.templateRevision);body.sourceScope=form.dataset.templateSource;body.diaryTeamId=form.dataset.diaryTeamId;body.reportFields=Object.fromEntries(Object.entries(values).map(([k,v])=>[k.replace('fields_',''),v.split('\n').map(s=>s.trim()).filter(Boolean)]));}}
+      if(form._wtComposerPayload&&kind!=='publish'&&kind!=='taskReply')body.composerImages=form._wtComposerPayload();
       if(form._files){const rich=kind==='publish'&&form._wtRichPayload?form._wtRichPayload():null;if(rich)Object.assign(body,rich.fields);const files=await Promise.all((rich?rich.files:form._files()).map(f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({name:f.name,mime:f.type||'application/octet-stream',data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(new Error('附件读取失败'));reader.readAsDataURL(f);})));body.files=files;}
       const result=await api(path,body,method);
       if(kind==='taskReply'){
@@ -1822,7 +1912,7 @@
         await taskDetail(body.id,result.task?.events.at(-1)?.id);
         return;
       }
-      if(kind==='daily')delete drafts[body.date];closeDialog();notify(form.hasAttribute('data-editing')?'日报修改已保存':'已保存');await reload();
+      closeDialog();notify('已保存');await reload();
     }catch(err){if(error)error.innerHTML=`<div class="wc-error">${esc(err.message)}</div>`;else notify(err.message,true);}finally{buttons.forEach(b=>b.disabled=false);}}, {signal:abort.signal});
     reload();
     const badgeTimer=setInterval(refreshTabBadges,30000);

@@ -424,6 +424,17 @@
   return state.diaryDraft[state.diaryShop] || null;
  }
 
+ function diaryDraftHasContent(row) {
+  const hasText = value => typeof value === "string" && Boolean(value.trim());
+  return hasText(row.notes) || row.extra?.some(hasText) ||
+   Object.values(row.proofs || {}).some(images => images?.length) ||
+   Object.entries(row.items || {}).some(([id, item]) =>
+    Number(item.count) > 0 || [item.detail, item.sku, item.spus].some(hasText) || item.actions?.some(hasText) ||
+    item.images?.length || item.products?.some(product =>
+     hasText(product.sku) || product.extraProofs?.some(proof => hasText(proof.title) || proof.image) ||
+     Object.keys(productImageLabels[id] || {}).some(kind => product[kind])));
+ }
+
  function diaryIcon() {
   return '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4h12v12H4z"/></svg>';
  }
@@ -3320,6 +3331,11 @@
    bind(root);
    paint(root);
    return {
+    hasContent: function () {
+     if (Number(root.dataset.diaryUploads)) return true;
+     readDiarySheet(root);
+     return state.diaryOpen.some(id => diaryDraftHasContent(state.diaryDraft[id]));
+    },
     collect: function () {
      if (Number(root.dataset.diaryUploads)) throw new Error("请等店铺截图上传完成后再提交");
      readDiarySheet(root);
@@ -3400,7 +3416,7 @@
   mount: function (root) {
    let stopped = false;
    let cleanup;
-   const cssPath = '/shared/modules/work-center.css?v=work-task-history-progress';
+   const cssPath = '/shared/modules/work-center.css?v=work-daily-draft-history';
    let css = document.getElementById('work-center-css');
    if (!css) {
     css = document.createElement('link');
@@ -3415,11 +3431,11 @@
     root.innerHTML = '<div style="padding:32px" role="status">正在打开工作中心…</div>';
     try {
      await Promise.all([
-      loadWorkScript('/shared/modules/work-center.js?v=work-task-history-progress', function () {
-       return window.XmWorkCenter?.entryVersion === 'work-task-history-progress' && typeof window.XmWorkCenter.mount === 'function';
+      loadWorkScript('/shared/modules/work-center.js?v=work-daily-draft-history', function () {
+       return window.XmWorkCenter?.entryVersion === 'work-daily-draft-history' && typeof window.XmWorkCenter.mount === 'function';
       }, retry),
-      loadWorkScript('/shared/modules/work-tasks.js?v=work-open-recovery', function () {
-       return window.XmWorkRich?.entryVersion === 'work-open-recovery' && typeof window.XmWorkRich.style === 'function';
+      loadWorkScript('/shared/modules/work-tasks.js?v=work-daily-draft-history', function () {
+       return window.XmWorkRich?.entryVersion === 'work-daily-draft-history' && typeof window.XmWorkRich.style === 'function';
       }, retry)
      ]);
      if (stopped || !root.isConnected) return;

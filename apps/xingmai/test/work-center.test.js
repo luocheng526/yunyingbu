@@ -898,6 +898,21 @@ test('daily snapshot is server generated, versioned and independent from live ta
   const revised=await saveDaily(users.assistant,{date:today(),submit:true,revision:r.revision,notes:{计划:'新计划'}});assert.equal(revised.history.length,1);assert.equal(revised.snapshot.tasks[0].status,'待验收');
   await assert.rejects(()=>saveDaily(users.assistant,{date:today(),submit:false,revision:revised.revision}),/已正式提交/);
 });
+test('each successful draft save keeps its own timestamp after submission', async () => {
+  const date = today();
+  const notes = { '明日计划': '复盘' };
+  const first = await saveDaily(users.assistant, { date, notes, revision: 0 });
+  const second = await saveDaily(users.assistant, { date, notes, revision: first.revision });
+  await assert.rejects(() => saveDaily(users.assistant, { date, notes, revision: first.revision }), { statusCode: 409 });
+  await saveDaily(users.assistant, { date, notes, revision: second.revision, submit: true });
+  const { currentDaily } = await centerData(users.assistant, { date, view: 'reports' });
+  assert.deepEqual(currentDaily.history.map(row => [row.revision, row.updatedAt, row.submittedAt]), [
+    [first.revision, first.updatedAt, null],
+    [second.revision, second.updatedAt, null]
+  ]);
+  assert.ok(currentDaily.history.every(row => Number.isFinite(Date.parse(row.updatedAt))));
+  assert.ok(currentDaily.submittedAt);
+});
 test('daily late flag, role requirements and day off use separate task status',async()=>{
   const previous=new Date(Date.parse(today())-86400000).toISOString().slice(0,10);
   const r=await saveDaily(users.assistant,{date:previous,submit:true,revision:0,notes:{}});assert.equal(r.late,true);
