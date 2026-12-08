@@ -710,6 +710,15 @@ function serveMobileApp(req, res) {
 }
 
 const mobileEntryPaths = new Set(["/", "/index.html", "/home", "/home.html"]);
+const mobileDeepLinks = new Map([
+  ["/data", "/data/overview"],
+  ["/data/overview", "/data/overview"],
+  ["/data/shops", "/data/shops"],
+  ["/data/goods", "/data/goods"],
+  ["/work", "/work"],
+  ["/hr", "/hr"],
+  ["/me", "/me"],
+]);
 
 function redirectMobileBrowser(req, res) {
   if (!isReadMethod(req)) return false;
@@ -721,7 +730,8 @@ function redirectMobileBrowser(req, res) {
     res.set("Cache-Control", "private, no-store").redirect(302, "/mobile/index.html");
     return true;
   }
-  if (!mobileEntryPaths.has(pathname)) return false;
+  const mobilePage = mobileDeepLinks.get(pathname);
+  if (!mobilePage && !mobileEntryPaths.has(pathname)) return false;
 
   res.vary("User-Agent").vary("Sec-CH-UA-Mobile");
   const userAgent = req.get("User-Agent") || "";
@@ -730,6 +740,13 @@ function redirectMobileBrowser(req, res) {
     (mobileHint === "?1" ||
       (mobileHint !== "?0" && /\b(?:Android|iPhone|iPod|HarmonyOS|OpenHarmony|Windows Phone|Mobile)\b/i.test(userAgent)));
   if (!isMobile) return false;
+
+  if (mobilePage) {
+    const query = new URL(req.originalUrl || req.url, "http://localhost").searchParams;
+    query.set("page", mobilePage);
+    res.set("Cache-Control", "private, no-store").redirect(302, "/mobile/index.html?" + query.toString());
+    return true;
+  }
 
   const target = currentUser(req) ? "/mobile/index.html" : "/login?mobile=1";
   res.set("Cache-Control", "private, no-store").redirect(302, target);

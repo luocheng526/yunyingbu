@@ -17,3 +17,9 @@ html[data-runtime=mobile] {background:#f2f5fb}
 .mobile-demo-label {margin-inline-start:1px;padding:2px 5px;background:var(--soft);color:var(--accent);font-size:10px;border-radius:4px;font-weight:650;white-space:nowrap}
 .mobile-role {display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:13px;font-size:14px;font-weight:650;color:var(--ink)}
 .mobile-role select {min-height:44px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink);padding:6px 9px}
+.mobile-update-ready{
+  position:fixed;z-index:50;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 72px);
+  transform:translateX(-50%);min-height:44px;padding:8px 17px;border:1px solid #fff4;
+  border-radius:10px;background:#174eb7;color:#fff;font:inherit;font-size:13px;font-weight:650;
+  box-shadow:0 3px 14px #172a553d;white-space:nowrap;
+}
