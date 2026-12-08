@@ -1,6 +1,7 @@
 import {api,archiveFloor,cash,feeCategory,homeSnapshot,loadArchiveHistory,loadRoute,session,shiftDay,today,validArchive} from './connected-api.mjs';
 import {archive,archiveDates,archiveDetail,archiveList,attrs,button,connection,esc,home,hr,liveChart,profitTrend,reportDetail,rows,scopeRows,shopRows,work} from './connected-view.mjs';
 import {chartGeometry,drawLiveLines} from './home-realtime.mjs';
+import {mountPhoneProfile} from './connected-profile.js';
 import {bindBusinessNavigation,mountBusiness} from './mobile-business.js';
 
 const app=document.querySelector('#app');
@@ -136,7 +137,7 @@ function navigate(route,{replace=false,query=new URLSearchParams(),hash=''}={}){
   state.query=url.searchParams;
   url.hash=hash;
   state.businessKey=next+'?'+url.searchParams.toString()+hash;
-  if(url.href!==location.href)history[replace?'replaceState':'pushState'](null,'',url);
+  if(url.href!==location.href)history[replace?'replaceState':'pushState']({fromMobile:!replace||history.state?.fromMobile===true},'',url);
   void reload();
 }
 const restoreRoute=()=>{const {route,query,hash}=readLocation();navigate(route,{replace:true,query,hash});};
@@ -268,10 +269,16 @@ function nav(){
 }
 
 function shellHeader(){
+  if(state.route==='/me'){
+    return `<header class="app-header mobile-profile-header">${button('返回','back','','outline','aria-label="返回上一页"')}<h1>个人中心</h1></header>`;
+  }
   const initial=[...(state.user?.displayName?.trim()||'甄')][0];
+  const avatar=state.user?.avatarUrl;
+  const identity=typeof avatar==='string'&&/^\/api\/profile\/avatar(?:\?|$)/.test(avatar)?
+    `<img class="mobile-user-avatar" src="${esc(avatar)}" alt="">`:esc(initial);
   return `<header class="app-header"><div class="header-start">${state.route&&state.route!==firstRoute()?
     button('‹','back','','action-icon','aria-label="返回上一页"'):''}<div class="brand"><img src="./brand.png" alt="">甄选未来</div></div>
-    ${state.phase==='ready'&&allowed('/me')?button(initial,'open','/me','action-icon profile-action','aria-label="个人中心"'):''}</header>`;
+    ${state.phase==='ready'&&allowed('/me')?`<button type="button" class="action-icon profile-action" ${attrs('open','/me')} aria-label="个人中心">${identity}</button>`:''}</header>`;
 }
 
 const message=(text,action,label='重试')=>`<div class="empty-note"><p>${esc(text)}</p>${action?button(label,action):''}</div>`;
@@ -283,6 +290,7 @@ function body(){
   if(state.phase==='error')return message(state.error,'reconnect');
   if(state.phase!=='ready')return `<p class="connected-boot" role="status">${phaseNames.loading}</p>`;
   if(!state.route)return message('当前账号暂无可进入的模块。','logout','退出登录');
+  if(state.route==='/me')return '';
   const module=moduleFor(state.route);
   const dataPage=dataRoute(state.route);
   const heading=`<div class="page-heading"><h3 tabindex="-1">${esc(titleFor(state.route))}</h3>${dataPage?'<p>星脉数据中心</p>':''}</div>`;
@@ -373,6 +381,19 @@ function showBusiness(host){
   host.replaceChildren();
   if(!route)return;
   const root=document.createElement('section');
+  if(route==='/me'){
+    root.className='mobile-profile';
+    host.dataset.route=route;
+    host.append(root);
+    businessScreen={key:state.businessKey,stop:mountPhoneProfile(root,state.user,{
+      onSignOut:signInRequired,
+      onProfileChange:profile=>{
+        Object.assign(state.user,profile);
+        render();
+      },
+    })};
+    return;
+  }
   root.id='xm-content';
   root.className='mobile-module xm-content xm-ui-scope';
   root.dataset.xmHref=route;
@@ -397,7 +418,7 @@ function render(){
   prior.querySelector('.connected-page').innerHTML=body();
   prior.dataset.route=state.route??'';
   showBusiness(prior.querySelector('.mobile-business'));
-  tabs.hidden=state.phase!=='ready';tabs.innerHTML=tabs.hidden?'':nav();
+  tabs.hidden=state.phase!=='ready'||state.route==='/me';tabs.innerHTML=tabs.hidden?'':nav();
   for(const element of [header,prior,tabs])element.inert=Boolean(panel);
   app.querySelector('[data-connected-panel]').innerHTML=panel?`<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(panel.title)}"><button class="scrim" type="button" tabindex="-1" aria-label="关闭面板" ${attrs('close')}></button>
     <section class="bottom-sheet"><div class="sheet-head"><h4>${esc(panel.title)}</h4><div class="sheet-head-actions">${panel.type==='all'?button('编辑底栏','edit-tabs'):''}${button('关闭','close','','action-icon')}</div></div>
@@ -453,7 +474,14 @@ app.addEventListener('click',async event=>{
   if(!target)return;
   const {action,value}=target.dataset;
   if(action==='open'){navigate(value);return;}
-  if(action==='back'){history.back();return;}
+  if(action==='back'){
+    if(state.route==='/me'&&!history.state?.fromMobile){
+      const fallback=state.modules.flatMap(module=>module.pages).find(page=>page.href!=='/me');
+      if(fallback)navigate(fallback.href,{replace:true});
+      else history.back();
+    }else history.back();
+    return;
+  }
   if(action==='hr-tab'&&hrChoices().some(([key])=>key===value)){
     navigate('/hr',{query:new URLSearchParams({hrTab:value})});return;
   }

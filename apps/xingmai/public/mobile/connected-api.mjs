@@ -2,11 +2,11 @@ export class MobileApiError extends Error {
   constructor(status,message){super(message);this.status=status;}
 }
 
-export async function api(path,{body,signal}={}){
+export async function api(path,{body,signal,method=body===undefined?'GET':'POST'}={}){
   const headers={Accept:'application/json'};
   if(body!==undefined)headers['Content-Type']='application/json';
-  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',headers,signal,
-    ...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})});
+  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',headers,signal,method,
+    ...(body===undefined?{}:{body:JSON.stringify(body)})});
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data||data.ok===false)throw new MobileApiError(response.status,
     data?.error||'暂时无法读取系统数据，请重试。');
