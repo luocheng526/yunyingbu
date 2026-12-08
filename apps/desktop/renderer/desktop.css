@@ -8,31 +8,32 @@ html.xm-native {
   --xd-focus: var(--xm-primary, #1677ff);
   --xd-sidebar-w: 72px;
   --xd-sidebar-expanded-w: 240px;
-  --xd-frame-inset: 7px;
 }
 
 html.xm-native:has(.xm-shell), html.xm-native body:has(.xm-shell) { background: var(--xm-bg, #f5f7fb); }
 
 html.xm-native body:has(.xm-shell) {
   box-sizing: border-box;
-  padding: var(--xd-frame-inset) !important;
+  margin: 0 !important;
+  padding: 0 !important;
   height: 100dvh !important;
   overflow: hidden;
 }
 
-html.xm-native .xm-shell {
+html.xm-native .xm-shell,
+html.xm-native:has(#xm-content) .xm-shell {
   position: relative;
   display: block;
   width: 100% !important;
   max-width: none !important;
   margin: 0 !important;
   padding: 0;
-  height: calc(100dvh - 2 * var(--xd-frame-inset)) !important;
-  max-height: calc(100dvh - 2 * var(--xd-frame-inset)) !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
   min-height: 0 !important;
   background: var(--xm-bg) !important;
-  border: 1px solid var(--xd-line) !important;
-  border-radius: 16px;
+  border: 0 !important;
+  border-radius: 0 !important;
   isolation: isolate;
   overflow: hidden;
 }

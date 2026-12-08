@@ -35,6 +35,10 @@ const server = http.createServer((req, res) => {
   }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.write(`<!doctype html><title>Workspace</title>
+    <style>
+      body { margin: 0; }
+      html:has(#xm-content) .xm-shell { height: 100vh !important; min-height: 100vh !important; }
+    </style>
     <div class="xm-shell"><aside class="xm-sider">网页导航</aside>
       <main class="xm-main"><header class="xm-topbar"></header>
       <div class="xm-workspace"><div id="xm-content"></div></div></main>
@@ -51,6 +55,19 @@ async function waitFor(check, description) {
     await delay(30);
   }
   throw new Error('Timed out: ' + description);
+}
+
+async function assertWorkspaceFillsWindow(evaluate) {
+  assert.equal(await evaluate(`(() => {
+    const shell = document.querySelector('.xm-shell');
+    const bounds = shell.getBoundingClientRect();
+    const style = getComputedStyle(shell);
+    return bounds.left === 0 && bounds.top === 0 &&
+      bounds.right === innerWidth && bounds.bottom === innerHeight &&
+      style.borderTopWidth === '0px' && style.borderRightWidth === '0px' &&
+      style.borderBottomWidth === '0px' && style.borderLeftWidth === '0px' &&
+      style.borderRadius === '0px';
+  })()`), true, 'workspace fills the window without an inset frame');
 }
 
 server.listen(0, '127.0.0.1', async () => {
@@ -81,8 +98,17 @@ server.listen(0, '127.0.0.1', async () => {
       await waitFor(() => evaluate("getComputedStyle(document.documentElement).opacity === '1'"), 'show home ' + attempt);
       assert.equal(await evaluate("!!document.querySelector('.xm-topbar #xd-controls') && !!document.querySelector('.xd-sidebar')"), true);
       assert.deepEqual(window.getBounds(), centeredBounds(area));
+      await assertWorkspaceFillsWindow(evaluate);
       if (attempt === 'after login') window.reload();
     }
+    assert.equal(window.isResizable(), true);
+    const toggleMaximize = () => evaluate(`document.querySelector('#xd-controls button[title="最大化或还原"]').click()`);
+    await toggleMaximize();
+    await waitFor(() => window.isMaximized(), 'maximize the workspace');
+    await assertWorkspaceFillsWindow(evaluate);
+    await toggleMaximize();
+    await waitFor(() => !window.isMaximized(), 'restore the workspace');
+    await assertWorkspaceFillsWindow(evaluate);
     console.log('Windows login paint smoke passed');
     app.exit(0);
   } catch (error) {
