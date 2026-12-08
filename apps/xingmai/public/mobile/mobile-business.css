@@ -15,6 +15,12 @@ html[data-runtime="mobile"] {
   height:auto!important;max-height:none!important;padding:0!important;margin:0!important;background:transparent;
 }
 html[data-runtime="mobile"] .xg-login-install {display:none!important}
+.mobile-business .bd-main {padding:0!important}
+.mobile-business .bd-head {flex-direction:column!important}
+.mobile-business :is(.bd-filters,.bd-datepick) {
+  min-width:0;max-width:100%;width:100%;justify-content:flex-start!important;
+}
+.mobile-business .bd-presets {max-width:100%;overflow-x:auto}
 .mobile-business :is(.page-head,.xm-ui-page-header,.wc-head,.bd-head,.fb-head,.org-console-head,
  .academy-home-head,.stores-heading,.hr-top,.agents-head,.notice-head,.me-hero) {
   align-items:flex-start!important;flex-wrap:wrap!important;gap:10px!important;min-width:0!important;
