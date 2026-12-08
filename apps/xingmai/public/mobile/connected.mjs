@@ -366,6 +366,7 @@ function closePanel(){
 }
 
 app.addEventListener('click',async event=>{
+  if(event.target.closest('.mobile-business'))return;
   const target=event.target.closest('button[data-action]');
   if(!target)return;
   const {action,value}=target.dataset;
@@ -419,6 +420,7 @@ app.addEventListener('click',async event=>{
 
 app.addEventListener('input',event=>{
   const input=event.target;
+  if(input.closest('.mobile-business'))return;
   if(input.dataset.field==='modules'&&state.panel?.type==='all'){
     state.panel.query=input.value;app.querySelector('[data-module-results]').innerHTML=moduleResults(input.value);
   }
@@ -433,6 +435,7 @@ app.addEventListener('input',event=>{
 
 app.addEventListener('change',event=>{
   const input=event.target;
+  if(input.closest('.mobile-business'))return;
   if(input.dataset.field==='scope'){Object.assign(state.live,{scope:input.value,fee:'',hour:null});render();}
   if(input.dataset.column){
     if(input.checked)state.live.columns.add(input.dataset.column);else state.live.columns.delete(input.dataset.column);
@@ -445,7 +448,7 @@ app.addEventListener('change',event=>{
 
 app.addEventListener('submit',async event=>{
   const form=event.target, type=form.dataset.form;
-  if(!type)return;
+  if(!type||form.closest('.mobile-business'))return;
   event.preventDefault();
   if(form.dataset.pending)return;
   form.dataset.pending='1';
@@ -493,6 +496,7 @@ function clearChartHour(event){
 for(const type of ['pointerup','pointercancel','lostpointercapture'])app.addEventListener(type,clearChartHour);
 app.addEventListener('focusout',event=>{if(event.target.matches('[data-live-chart]'))clearChartHour(event);});
 app.addEventListener('keydown',event=>{
+  if(event.target.closest('.mobile-business'))return;
   if(event.key==='Escape'&&state.panel){event.preventDefault();closePanel();return;}
   if(!event.target.matches('[data-live-chart]'))return;
   if(event.key==='Escape'){state.live.hour=null;paintChart();return;}
