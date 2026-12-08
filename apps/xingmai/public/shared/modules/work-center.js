@@ -103,7 +103,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-shortcuts',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-row-alignment',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -763,8 +763,10 @@
     function taskTable(rows,presentation){
       return table(['负责人 / 团队','优先级','任务','任务说明','发布时间','截止时间','进度','状态','实际发布人','操作'],rows.map(t=>{
         const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
+        const names=owners(t).map(person=>person.name).filter(Boolean);
+        const assignees=names.map((name,index)=>`<span>${esc(name)}${index<names.length-1?'、':''}</span>`).join('<wbr>');
         return [
-          `<div>${esc(ownerNames(t))}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,
+          `<div class="wc-task-assignees" title="${esc(names.join('、'))}">${assignees||'—'}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,
           taskPriorityBadge(t.priority),
           `${taskListButton(t.title,t.id,'wc-task-list-title')}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}`,
           taskListPreview(t),

@@ -846,7 +846,7 @@ html[data-theme=dark] .wc:is(.wc-overview-page,.wc-work-page) { --wc-dash-canvas
 .wc-task-table th:nth-child(9) { width:7.5%; }
 .wc-task-table th:last-child { width:98px; }
 .wc .wc-task-table th { font-weight:650; padding:11px 14px; }
-.wc .wc-task-table td { padding:10px 14px; vertical-align:middle; }
+.wc .wc-task-table td { padding:10px 14px; vertical-align:top; }
 .wc .wc-task-table tr:last-child td { border-bottom:0; }
 .wc .wc-task-table tbody tr:focus-within { background:var(--wc-dash-field,var(--wc-bg)); }
 .wc .wc-table.wc-task-table :is(th,td):is(:nth-child(2),:nth-child(5),:nth-child(6),:nth-child(8),:last-child) { padding-inline:10px; }
@@ -855,6 +855,7 @@ html[data-theme=dark] .wc:is(.wc-overview-page,.wc-work-page) { --wc-dash-canvas
 .wc-task-table td:is(:nth-child(5),:nth-child(6),:nth-child(7)) { font-variant-numeric:tabular-nums; }
 .wc-task-table .wc-small { line-height:1.45; }
 .wc-task-table :is(td:first-child,td:nth-child(9)) .wc-small,.wc-task-table .wc-task-list-title + .wc-small { margin-top:3px; }
+.wc-task-assignees>span { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:top; white-space:nowrap; }
 .wc-task-priority {
   display:inline-flex;
   align-items:center;
@@ -881,9 +882,15 @@ html[data-theme="dark"] .wc-task-priority[data-priority="low"] { background:#334
 .wc .wc-task-open:hover { background:var(--wc-dash-soft,var(--wc-bg)); }
 .wc .wc-task-open:focus-visible { outline:2px solid var(--wc-blue); outline-offset:1px; }
 .wc .wc-task-list-title,.wc .wc-task-list-description { padding-inline:5px; margin-inline:-5px; }
+.wc .wc-task-list-title,.wc .wc-task-list-description { display:grid; width:calc(100% + 10px); }
 .wc .wc-task-list-title { font-weight:650; }
-.wc .wc-task-list-description { display:grid; align-content:center; width:calc(100% + 10px); min-height:3.2em; line-height:1.6; }
-.wc-task-list-description span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; white-space:normal; }
+.wc-task-assignees,.wc-task-list-title>span,.wc-task-list-description>span {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  white-space:normal;
+}
 .wc .wc-task-list-action {
   display:inline-flex;
   align-items:center;

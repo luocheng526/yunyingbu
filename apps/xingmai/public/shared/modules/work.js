@@ -3416,7 +3416,7 @@
   mount: function (root) {
    let stopped = false;
    let cleanup;
-   const cssPath = '/shared/modules/work-center.css?v=work-task-shortcuts';
+   const cssPath = '/shared/modules/work-center.css?v=work-task-row-alignment';
    let css = document.getElementById('work-center-css');
    if (!css) {
     css = document.createElement('link');
@@ -3431,8 +3431,8 @@
     root.innerHTML = '<div style="padding:32px" role="status">正在打开工作中心…</div>';
     try {
      await Promise.all([
-      loadWorkScript('/shared/modules/work-center.js?v=work-task-shortcuts', function () {
-       return window.XmWorkCenter?.entryVersion === 'work-task-shortcuts' && typeof window.XmWorkCenter.mount === 'function';
+      loadWorkScript('/shared/modules/work-center.js?v=work-task-row-alignment', function () {
+       return window.XmWorkCenter?.entryVersion === 'work-task-row-alignment' && typeof window.XmWorkCenter.mount === 'function';
       }, retry),
       loadWorkScript('/shared/modules/work-tasks.js?v=work-daily-draft-history', function () {
        return window.XmWorkRich?.entryVersion === 'work-daily-draft-history' && typeof window.XmWorkRich.style === 'function';
