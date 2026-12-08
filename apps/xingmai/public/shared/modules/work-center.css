@@ -854,6 +854,7 @@ html[data-theme=dark] .wc:is(.wc-overview-page,.wc-work-page) { --wc-dash-canvas
 .wc-task-table td:is(:first-child,:nth-child(3),:nth-child(4),:nth-child(9)) { white-space:normal; overflow-wrap:anywhere; }
 .wc-task-table td:is(:nth-child(5),:nth-child(6),:nth-child(7)) { font-variant-numeric:tabular-nums; }
 .wc-task-table .wc-small { line-height:1.45; }
+.wc-task-table .wc-task-weekday { display:block; margin-top:3px; }
 .wc-task-table :is(td:first-child,td:nth-child(9)) .wc-small,.wc-task-table .wc-task-list-title + .wc-small { margin-top:3px; }
 .wc-task-assignees>span { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:top; white-space:nowrap; }
 .wc-task-priority {

@@ -16,6 +16,29 @@
   const daysBefore=(date,count)=>new Date(Date.parse(date)-count*86400000).toISOString().slice(0,10);
   const when=v=>v?(/Z$/.test(v)?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):v.replace('T',' ')):'—';
   const taskPublishedAt=task=>task.created_at||task.events?.find(event=>event.action==='发布任务')?.at;
+  const taskTimeZone = 'Asia/Shanghai';
+  const taskDateFormat = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: taskTimeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  });
+  const taskWeekdayFormat = new Intl.DateTimeFormat('zh-CN', { timeZone: taskTimeZone, weekday: 'short' });
+  function taskTimestamp(value) {
+    if (!value) return NaN;
+    const dateTime = value.trim().replace(' ', 'T');
+    return Date.parse(/[zZ]$|[+-]\d{2}:?\d{2}$/.test(dateTime) ? dateTime : dateTime + '+08:00');
+  }
+  function taskTimeCell(value) {
+    const timestamp = taskTimestamp(value);
+    if (!Number.isFinite(timestamp)) return '—';
+    const date = new Date(timestamp);
+    return `<time datetime="${date.toISOString()}">${taskDateFormat.format(date)}<span class="wc-small wc-task-weekday">${taskWeekdayFormat.format(date)}</span></time>`;
+  }
+  function newestPublishedFirst(rows) {
+    return rows.map(task => {
+      const timestamp = taskTimestamp(taskPublishedAt(task));
+      return { task, timestamp: Number.isFinite(timestamp) ? timestamp : Number.MIN_SAFE_INTEGER };
+    }).sort((a, b) => b.timestamp - a.timestamp).map(({ task }) => task);
+  }
   const empty=(title,detail='')=>`<div class="wc-empty"><strong>${esc(title)}</strong>${esc(detail)}</div>`;
   const card=(title,body,actions='',heading='h2')=>`<section class="wc-card"><div class="wc-card-head"><${heading}>${esc(title)}</${heading}><div class="wc-actions">${actions}</div></div>${body}</section>`;
   const field=(label,name,type='text',value='',full=false,extra='')=>`<label class="wc-field ${full?'full':''}"><span>${esc(label)}</span>${type==='textarea'?`<textarea name="${esc(name)}" ${extra}>${esc(value)}</textarea>`:`<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}>`}</label>`;
@@ -103,7 +126,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-row-alignment',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-list-dates',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -770,8 +793,8 @@
           taskPriorityBadge(t.priority),
           `${taskListButton(t.title,t.id,'wc-task-list-title')}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}`,
           taskListPreview(t),
-          esc(when(taskPublishedAt(t))),
-          esc(when(t.due_at)),
+          taskTimeCell(taskPublishedAt(t)),
+          taskTimeCell(t.due_at),
           progress(t.progress||0,taskProgress(t)),
           `<div class="wc-badges">${status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>`,
           `<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,
@@ -970,7 +993,7 @@
     }
 
     function taskListResults() {
-      const rows = filteredTaskRows();
+      const rows = newestPublishedFirst(filteredTaskRows());
       const size = 12;
       const max = Math.max(1, Math.ceil(rows.length / size));
       page = Math.min(page, max);
@@ -1140,7 +1163,8 @@
       const acceptance=taskView==='acceptance';
       const modes=acceptance?[['all','待验收','review'],['review','由我验收','task'],['processed','我已处理','done']]
         :[['all','全部任务','task'],...assistantStages.map(([key,label,icon])=>[key,label,icon]),['overdue','已逾期','late']];
-      const rows=tasksForMode(),size=12,max=Math.max(1,Math.ceil(rows.length/size));
+      const matchingRows=tasksForMode();
+      const rows=acceptance?matchingRows:newestPublishedFirst(matchingRows),size=12,max=Math.max(1,Math.ceil(rows.length/size));
       page=Math.min(page,max);
       const views=isAssistant()?'':`<nav class="wc-subtabs" aria-label="任务管理导航">${[['list','任务列表','tasks'],['acceptance','任务验收','acceptance']].filter(([, ,feature])=>can(feature)).map(([key,label])=>`
         <button type="button" class="${taskView===key?'active':''}" data-action="taskView" data-id="${key}" aria-current="${taskView===key?'page':'false'}">${label}${key==='acceptance'&&data.counts.pending?' '+data.counts.pending:''}</button>`).join('')}</nav>`;
