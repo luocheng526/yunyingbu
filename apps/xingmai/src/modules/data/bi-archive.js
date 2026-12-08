@@ -1,13 +1,13 @@
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { gzip, gunzip } from "node:zlib";
 import { shanghaiYmd, shanghaiHour, shiftYmd, ymdList } from "./erp-days.js";
 
 export const BI_ARCHIVE_START = "2026-10-01";
 export const BI_META_DAY = "1970-01-01";
 const COLLECTION_HOUR = 8;
-const EVENING_REVIEW_HOUR = 19;
 const REVIEW_START = "2026-12-04";
 const DAILY_REVIEW_LAG_DAYS = 2;
+const OVERVIEW_CHECK_MS = 5 * 60_000;
 const pack = promisify(gzip);
 const unpack = promisify(gunzip);
 const LOCK = "xingmai.bi-archive.v1";
@@ -74,8 +74,6 @@ export function archiveReviewDays(today = shanghaiYmd(), hour = shanghaiHour()) 
   for (const due of ymdList(REVIEW_START, through)) {
     schedule(shiftYmd(due, -DAILY_REVIEW_LAG_DAYS), due, "daily");
   }
-  const evening = hour < EVENING_REVIEW_HOUR ? shiftYmd(today, -1) : today;
-  if (evening >= REVIEW_START) schedule(shiftYmd(evening, -1), evening, "evening");
   for (let month = REVIEW_START.slice(0, 7) + "-01"; month <= through;) {
     const due = month.slice(0, 7) + "-03";
     if (due >= REVIEW_START && due <= through) {
@@ -130,16 +128,27 @@ export function createBiArchiveStore({
   function inventoryRows(rows) {
     return rows.map(row => ({ day: row.report_day, key: row.dataset, rows: Number(row.row_count), savedAt: Number(row.saved_at) }));
   }
+  async function saveReports(day, reports, at) {
+    const values = await Promise.all(reports.map(async ({ key, data, rows }) =>
+      [day, key, await pack(JSON.stringify(data)), rows, at]));
+    await query(`INSERT INTO data_bi_archive (report_day, dataset, payload, row_count, saved_at) VALUES
+      ${values.map(() => "(?, ?, ?, ?, ?)").join(", ")}
+      ON DUPLICATE KEY UPDATE payload=VALUES(payload), row_count=VALUES(row_count), saved_at=VALUES(saved_at)`,
+    values.flat());
+  }
   return {
     async read(day, dataset) {
       const [rows] = await query("SELECT payload, saved_at FROM data_bi_archive WHERE report_day = ? AND dataset = ?", [day, dataset]);
       return unpackRow(rows[0]);
     },
     async save(day, dataset, data, rows, at = Date.now()) {
-      const payload = await pack(JSON.stringify(data));
-      await query(`INSERT INTO data_bi_archive (report_day, dataset, payload, row_count, saved_at) VALUES (?, ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE payload=VALUES(payload), row_count=VALUES(row_count), saved_at=VALUES(saved_at)`,
-      [day, dataset, payload, rows, at]);
+      await saveReports(day, [{ key: dataset, data, rows }], at);
+    },
+    async saveOverview(day, channel, history, at) {
+      await saveReports(day, [
+        { key: "channel", data: channel, rows: channel.list.length },
+        { key: "history", data: history, rows: history.length }
+      ], at);
     },
     async inventory() {
       const [rows] = await query("SELECT report_day, dataset, row_count, saved_at FROM data_bi_archive ORDER BY report_day, dataset");
@@ -240,6 +249,14 @@ function array(value) {
   return value;
 }
 
+function channelSnapshot(data) {
+  return {
+    shops: new Set(data.shopIds.map(id)),
+    rows: new Map(data.list.map(row => [id(row.shopId), row])),
+    summary: data.summary
+  };
+}
+
 export async function captureBiPages(call, identity, pageSize = 100) {
   let metadata;
   const records = [];
@@ -315,6 +332,7 @@ export function createBiArchiveWorker({
   let active;
   const failures = new Map();
   let nextErp = 0;
+  let nextOverviewCheck = 0;
 
   function run() {
     if (!active) active = store.locked(work).finally(() => { active = null; });
@@ -467,17 +485,52 @@ export function createBiArchiveWorker({
       }, 0, target);
     }
 
+    async function fetchChannel(day) {
+      const result = await pull(BI_PATHS.channel, { ...scope(day, shopIds), dimension: "shop", onlyHasData: true });
+      const list = rowsOf(result, "list");
+      if (list.some(row => !directory.names[id(row.shopId)])) throw archiveError("店铺范围与 ERP 目录不一致", 502);
+      return { ...result, list, shopIds };
+    }
+
     function channelJob(day, target) {
       return job(day, "channel", async () => {
-        const result = await pull(BI_PATHS.channel, { ...scope(day, shopIds), dimension: "shop", onlyHasData: true });
-        const list = rowsOf(result, "list");
-        if (list.some(row => !directory.names[id(row.shopId)])) throw archiveError("店铺范围与 ERP 目录不一致", 502);
-        return { data: { ...result, list, shopIds }, rows: list.length };
+        const data = await fetchChannel(day);
+        return { data, rows: data.list.length };
       }, 0, target);
     }
 
     function taxonomyScope(day, ids) {
       return { startTime: day + " 00:00:00", endTime: day + " 23:59:59", thirdCategoryIds: [], shopIds: ids.map(token) };
+    }
+
+    function fetchHistory(day) {
+      const range = taxonomyScope(day, shopIds);
+      return pull(BI_PATHS.history, { type: 0, startDate: range.startTime, endDate: range.endTime, shopIds: range.shopIds });
+    }
+
+    async function refreshYesterday(day) {
+      if (!store.saveOverview || clock().getTime() < nextOverviewCheck ||
+          !["channel", "history"].every(key => inventory.has(day + "/" + key))) return;
+
+      const failure = "overview-refresh";
+      try {
+        const [channel, rawHistory, savedChannel, savedHistory] = await Promise.all([
+          fetchChannel(day), fetchHistory(day), store.read(day, "channel"), store.read(day, "history")
+        ]);
+        const history = array(rawHistory);
+        if (!isDeepStrictEqual(channelSnapshot(channel), channelSnapshot(savedChannel.data)) ||
+            !isDeepStrictEqual(history, savedHistory.data)) {
+          const at = clock().getTime();
+          await store.saveOverview(day, channel, history, at);
+          collected.push(day + "/" + failure);
+        }
+        nextOverviewCheck = clock().getTime() + OVERVIEW_CHECK_MS;
+        failures.delete(failure);
+      } catch (error) {
+        nextOverviewCheck = clock().getTime() + RETRY_MS;
+        failures.set(failure, nextOverviewCheck);
+        console.warn("[xingmai-bi] 昨日总览稍后重试", error?.dataStatus ? error.message : error?.statusCode || error?.code || "采集失败");
+      }
     }
 
     function brandsJob(day, key, range, target) {
@@ -498,8 +551,7 @@ export function createBiArchiveWorker({
       }
       const range = taxonomyScope(day, shopIds);
       jobs.push(
-        arrayJob(day, "history", () => pull(BI_PATHS.history,
-          { type: 0, startDate: range.startTime, endDate: range.endTime, shopIds: range.shopIds }), 0, target),
+        arrayJob(day, "history", () => fetchHistory(day), 0, target),
         arrayJob(day, "categories", () => pull(BI_PATHS.categories, range), 0, target),
         brandsJob(day, "brands", range, target)
       );
@@ -595,6 +647,7 @@ export function createBiArchiveWorker({
     } else {
       await drain(metadata);
     }
+    await refreshYesterday(shiftYmd(today, -1));
     const review = await reviewOneDay();
     const older = days.slice(0, -1).reverse().filter(day => day !== review.day);
     const backlog = [...shopIds.filter(shop => shop !== defaultShop).map(cardsJob).filter(Boolean),
@@ -674,7 +727,7 @@ export async function biArchiveStatus(now = new Date()) {
     coreDays: flags.filter(day => Object.values(day.core).every(Boolean)).length,
     days: flags, retryingDatasets: worker.failures.size,
     schedule: {
-      hour: COLLECTION_HOUR, eveningReviewHour: EVENING_REVIEW_HOUR,
+      hour: COLLECTION_HOUR, overviewCheckMinutes: OVERVIEW_CHECK_MS / 60_000,
       reviewIntervalDays: 1, reviewLagDays: DAILY_REVIEW_LAG_DAYS, monthlyReviewDay: 3
     },
     reviews: {
