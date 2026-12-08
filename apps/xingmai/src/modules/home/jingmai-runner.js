@@ -563,8 +563,9 @@ function publicState(state) {
 async function rememberLogin(store, cookies, expected) {
   let identity = { shopId: "", shopName: "" };
   const pageMatch = Boolean(expected && expected.pageMatch);
+  const handoffToLive2 = pageMatch && expected.manual === true && Boolean(expected.shopId);
   try {
-    if (deps.client.fetchAccountIdentity) {
+    if (!handoffToLive2 && deps.client.fetchAccountIdentity) {
       identity = (await deps.client.fetchAccountIdentity(cookies)) || identity;
     }
   } catch (error) {
@@ -586,13 +587,16 @@ async function rememberLogin(store, cookies, expected) {
   const wanted = Object.assign({ store: store }, expected || {});
   if (pageMatch || sameShop(wanted, identity)) {
     const shopId = String((wanted.shopId || identity.shopId) || "").trim();
-    await saveSession(store, {
+    const linked = await saveSession(store, {
       cookies: cookies,
       authState: "ok",
       authMessage: "",
       enabled: true,
       shopId: shopId
     });
+    // The dashboard starts Live2 when the verified manual login completes.
+    // Leave that collector responsible for retries and publishing the result.
+    if (handoffToLive2) return linked ? "saved" : "failed";
     try {
       const metrics = await deps.client.fetchHome(cookies, undefined, {
         store: store,
@@ -703,7 +707,7 @@ function finishDeskSession(name, state, expected, epoch = loginEpoch) {
     if (deps.desk && deps.desk.close) await deps.desk.close();
     if (epoch !== loginEpoch) return currentLoginState(name);
     const kept = await rememberLogin(name, state.cookies || [], {
-      ...expected, store: name, pageMatch: state.pageMatch === true
+      ...expected, store: name, pageMatch: state.pageMatch === true, manual: state.manual === true
     });
     if (epoch !== loginEpoch) return currentLoginState(name);
     if (kept !== "saved") {

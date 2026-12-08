@@ -695,6 +695,10 @@ export function createLive2Collector(deps = {}) {
     const claimed = await claimOwner(shop.store, COLLECTOR_OWNER_HOME);
     if (!claimed || !claimed.ok || inactive(shop, phase)) return null;
     const prior = saved && Array.isArray(saved.cookies) ? saved.cookies : [];
+    const linkedAt = stampMs(saved?.linkedAt);
+    const capturedAt = stampMs(base.capturedAt);
+    const preferSavedSession = Boolean(!expired && prior.length && shop.shopId && saved.shopId === shop.shopId &&
+      Number.isFinite(linkedAt) && (!Number.isFinite(capturedAt) || linkedAt > capturedAt));
     const cached = jars.get(shop.store);
     if (expired || (cached && cached.version !== phase.sessionVersion)) {
       jars.delete(shop.store);
@@ -712,7 +716,8 @@ export function createLive2Collector(deps = {}) {
     // A successful recovery clears the error, not the route that worked. Keep
     // that preference for this session so later rounds/restarts do not resume
     // the rejected legacy probes. The browser still verifies identity each time.
-    const preferBrowser = retryLimited || base.browserPreferredSessionVersion === phase.sessionVersion;
+    const preferBrowser = retryLimited || base.browserPreferredSessionVersion === phase.sessionVersion ||
+      (preferSavedSession && Boolean(base.browserPreferredSessionVersion || base.platformSessionVersion));
     if ((expired || preferBrowser) && client.recoverBrowserSession) jar = null;
     let verified = false;
     if (jar && client.fetchAccountIdentity) {
@@ -749,6 +754,7 @@ export function createLive2Collector(deps = {}) {
           const recovered = await client.recoverBrowserSession(prior, phase.controller.signal, {
             store: shop.store, shopId: shop.shopId, merchantId: shop.merchantId,
             ambiguousMerchant: shop.ambiguousMerchant, requireIdentity: true,
+            preferSavedSession,
             canRecover: () => !inactive(shop, phase),
             takeReloginSlot: () => {
               if (inactive(shop, phase)) return false;
@@ -840,6 +846,7 @@ export function createLive2Collector(deps = {}) {
         includeTotalSpend: true,
         verifiedShopSession: true,
         browserDeal: phase.browserDeal,
+        preferSavedSession,
         shopName: shop.store,
         onDeal: async function (deal) {
           if (phase.closed || phase.superseded) {

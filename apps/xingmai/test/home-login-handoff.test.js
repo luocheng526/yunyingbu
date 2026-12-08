@@ -4,13 +4,62 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { beginRelogin, cancelRelogin, homeCollectionGate, humanProtectsShop, reloginState, resetJingmaiDeps, setJingmaiDeps } from '../src/modules/home/jingmai-runner.js';
-import { listSessions, resetJingmaiStore, saveSession } from '../src/modules/home/jingmai-store.js';
+import { getSession, listSessions, resetJingmaiStore, saveSession, sessionVersionOf } from '../src/modules/home/jingmai-store.js';
 import { createLive2Collector } from '../src/modules/home/live2-collect.js';
 
 const shop = '交接测试店';
 const jar = value => [{ name: 'thor', value }];
 const org = [{ store: shop, shopId: '2001', enabled: true, login: 'fixture', password: 'fixture' }];
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('manual identity verification saves once and lets Live2 use the new link after cooldown', async t => {
+  await resetJingmaiStore();
+  t.after(resetJingmaiDeps);
+  let closed = 0;
+  const loadOrg = async () => org.map(row => ({ ...row }));
+  setJingmaiDeps({ loadOrg, client: {
+    fetchAccountIdentity: async () => assert.fail('manual verification already identified the shop'),
+    fetchHome: async () => assert.fail('only Live2 should collect after a manual link')
+  }, desk: {
+    open: async () => ({ status: 'verify' }), close: async () => { closed++; },
+    poll: async () => ({ status: 'ok', cookies: jar('manually-linked'), pageMatch: true, manual: true })
+  } });
+  await beginRelogin(shop, '', { manual: true }); await settle();
+  assert.equal((await reloginState(shop)).status, 'ok');
+  assert.equal(closed, 1);
+  assert.equal(humanProtectsShop(shop), false);
+  const saved = await getSession(shop);
+  assert.equal(saved.shopId, '2001');
+  assert.equal(saved.cookies[0].value, 'manually-linked');
+  const version = sessionVersionOf(saved);
+  let pending, time = 1000, browserReads = 0;
+  const collector = createLive2Collector({ ...homeCollectionGate(), storePath: '', loadOrg, listSessions,
+    clock: () => time, now: () => saved.linkedAt.replaceAll('-', '/'),
+    listSamples: async () => [], published: [{ shop, platformLimited: true, platformSessionVersion: version,
+      platformRetryAt: 2000, platformFailures: 2, liveAmount: 1, capturedAt: '2000/01/01 06:00:00' }],
+    track: task => { pending = task; },
+    client: {
+      fetchAccountIdentity: async () => assert.fail('use the normal browser check after the hold'),
+      recoverBrowserSession: async (cookies, _signal, expected) => {
+        browserReads++;
+        assert.equal(expected.preferSavedSession, true);
+        assert.equal(expected.requireIdentity, true);
+        assert.equal(cookies[0].value, 'manually-linked');
+        return { cookies, deal: { dealAmount: 100 } };
+      },
+      fetchHome: async (_cookies, _signal, expected) => ({ ...expected.browserDeal, totalSpend: 20 })
+    }
+  });
+  await collector.start(''); await pending;
+  assert.equal(browserReads, 0, 'a currently limited session waits for its scheduled retry');
+  time = 2000;
+  await collector.start(''); await pending;
+  assert.equal(browserReads, 1);
+  const row = (await collector.board('')).records[0];
+  assert.equal(row.online, true);
+  assert.equal(row.liveAmount, 100);
+  assert.equal(row.paidAmount, 20);
+});
 
 test('verified desk login releases human protection and lets live2 replace the expired row', async t => {
   await resetJingmaiStore();

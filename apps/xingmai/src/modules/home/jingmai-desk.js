@@ -2645,7 +2645,7 @@ async function verifiedDeskSession(desk, cookies, href) {
   } catch (error) {
     return { status: "login", message: String(error.message || "登录店铺不一致") };
   }
-  return { status: "ok", cookies, href: String(href || ""), pageMatch: true };
+  return { status: "ok", cookies, href: String(href || ""), pageMatch: true, manual: desk.human === true };
 }
 
 async function finishOpen(desk, loginName, password, ticket, manual) {
@@ -3577,7 +3577,8 @@ function normalizeDealExpected(shopKeyOrExpected) {
       shopId: String(shopKeyOrExpected.shopId || "").trim(),
       merchantId: String(shopKeyOrExpected.merchantId || "").trim(),
       requireIdentity: shopKeyOrExpected.requireIdentity === true,
-      ambiguousMerchant: shopKeyOrExpected.ambiguousMerchant === true
+      ambiguousMerchant: shopKeyOrExpected.ambiguousMerchant === true,
+      preferSavedSession: shopKeyOrExpected.preferSavedSession === true
     };
   }
   const key = String(shopKeyOrExpected || "").trim();
@@ -3883,8 +3884,9 @@ async function readHomeDealNow(cookies, signal, shopKeyOrExpected, savedOnly = f
     accessWatch = watchPlatformLimits(ws);
     accountWatch = watchNativeAccount(ws, send);
     const jar = cookieParams(cookies);
-    // The persistent browser can have a newer session than the database.
-    const resident = usePersist && !savedOnly ? await readCookies(ws) : [];
+    // A recent link for this shop takes precedence over the resident session.
+    const useSaved = savedOnly || (expected.preferSavedSession && hasSession(jar));
+    const resident = usePersist && !useSaved ? await readCookies(ws) : [];
     usedResident = hasSession(resident);
     if (!usedResident && jar.length) {
       await send(ws, "Network.setCookies", { cookies: jar });

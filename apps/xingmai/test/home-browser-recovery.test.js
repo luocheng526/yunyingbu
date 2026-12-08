@@ -47,13 +47,13 @@ test("the real relogin adapter accepts only the bound native shop ID and closes 
   }
 });
 
-async function browserCase({ resident = "resident-new", saved = "database-old", name = "本店旗舰店", pageId = "", merchantId = "", unavailable = false, lateRedirect = false, loading = false, response = null, limits = {}, accountMerchant = "", expectedMerchant = "", ambiguousMerchant = false, refreshDuringIdentityCheck = false } = {}) {
+async function browserCase({ resident = "resident-new", saved = "database-old", name = "本店旗舰店", pageId = "", merchantId = "", unavailable = false, lateRedirect = false, loading = false, response = null, limits = {}, accountMerchant = "", expectedMerchant = "", ambiguousMerchant = false, refreshDuringIdentityCheck = false, preferSavedSession = false } = {}) {
   const input = saved ? jar(saved) : [];
   let browserJar = resident ? jar(resident) : [], href = "about:blank";
-  const commands = [], cookieReads = [], waits = [];
+  const commands = [], cookieReads = [], waits = [], openedWith = [];
   let locationReads = 0, identityReads = 0, refreshStarted = false, accountReady = true;
   const context = vm.createContext({
-    input, signal: new AbortController().signal, expected: { store: "本店旗舰店", shopId: "1", merchantId: expectedMerchant, ambiguousMerchant, requireIdentity: true },
+    input, signal: new AbortController().signal, expected: { store: "本店旗舰店", shopId: "1", merchantId: expectedMerchant, ambiguousMerchant, requireIdentity: true, preferSavedSession },
     normalizeDealExpected: x => x, profileIdentity: () => ({ key: "p_1", ephemeral: false }),
     isForbiddenLegacyProfileKey: () => false, launchChrome: async () => ({ ws: {} }), discard: () => {},
     watchVaneIdentity: () => ({ read: () => ({}), stop: () => {} }), watchShopData: () => response ? Promise.resolve(JSON.stringify(response)) : unavailable ? Promise.resolve("") : new Promise(() => {}),
@@ -66,6 +66,7 @@ async function browserCase({ resident = "resident-new", saved = "database-old", 
       if (method === "Page.navigate") {
         href = params.url;
         if (href.includes("/jdm/home")) {
+          openedWith.push(browserJar[0]?.value);
           if (!browserJar.length || browserJar[0].value === "expired") href = "https://passport.jd.com/login";
           else browserJar = jar("browser-renewed");
         }
@@ -84,7 +85,7 @@ async function browserCase({ resident = "resident-new", saved = "database-old", 
     homeCardText: async () => response || loading ? "正在加载中..." : "经营数据\n成交金额\n" + (unavailable ? "—" : "100") + "\n成交单量\n1\n成交客户数\n1"
   });
   const outcome = vm.runInContext(readCookies + "\n" + readBrowser + "\nreadHomeDealNow(input, signal, expected)", context);
-  return { outcome, input, commands, cookieReads, waits };
+  return { outcome, input, commands, cookieReads, waits, openedWith };
 }
 
 const tradeResponse = value => ({ code: 200, data: { refreshTime: "2026-11-21 00:02:00", modules: [{
@@ -95,6 +96,13 @@ test("a browser trade limit preserves the old cookie jar and rejects the reading
   const r = await browserCase({ pageId: "1", limits: { deal: "京东提示操作频繁" } });
   await assert.rejects(r.outcome, e => e.code === "platform_limited" && e.platformLimitSource === "browser_trade");
   assert.equal(r.input[0].value, "database-old");
+});
+
+test("a newer linked session opens the shop once and still stops on a live platform limit", async () => {
+  const run = await browserCase({ saved: "manually-linked", preferSavedSession: true, limits: { identity: "京东提示操作频繁" } });
+  await assert.rejects(run.outcome, error => error.code === "platform_limited" && error.platformLimitSource === "browser_identity");
+  assert.deepEqual(run.openedWith, ["manually-linked"]);
+  assert.equal(run.input[0].value, "manually-linked");
 });
 
 test("blocked identity lookup is reported only when the required native shop ID is missing", async () => {
