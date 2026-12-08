@@ -1,6 +1,7 @@
 import {api,archiveFloor,cash,feeCategory,homeSnapshot,loadArchiveHistory,loadRoute,session,shiftDay,today,validArchive} from './connected-api.mjs';
 import {archive,attrs,button,connection,esc,home,hr,liveChart,reportDetail,rows,scopeRows,shopRows,work} from './connected-view.mjs';
 import {chartGeometry,drawLiveLines} from './home-realtime.mjs';
+import {bindBusinessNavigation,mountBusiness} from './mobile-business.js';
 
 const app=document.querySelector('#app');
 const pageNames={'/home':'首页','/data/overview':'数据总揽','/data/shops':'店铺数据','/data/goods':'商品数据','/work':'工作中心','/hr':'智能人事','/me':'个人中心'};
@@ -8,14 +9,33 @@ const defaultTabs=['home','data','work','hr'];
 const lastArchive=()=>shiftDay(today(),-1);
 const presets={day:1,week:7,month:30};
 const initialArchive=()=>({from:lastArchive(),to:lastArchive()});
-const state={phase:'loading',user:null,modules:[],route:null,full:false,dataTab:null,data:null,error:'',panel:null,preset:'day',archive:initialArchive(),goodsPage:1,
-  workDate:today(),workTab:'reports',reportFilter:'',tabs:[],live:{scope:'',status:'',query:'',fee:'',metric:'deal',hour:null,columns:new Set(['deal','spend','fee'])}};
-const readCache=new Map(), reads=new Map(), frames=new Map();
+const state={phase:'loading',user:null,modules:[],route:null,businessKey:'',dataTab:null,data:null,error:'',panel:null,preset:'day',archive:initialArchive(),
+  workDate:today(),reportFilter:'',tabs:[],live:{scope:'',status:'',query:'',fee:'',metric:'deal',hour:null,columns:new Set(['deal','spend','fee'])}};
+const readCache=new Map(), reads=new Map();
+let businessScreen;
 let activeRead='', navigationVersion=0, chartPointer, accessCheckedAt=0, reviewAccess;
 const phaseNames={loading:'正在连接甄选未来…',login:'请使用现有企业账号登录',error:'连接失败'};
-const moduleFor=route=>state.modules.find(module=>module.pages.some(page=>page.href===route));
+const routeParents={
+  '/academy/courseware':'/academy/courses',
+  '/shen/product/xuanpin':'/shen/product',
+  '/shen/product/youhua':'/shen/product',
+  '/shen/product/chengzhang':'/shen/product',
+  '/han/paid-center':'/han/paid',
+  '/stores/reviews':'/stores',
+  '/stores/violations':'/stores',
+  '/stores/shipping':'/stores',
+  '/stores/inventory':'/stores',
+};
+const moduleFor=route=>{
+  const parent=routeParents[route]??route;
+  if(route?.startsWith('/stores/')&&state.user?.siteAcl?.configured){
+    const grant=state.user.siteAcl.paths?.[route];
+    if(!grant?.see||!grant.enter)return undefined;
+  }
+  return state.modules.find(module=>module.pages.some(page=>page.href===parent));
+};
 const allowed=route=>Boolean(moduleFor(route));
-const titleFor=route=>pageNames[route]??moduleFor(route)?.pages.find(page=>page.href===route)?.label??'';
+const titleFor=route=>pageNames[route]??moduleFor(route)?.pages.find(page=>page.href===route)?.label??moduleFor(route)?.name??'';
 const dataRoute=route=>route?.startsWith('/data/');
 const summaryFeatures={'/home':['home','home.realtime'],'/hr':['hr','hr.attendance']};
 function hasSummary(route){
@@ -25,20 +45,24 @@ function hasSummary(route){
   const permitted=acl.modules?.[feature[0]]?.features?.[feature[1]];
   return permitted?.see===true&&permitted.enter===true;
 }
-const businessRoute=()=>state.route&&(state.full||!hasSummary(state.route));
+const hasMobileOverview=route=>['/home','/data/overview','/work','/hr'].includes(route)&&hasSummary(route);
+const businessRoute=()=>state.route&&(state.route!=='/home'||!hasMobileOverview(state.route));
 const firstRoute=()=>state.modules[0]?.pages[0]?.href;
 function clearReadCache(){
   activeRead='';
   for(const {controller} of reads.values())controller.abort();
   reads.clear();readCache.clear();
-  for(const frame of frames.values())frame.remove();
-  frames.clear();
+  businessScreen?.stop();
+  businessScreen=undefined;
+  app.querySelector('.mobile-business')?.replaceChildren();
+  window.XmMobileRuntime?.invalidateCenterScope();
 }
 const signInRequired=()=>{
   navigationVersion++;
   clearReadCache();
-  Object.assign(state,{phase:'login',user:null,modules:[],route:null,full:false,dataTab:null,data:null,panel:null,tabs:[],error:'',reportFilter:'',
-    archive:initialArchive(),preset:'day',goodsPage:1,workDate:today(),workTab:'reports'});
+  delete window.__xmBootUser;
+  Object.assign(state,{phase:'login',user:null,modules:[],route:null,businessKey:'',dataTab:null,data:null,panel:null,tabs:[],error:'',reportFilter:'',
+    archive:initialArchive(),preset:'day',workDate:today()});
   Object.assign(state.live,{scope:'',status:'',query:'',fee:'',metric:'deal',hour:null,columns:new Set(['deal','spend','fee'])});
   render();
 };
@@ -46,28 +70,46 @@ const storageKey=()=>`zhenxuan-mobile-connected:${state.user.username}`;
 const cleanTabs=tabs=>[...new Set(tabs)].filter(id=>state.modules.some(module=>module.key===id)).slice(0,4);
 const readLocation=()=>{
   const query=new URLSearchParams(location.search);
-  return {route:query.get('page'),full:query.get('view')==='full',compose:query.get('compose')==='1'};
+  const route=query.get('page');
+  query.delete('page');
+  if(query.get('view')==='full')query.delete('view');
+  return {route,query,hash:location.hash};
 };
 
-function navigate(route,{replace=false,full=false,compose=false}={}){
+function navigate(route,{replace=false,query=new URLSearchParams(),hash=''}={}){
   const next=allowed(route)?route:firstRoute();
-  if(state.full&&state.route==='/work'&&!full){
-    for(const key of readCache.keys())if(key.startsWith('/work:'))readCache.delete(key);
-  }
   state.route=next??null;
-  state.full=full&&next===route&&next!=='/home';
-  state.compose=state.full&&next==='/work'&&compose;
   state.live.hour=null;chartPointer=undefined;
   state.panel=null;
   if(dataRoute(next))state.dataTab=next;
-  const url=new URL(location.href);
+  const url=new URL('/mobile/index.html',location.origin);
+  if(next===route)url.search=query.toString();
   if(next)url.searchParams.set('page',next);else url.searchParams.delete('page');
-  if(state.full)url.searchParams.set('view','full');else url.searchParams.delete('view');
-  if(state.compose)url.searchParams.set('compose','1');else url.searchParams.delete('compose');
+  if(next==='/work'&&!url.searchParams.has('tab')&&
+    (!state.user?.siteAcl?.configured||state.user.siteAcl.modules?.work?.features?.['work.reports']?.enter)){
+    url.searchParams.set('tab','reports');
+  }
+  if(next==='/work'){
+    const date=url.searchParams.get('date');
+    state.workDate=date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<=today()?date:today();
+    state.reportFilter='';
+  }
+  url.hash=hash;
+  state.businessKey=next+'?'+url.searchParams.toString()+hash;
   if(url.href!==location.href)history[replace?'replaceState':'pushState'](null,'',url);
   void reload();
 }
-const restoreRoute=()=>{const {route,full,compose}=readLocation();navigate(route,{replace:true,full,compose});};
+const restoreRoute=()=>{const {route,query,hash}=readLocation();navigate(route,{replace:true,query,hash});};
+
+bindBusinessNavigation((url,replace)=>{
+  const route=url.pathname.replace(/\/+$/,'')||'/home';
+  if(allowed(route)){
+    navigate(route,{replace,query:url.searchParams,hash:url.hash});
+    return true;
+  }
+  return Object.hasOwn(pageNames,route)||Object.hasOwn(routeParents,route)||
+    /^\/(?:bound|data|shen|han|stores|academy|agents|work|meeting|feedback|releases|people|hr|notices|me)(?:\/|$)/.test(route);
+});
 
 async function connect(){
   state.phase='loading';state.error='';render();
@@ -75,6 +117,7 @@ async function connect(){
     const connected=await session();
     clearReadCache();
     state.user=connected.user;state.modules=connected.modules;state.phase='ready';
+    window.__xmBootUser=state.user;
     accessCheckedAt=Date.now();
     let stored;
     try{stored=JSON.parse(localStorage.getItem(storageKey()));}catch{}
@@ -98,16 +141,15 @@ function refreshAccess(){
     if(policy(state.user,state.modules)===policy(user,modules))return;
     clearReadCache();
     state.user=user;state.modules=modules;state.tabs=cleanTabs(state.tabs);
+    window.__xmBootUser=state.user;
     restoreRoute();
   }).catch(error=>{if(error.status===401&&state.user?.username===who)signInRequired();})
     .finally(()=>{reviewAccess=undefined;});
 }
 
 function dataKey(route,view){
-  if(route==='/data/overview'||route==='/data/shops')return 'archive:'+view.archive.from+':'+view.archive.to+
-    (route==='/data/shops'&&!allowed('/data/overview')?':options':'');
-  if(route==='/data/goods')return route+':'+view.archive.from+':'+view.archive.to+':'+view.goodsPage;
-  return route==='/work'?route+':'+view.workDate+':'+view.workTab:route;
+  if(route==='/data/overview')return 'archive:'+view.archive.from+':'+view.archive.to;
+  return route==='/work'?route+':'+view.workDate:route;
 }
 
 function remember(key,data){
@@ -129,11 +171,11 @@ function load(key,request){
 async function reload(force=false){
   const version=++navigationVersion, route=state.route;
   const view={...state,archive:{...state.archive}};
-  activeRead=route&&!businessRoute()?dataKey(route,view):'';
+  activeRead=route&&hasMobileOverview(route)?dataKey(route,view):'';
   const key=activeRead, cached=readCache.get(key);
   const historyKey=route==='/data/overview'&&view.archive.from!==view.archive.to?'trend:'+key:'';
   const previousTrend=readCache.get(historyKey);
-  const expires=key.startsWith('archive:')||route==='/data/goods'?120000:15000;
+  const expires=key.startsWith('archive:')?120000:15000;
   const assemble=(data,trend)=>data&&historyKey&&trend?{...data,history:trend}:data??null;
   state.data=assemble(cached?.data,previousTrend?.data);state.error='';state.panel=null;render();
   if(!key)return;
@@ -198,16 +240,13 @@ function body(){
   if(state.phase!=='ready')return `<p class="connected-boot" role="status">${phaseNames.loading}</p>`;
   if(!state.route)return message('当前账号暂无可进入的模块。','logout','退出登录');
   const module=moduleFor(state.route);
-  const hasAlternate=state.route!=='/home'&&hasSummary(state.route);
-  const heading=`<div class="page-heading connected-page-heading"><h3 tabindex="-1">${esc(titleFor(state.route))}</h3>${
-    hasAlternate?button(state.full?'返回概览':'完整功能',state.full?'open':'full',state.route):''}</div>`;
+  const heading=`<div class="page-heading"><h3 tabindex="-1">${esc(titleFor(state.route))}</h3></div>`;
   const submenu=module.pages.length>1?`<nav class="subpages" aria-label="${esc(module.name)}">${module.pages.map(({href,label})=>
-    button(pageNames[href]??label,state.full?'full':'open',href,'',href===state.route?'aria-current="page"':'')).join('')}</nav>`:'';
-  if(businessRoute())return heading+submenu;
-  if(state.error&&!state.data)return heading+submenu+message(state.error,'reload');
-  if(!state.data)return heading+submenu+'<p class="connected-boot" role="status">正在读取数据…</p>';
-  const content=state.route==='/home'?home(state):dataRoute(state.route)?archive(state,allowed):state.route==='/work'?work(state):state.route==='/hr'?hr(state.data):
-    `<section class="hero"><span>企业账号</span><strong>${esc(state.user.displayName||state.user.username)}</strong></section>${button('退出登录','logout')}`;
+    button(pageNames[href]??label,'open',href,'',href===state.route?'aria-current="page"':'')).join('')}</nav>`:'';
+  if(!hasMobileOverview(state.route))return heading+submenu;
+  if(!state.data)return heading+submenu+(state.error?message(state.error,'reload'):
+    businessRoute()?'':'<p class="connected-boot" role="status">正在读取数据…</p>');
+  const content=state.route==='/home'?home(state):dataRoute(state.route)?archive(state,allowed):state.route==='/work'?work(state):hr(state.data);
   return heading+submenu+content+(state.error?message(state.error,'reload'):'');
 }
 
@@ -247,44 +286,27 @@ function showPanel(type,title,content){
   render();app.querySelector('.sheet-head [data-action="close"]')?.focus();
 }
 
-function showBusinessFrame(host){
-  const route=businessRoute()?state.route:null;
+function showBusiness(host){
+  const route=state.phase==='ready'&&businessRoute()?state.route:null;
   host.hidden=!route;
-  const url=route==='/notices'?'/people?pane=notices':state.compose?'/work?tab=reports&compose=1':route;
-  for(const [key,frame] of frames)frame.hidden=key!==url;
-  if(!url)return;
-  if(frames.has(url)){
-    const frame=frames.get(url);
-    frames.delete(url);frames.set(url,frame);
-    return;
-  }
-  const frame=document.createElement('iframe');
-  frame.title=titleFor(route);
-  frame.addEventListener('load',()=>{
-    const doc=frame.contentDocument;
-    if(!doc)return;
-    if(doc.querySelector('.login-page,#login-form')){
-      if(!frame.hidden)signInRequired();
-      return;
-    }
-    doc.documentElement.dataset.mobileBusiness='true';
-    if(!doc.head.querySelector('[data-mobile-business-css]')){
-      const sheet=doc.createElement('link');
-      sheet.rel='stylesheet';sheet.href='/mobile/connected.css';sheet.dataset.mobileBusinessCss='';
-      doc.head.append(sheet);
-    }
-  });
-  frame.src=url;
-  frames.set(url,frame);host.append(frame);
-  if(frames.size>4){
-    const [old,view]=frames.entries().next().value;
-    view.remove();frames.delete(old);
-  }
+  if(route&&businessScreen?.key===state.businessKey)return;
+  businessScreen?.stop();
+  businessScreen=undefined;
+  host.replaceChildren();
+  if(!route)return;
+  const root=document.createElement('section');
+  root.id='xm-content';
+  root.className='mobile-module xm-content xm-ui-scope';
+  root.dataset.xmHref=route;
+  root.setAttribute('aria-label',titleFor(route));
+  host.dataset.route=route;
+  host.append(root);
+  businessScreen={key:state.businessKey,stop:mountBusiness(root,route,route==='/data/overview')};
 }
 
 function render(){
   if(!app.querySelector('.connected-page')){
-    app.innerHTML='<div data-connected-header></div><div class="app-scroll"><div class="connected-page"></div><div class="connected-business" hidden></div></div><div class="connected-nav" hidden></div><div data-connected-panel></div>';
+    app.innerHTML='<div data-connected-header></div><div class="app-scroll"><div class="connected-page"></div><div class="mobile-business" hidden></div></div><div class="connected-nav" hidden></div><div data-connected-panel></div>';
   }
   const prior=app.querySelector('.app-scroll'), oldRoute=prior?.dataset.route;
   const scroll=oldRoute===state.route?prior.scrollTop:0, panel=state.panel;
@@ -292,8 +314,7 @@ function render(){
   header.innerHTML=shellHeader();
   prior.querySelector('.connected-page').innerHTML=body();
   prior.dataset.route=state.route??'';
-  prior.classList.toggle('has-business',Boolean(businessRoute()));
-  showBusinessFrame(prior.querySelector('.connected-business'));
+  showBusiness(prior.querySelector('.mobile-business'));
   tabs.hidden=state.phase!=='ready';tabs.innerHTML=tabs.hidden?'':nav();
   for(const element of [header,prior,tabs])element.inert=Boolean(panel);
   app.querySelector('[data-connected-panel]').innerHTML=panel?`<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(panel.title)}"><button class="scrim" type="button" tabindex="-1" aria-label="关闭面板" ${attrs('close')}></button>
@@ -349,7 +370,6 @@ app.addEventListener('click',async event=>{
   if(!target)return;
   const {action,value}=target.dataset;
   if(action==='open'){navigate(value);return;}
-  if(action==='full'){navigate(value,{full:true});return;}
   if(action==='back'){history.back();return;}
   if(action==='reconnect'){void connect();return;}
   if(action==='reload'){void reload(true);return;}
@@ -366,9 +386,8 @@ app.addEventListener('click',async event=>{
   if(action==='preset'){
     if(value==='custom'){showPanel('range','日期筛选',archiveForm());return;}
     if(!Object.hasOwn(presets,value))return;
-    const to=lastArchive();state.archive={from:shiftDay(to,1-presets[value]),to};state.preset=value;state.goodsPage=1;void reload();return;
+    const to=lastArchive();state.archive={from:shiftDay(to,1-presets[value]),to};state.preset=value;void reload();return;
   }
-  if(action==='product-page'){state.goodsPage=Number(value);void reload();return;}
   if(action==='profit-point'){
     const chart=target.closest('.connected-profit-chart');
     for(const point of chart.querySelectorAll('[data-action="profit-point"]'))point.setAttribute('aria-pressed',String(point===target));
@@ -380,14 +399,10 @@ app.addEventListener('click',async event=>{
   if(action==='live-status')state.live.status=value;
   if(action==='shop')state.live.scope=value;
   if(action==='expand'){showPanel('chart','实时成交额对比',`<div class="live-hero">${liveChart(homeSnapshot(scopeRows(state.data.records??[],state.live.scope)),true)}</div>`);return;}
-  if(action==='work-tab'){state.workTab=value;state.reportFilter='';void reload();return;}
   if(action==='report-filter')state.reportFilter=state.reportFilter===value?'':value;
-  if(action==='task'){
-    const task=(state.data.tasks??[]).find(task=>String(task.id)===value);
-    if(task)showPanel('task',task.title,`<p class="sheet-copy">${esc(task.description||task.content||task.due_at||'')}</p>`);
-    return;
+  if(action==='edit-report'&&state.data.permissions?.['work.reports']?.edit===true){
+    navigate('/work',{query:new URLSearchParams({tab:'reports',date:state.workDate,compose:'1'}),replace:true});return;
   }
-  if(action==='edit-report'&&state.data.permissions?.['work.reports']?.edit===true){navigate('/work',{full:true,compose:true});return;}
   if(action==='own-report'||action==='report'){
     const report=action==='own-report'?state.data.currentDaily:(state.data.dailies??[]).find(item=>String(item.id)===value&&item.submittedAt);
     if(report)showPanel('report','日报详情',reportDetail(report));
@@ -423,7 +438,9 @@ app.addEventListener('change',event=>{
     if(input.checked)state.live.columns.add(input.dataset.column);else state.live.columns.delete(input.dataset.column);
     app.querySelector('[data-live-stores]').innerHTML=shopRows(state);
   }
-  if(input.dataset.field==='work-date'&&input.value&&input.validity.valid){state.workDate=input.value;state.reportFilter='';void reload();}
+  if(input.dataset.field==='work-date'&&input.value&&input.validity.valid){
+    navigate('/work',{query:new URLSearchParams({tab:'reports',date:input.value}),replace:true});
+  }
 });
 
 app.addEventListener('submit',async event=>{
@@ -442,7 +459,7 @@ app.addEventListener('submit',async event=>{
     }else if(type==='range'){
       const from=values.get('from'),to=values.get('to');
       if(!validArchive(from,to,lastArchive()))throw new Error('请选择归档范围内的日期，结束日期不能早于开始日期。');
-      state.archive={from,to};state.preset='custom';state.goodsPage=1;await reload();
+      state.archive={from,to};state.preset='custom';await reload();
     }
   }catch(error){
     if(error.status===401&&type!=='login'){signInRequired();return;}

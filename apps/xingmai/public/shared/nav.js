@@ -1027,6 +1027,14 @@
 
   installCenterFetchGuard();
 
+  if (document.documentElement.dataset.runtime === "mobile") {
+    window.XmMobileRuntime = {
+      bindFeatureAccess,
+      invalidateCenterScope
+    };
+    return;
+  }
+
   let orgFlags = { shen: true, han: true, known: false, resolved: false };
 
   function mainVisible(user, flags) {

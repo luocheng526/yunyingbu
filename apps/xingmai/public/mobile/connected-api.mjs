@@ -44,7 +44,7 @@ export function mobileModules(access,user){
     if(!/^[a-z][a-z0-9-]*$/.test(id))return [];
     const key=moduleAliases[id]??id, root='/'+key;
     if(legacyHr&&!['/hr','/me'].includes(root))return [];
-    if(!canEnter(grants[root])||(key==='notices'&&!canEnter(grants['/people'])))return [];
+    if(!canEnter(grants[root]))return [];
     const children=grouped[key];
     const pages=children?children.flatMap(([slug,label,feature=slug])=>{
       const href=root+'/'+slug;
@@ -113,7 +113,7 @@ export async function loadRoute(route,state,signal){
     return {...board,goals:goals.goals??{}};
   }
   if(route==='/work')return request('/api/work/center?'+new URLSearchParams({
-    from:state.workDate,to:state.workDate,view:state.workTab,detail:'1',
+    from:state.workDate,to:state.workDate,view:'reports',detail:'1',
   }));
   if(route==='/hr'){
     const home=await request('/api/hr/home?range=7');
@@ -123,11 +123,7 @@ export async function loadRoute(route,state,signal){
     });
     return {...home,board:board.saved?board.board:null};
   }
-  if(route==='/me')return state.user;
-  const query=new URLSearchParams(state.archive);
-  if(route==='/data/goods')return api('/api/data/goods/catalog',{body:{...state.archive,page:state.goodsPage,pageSize:20},signal});
-  if(route==='/data/shops'&&!state.modules.some(module=>module.pages.some(page=>page.href==='/data/overview')))return request('/api/data/overview/options');
-  return request('/api/data/overview/channel?'+query);
+  return request('/api/data/overview/channel?'+new URLSearchParams(state.archive));
 }
 
 export async function loadArchiveHistory(archive,signal){

@@ -98,30 +98,20 @@ function profitTrend(history){
 export function archive(state,allowed){
   const {from,to}=state.archive, data=state.data;
   const heading=`<div class="market-archive-periods"><div class="chips date-chips">${presetLabels.map(([key,label])=>button(label,'preset',key,'',`aria-pressed="${state.preset===key}"`)).join('')}</div><output>${esc(from===to?from:from+' 至 '+to)}</output></div>`;
-  if(state.route==='/data/goods'){
-    const list=(data.records??[]).map(row=>({title:row.productName||row.skuName||row.skuId,note:row.skuId?`SKU ${row.skuId}`:'',value:cash(row.payAmount),tone:'up'}));
-    const page=Number(data.pagination?.page)||state.goodsPage, before=page>1, after=page<Number(data.pagination?.pages);
-    return heading+section('商品数据',rows(list))+`<div class="inline-actions">${before?button('上一页','product-page',page-1):''}${after?button('下一页','product-page',page+1):''}</div>`;
-  }
   const records=[...(data.records??data.shops??[])].sort((a,b)=>(number(b.payAmount)??-1)-(number(a.payAmount)??-1));
-  const list=rows(records.map(row=>({title:row.shopName,note:row.companyName,value:cash(row.payAmount),tone:'up'})));
-  if(state.route==='/data/shops')return heading+section('店铺数据',list);
+  const list=rows(records.slice(0,5).map(row=>({title:row.shopName,note:row.companyName,value:cash(row.payAmount),tone:'up'})));
   const metrics=[['成交额',cash(data.values?.payAmount)],['预估利润',cash(data.values?.profit)],['大毛利率',rate(data.values?.profitRate)],
     ['推广花费',cash(data.values?.promotionCost)],['推广费比',rate(data.values?.promotionRate)]];
   const card=`<section class="hero market-summary" aria-label="经营指标"><dl class="market-summary-grid">${metrics.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
     ${allowed('/data/shops')?button('查看店铺数据 ›','open','/data/shops','hero-link'):''}</section>`;
-  return heading+card+profitTrend(data.history??[])+section('店铺成交排行',list);
+  return heading+card+profitTrend(data.history??[])+section('店铺成交排行前五',list);
 }
 
 export function work(state){
   const data=state.data;
-  const reports=data.permissions?.['work.reports']??{}, tasks=data.permissions?.['work.tasks']??{};
-  const showReports=reports.see===true&&reports.enter===true, showTasks=tasks.see===true&&tasks.enter===true;
-  if(!showReports&&!showTasks)return empty('当前账号暂无日报和任务查看权限。');
-  const tab=showTasks&&(!showReports||state.workTab==='tasks')?'tasks':'reports';
-  const tabs=`<div class="content-tabs"><div class="chips">${showReports?button('日报','work-tab','reports','',`aria-pressed="${tab==='reports'}"`):''}${showTasks?button('任务','work-tab','tasks','',`aria-pressed="${tab==='tasks'}"`):''}</div></div>`;
-  const date=`<label class="work-report-date">${tab==='tasks'?'任务日期':'日报日期'}<input type="date" data-field="work-date" max="${esc(data.today||state.workDate)}" value="${esc(state.workDate)}"></label>`;
-  if(tab==='tasks')return tabs+date+section('任务列表',rows((data.tasks??[]).map(task=>({title:task.title,note:task.assigneeName,value:task.status||task.statusText||task.state,action:'task',id:task.id}))));
+  const reports=data.permissions?.['work.reports']??{};
+  if(reports.see!==true||reports.enter!==true)return '';
+  const date=`<label class="work-report-date">日报日期<input type="date" data-field="work-date" max="${esc(data.today||state.workDate)}" value="${esc(state.workDate)}"></label>`;
   const people=data.people??[];
   const hasSharedScope=people.some(person=>String(person.id)!==String(data.me?.id));
   const submitted=person=>['已提交','迟交'].includes(person.reportStatus);
@@ -135,11 +125,11 @@ export function work(state){
   const own=`<section class="app-section personal-daily"><div class="records-head"><h4>我的日报</h4>${tag(mine?.submittedAt?'已提交':mine?'草稿':'未提交',mine?.submittedAt?'up':'warn')}</div><div class="inline-actions work-actions">
     ${reports.edit===true?button(mine?.submittedAt?'修改日报':'写工作汇报','edit-report'):''}${mine?.submittedAt?button('查看日报','own-report'):''}</div></section>`;
   const reportRecords=new Map((data.dailies??[]).filter(report=>report.date===state.workDate&&report.submittedAt).map(report=>[String(report.personId),report]));
-  const reportsList=hasSharedScope?section('人员日报',rows(roster.map(person=>{
+  const reportsList=hasSharedScope?`<details${state.reportFilter?' open':''}><summary>人员日报（${roster.length}）</summary>`+rows(roster.map(person=>{
     const record=reportRecords.get(String(person.id));
     return {title:person.name,note:person.teamName,value:person.reportStatus,tone:submitted(person)?'up':'warn',action:record?'report':'',id:record?.id};
-  }))):'';
-  return tabs+date+summary+own+reportsList;
+  }))+'</details>':'';
+  return `<section class="mobile-work-summary">${date+summary+own+reportsList}</section>`;
 }
 
 export function hr(data){
