@@ -5,6 +5,7 @@ import { shanghaiYmd, shanghaiHour, shiftYmd, ymdList } from "./erp-days.js";
 export const BI_ARCHIVE_START = "2026-10-01";
 export const BI_META_DAY = "1970-01-01";
 const COLLECTION_HOUR = 8;
+const EVENING_REVIEW_HOUR = 19;
 const REVIEW_START = "2026-12-04";
 const DAILY_REVIEW_LAG_DAYS = 2;
 const pack = promisify(gzip);
@@ -73,6 +74,8 @@ export function archiveReviewDays(today = shanghaiYmd(), hour = shanghaiHour()) 
   for (const due of ymdList(REVIEW_START, through)) {
     schedule(shiftYmd(due, -DAILY_REVIEW_LAG_DAYS), due, "daily");
   }
+  const evening = hour < EVENING_REVIEW_HOUR ? shiftYmd(today, -1) : today;
+  if (evening >= REVIEW_START) schedule(shiftYmd(evening, -1), evening, "evening");
   for (let month = REVIEW_START.slice(0, 7) + "-01"; month <= through;) {
     const due = month.slice(0, 7) + "-03";
     if (due >= REVIEW_START && due <= through) {
@@ -670,7 +673,10 @@ export async function biArchiveStatus(now = new Date()) {
     expectedDays: days.length, completeDays: flags.filter(day => day.complete).length,
     coreDays: flags.filter(day => Object.values(day.core).every(Boolean)).length,
     days: flags, retryingDatasets: worker.failures.size,
-    schedule: { hour: COLLECTION_HOUR, reviewIntervalDays: 1, reviewLagDays: DAILY_REVIEW_LAG_DAYS, monthlyReviewDay: 3 },
+    schedule: {
+      hour: COLLECTION_HOUR, eveningReviewHour: EVENING_REVIEW_HOUR,
+      reviewIntervalDays: 1, reviewLagDays: DAILY_REVIEW_LAG_DAYS, monthlyReviewDay: 3
+    },
     reviews: {
       pendingDays: pending.length,
       lastCompleted: latestReview ? { day: latestReview.day, due: latestReview.due, checkedAt: latestReview.checkedAt } : null

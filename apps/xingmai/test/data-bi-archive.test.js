@@ -92,13 +92,16 @@ test("dates include October 1 and save a day after the next 08:00 at UTC+8", () 
   assert.equal(run.at(-1), "2026-12-02");
 });
 
-test("checks review two days back every day, plus the previous month on day 3", () => {
+test("reviews yesterday at 19:00, two days back at 08:00, and the previous month on day 3", () => {
   assert.deepEqual(archiveReviewDays("2026-12-04", 7), []);
   const first = { day: "2026-12-02", due: "2026-12-04", kind: "daily" };
   const second = { day: "2026-12-03", due: "2026-12-05", kind: "daily" };
   const third = { day: "2026-12-04", due: "2026-12-06", kind: "daily" };
+  const evening = { day: "2026-12-03", due: "2026-12-04", kind: "evening" };
   assert.deepEqual(archiveReviewDays("2026-12-04", 8), [first]);
-  assert.deepEqual(archiveReviewDays("2026-12-05", 7), [first]);
+  assert.deepEqual(archiveReviewDays("2026-12-04", 18), [first]);
+  assert.deepEqual(archiveReviewDays("2026-12-04", 19), [evening, first]);
+  assert.deepEqual(archiveReviewDays("2026-12-05", 7), [evening, first]);
   assert.deepEqual(archiveReviewDays("2026-12-05", 8), [second, first]);
   assert.deepEqual(archiveReviewDays("2026-12-06", 8), [third, second, first]);
   assert.equal(archiveReviewDays("2027-01-03", 7).some(job => job.kind === "monthly"), false);
@@ -267,6 +270,46 @@ test("archives created by the previous 02:00 schedule are corrected after 08:00"
   await worker.run();
   assert.deepEqual(checks.get(day), { day, due });
   assert.equal((await store.read(day, "channel")).data.summary.salesAmount, original.summary.salesAmount + 100);
+});
+
+test("evening review replaces the morning financial snapshot for yesterday before the next daily review", async () => {
+  const { store, erp, options } = fixture();
+  const day = "2026-12-07", due = "2026-12-08";
+  const { store: reviewable, checks } = withReviews(store);
+  let now = new Date(due + "T08:00:00+08:00");
+  let promotion = 3;
+  const source = {
+    ...erp,
+    async erpPost(path, params) {
+      const result = await erp.erpPost(path, params);
+      if (path === BI_PATHS.channel && params.startDate === day) result.summary.totalPromotionCost = promotion;
+      if (path === BI_PATHS.history && result[0].date === day) result[0].totalPromotionCost = promotion;
+      return result;
+    }
+  };
+  const worker = createBiArchiveWorker({
+    ...options, store: reviewable, loadErp: async () => source, clock: () => now, jobsPerRun: 0
+  });
+  await worker.run();
+  const costs = async () => [
+    (await store.read(day, "channel")).data.summary.totalPromotionCost,
+    (await store.read(day, "history")).data[0].totalPromotionCost
+  ];
+  assert.deepEqual(await costs(), [3, 3]);
+  promotion = 374;
+  now = new Date(due + "T18:59:00+08:00");
+  await worker.run();
+  assert.deepEqual(await costs(), [3, 3]);
+  now = new Date(due + "T19:00:00+08:00");
+  await worker.run();
+  assert.deepEqual(await costs(), [374, 374]);
+  assert.deepEqual(checks.get(day), { day, due });
+
+  promotion = 380;
+  now = new Date("2026-12-09T08:00:00+08:00");
+  await worker.run();
+  assert.deepEqual(await costs(), [380, 380]);
+  assert.deepEqual(checks.get(day), { day, due: "2026-12-09" });
 });
 
 test("publishing a complete review updates the archive and review marker in one transaction", async () => {
