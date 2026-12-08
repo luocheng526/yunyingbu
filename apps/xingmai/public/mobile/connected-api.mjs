@@ -13,18 +13,48 @@ export async function api(path,{body,signal}={}){
   return data;
 }
 
-export const capabilities={
-  '/home':['/home'], '/data/overview':['/data','/data/overview'], '/data/shops':['/data','/data/shops'],
-  '/data/goods':['/data','/data/goods'], '/work':['/work'], '/hr':['/hr'], '/me':['/me'],
-};
-
-export function allowedRoute(grants,route){
-  return Boolean(capabilities[route]?.every(path=>grants[path]?.see===true&&grants[path]?.enter===true));
+export async function session(){
+  const user=await api('/api/auth/me');
+  const acl=user.siteAcl;
+  const access=acl?.paths&&Array.isArray(acl.catalog)?
+    {configured:acl.configured,nav:acl.paths,catalog:acl.catalog}:
+    await api('/api/people/org/site-acl/me');
+  return {user,modules:mobileModules(access,user)};
 }
 
-export async function session(){
-  const [user,access]=await Promise.all([api('/api/auth/me'),api('/api/people/org/site-acl/me')]);
-  return {user,grants:access.nav??{}};
+const moduleAliases={shopkeep:'stores',agent:'agents',profile:'me'};
+const presentations={
+  home:['首页','⌂'],data:['数据','▥'],work:['工作','☷'],hr:['人事','◉'],me:['我的','●'],
+  bound:['边界','◈'],stores:['店铺','▤'],academy:['学院','▧'],people:['组织','♧'],
+  feedback:['反馈','◇'],releases:['发布','⇧'],notices:['公告','◌'],
+};
+const grouped={
+  bound:[['overview','经营数据'],['market','边界市场分析']],
+  data:[['overview'],['shops'],['goods']],
+  shen:[['jingcang'],['product'],['paid'],['recharge-rules',null,'recharge'],['training'],['tasks']],
+  han:[['selection'],['goods'],['paid'],['recharge-rules',null,'recharge'],['training']],
+  academy:[['courses'],['exams'],['handbook']],
+};
+const canEnter=capability=>capability?.see===true&&capability.enter===true;
+
+export function mobileModules(access,user){
+  const grants=access.nav??{};
+  const legacyHr=access.configured===false&&user.desk==='hr';
+  return (access.catalog??[]).flatMap(({id,name,features=[]})=>{
+    if(!/^[a-z][a-z0-9-]*$/.test(id))return [];
+    const key=moduleAliases[id]??id, root='/'+key;
+    if(legacyHr&&!['/hr','/me'].includes(root))return [];
+    if(!canEnter(grants[root])||(key==='notices'&&!canEnter(grants['/people'])))return [];
+    const children=grouped[key];
+    const pages=children?children.flatMap(([slug,label,feature=slug])=>{
+      const href=root+'/'+slug;
+      if(!canEnter(grants[href]??(key==='bound'?grants[root]:null)))return [];
+      return [{href,label:label??features.find(row=>row.id===id+'.'+feature)?.name??name}];
+    }):[{href:root,label:name}];
+    if(!pages.length)return [];
+    const [short,icon]=presentations[key]??[String(name).slice(0,4),'▦'];
+    return [{key,name,short,icon,pages}];
+  });
 }
 
 export const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -82,7 +112,9 @@ export async function loadRoute(route,state,signal){
     })]);
     return {...board,goals:goals.goals??{}};
   }
-  if(route==='/work')return request('/api/work/center?'+new URLSearchParams({from:state.workDate,to:state.workDate}));
+  if(route==='/work')return request('/api/work/center?'+new URLSearchParams({
+    from:state.workDate,to:state.workDate,view:state.workTab,detail:'1',
+  }));
   if(route==='/hr'){
     const home=await request('/api/hr/home?range=7');
     const board=await request('/api/hr/board?date='+encodeURIComponent(today())).catch(error=>{
@@ -94,12 +126,11 @@ export async function loadRoute(route,state,signal){
   if(route==='/me')return state.user;
   const query=new URLSearchParams(state.archive);
   if(route==='/data/goods')return api('/api/data/goods/catalog',{body:{...state.archive,page:state.goodsPage,pageSize:20},signal});
-  if(route==='/data/shops'&&!allowedRoute(state.grants,'/data/overview'))return request('/api/data/overview/options');
-  const report=await request('/api/data/overview/channel?'+query);
-  if(route!=='/data/overview'||state.archive.from===state.archive.to)return report;
-  const history=await request('/api/data/bi/history?'+query).catch(error=>{
-    if(error.status===401||signal.aborted)throw error;
-    return {};
-  });
-  return {...report,history:(history.records??[]).filter(row=>row.name>=state.archive.from&&row.name<=state.archive.to)};
+  if(route==='/data/shops'&&!state.modules.some(module=>module.pages.some(page=>page.href==='/data/overview')))return request('/api/data/overview/options');
+  return request('/api/data/overview/channel?'+query);
+}
+
+export async function loadArchiveHistory(archive,signal){
+  const history=await api('/api/data/bi/history?'+new URLSearchParams(archive),{signal});
+  return (history.records??[]).filter(row=>row.name>=archive.from&&row.name<=archive.to);
 }

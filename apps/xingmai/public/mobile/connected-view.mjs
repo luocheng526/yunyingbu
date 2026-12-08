@@ -120,16 +120,21 @@ export function work(state){
   const tabs=`<div class="content-tabs"><div class="chips">${showReports?button('日报','work-tab','reports','',`aria-pressed="${tab==='reports'}"`):''}${showTasks?button('任务','work-tab','tasks','',`aria-pressed="${tab==='tasks'}"`):''}</div></div>`;
   const date=`<label class="work-report-date">${tab==='tasks'?'任务日期':'日报日期'}<input type="date" data-field="work-date" max="${esc(data.today||state.workDate)}" value="${esc(state.workDate)}"></label>`;
   if(tab==='tasks')return tabs+date+section('任务列表',rows((data.tasks??[]).map(task=>({title:task.title,note:task.assigneeName,value:task.status||task.statusText||task.state,action:'task',id:task.id}))));
-  const direct=(data.people??[]).filter(person=>data.me?.id&&String(person.parentId||person.supervisorId||'')===String(data.me.id)&&person.id!==data.me.id);
+  const people=data.people??[];
+  const hasSharedScope=people.some(person=>String(person.id)!==String(data.me?.id));
   const submitted=person=>['已提交','迟交'].includes(person.reportStatus);
-  const roster=direct.filter(person=>!state.reportFilter||(person.required&&(state.reportFilter==='submitted'?submitted(person):!submitted(person))));
-  const summary=direct.length?`<section class="hero work-report-summary"><div class="hero-line"><h4>${state.workDate===data.today?'今日日报':'日报提交情况'}</h4><span>直属下属 · 应提交 ${direct.filter(person=>person.required).length} 人</span></div><div class="work-report-counts">
-    ${[['submitted','已提交',direct.filter(person=>person.required&&submitted(person)).length],['missing','未提交',direct.filter(person=>person.required&&!submitted(person)).length]].map(([key,name,count])=>`<button type="button" ${attrs('report-filter',key)} aria-pressed="${state.reportFilter===key}"><span>${name}</span><b>${count}</b><small>人</small></button>`).join('')}</div></section>`:'';
+  const roster=people.filter(person=>!state.reportFilter||(person.required&&(state.reportFilter==='submitted'?submitted(person):!submitted(person))));
+  const should=data.counts?.should??people.filter(person=>person.required).length;
+  const reported=data.counts?.reported??people.filter(person=>person.required&&submitted(person)).length;
+  const missing=data.counts?.missing??should-reported;
+  const summary=hasSharedScope?`<section class="hero work-report-summary"><div class="hero-line"><h4>${state.workDate===data.today?'今日日报':'日报提交情况'}</h4><span>应提交 ${esc(should)} 人</span></div><div class="work-report-counts">
+    ${[['submitted','已提交',reported],['missing','未提交',missing]].map(([key,name,count])=>`<button type="button" ${attrs('report-filter',key)} aria-pressed="${state.reportFilter===key}"><span>${name}</span><b>${esc(count)}</b><small>人</small></button>`).join('')}</div></section>`:'';
   const mine=data.currentDaily;
   const own=`<section class="app-section personal-daily"><div class="records-head"><h4>我的日报</h4>${tag(mine?.submittedAt?'已提交':mine?'草稿':'未提交',mine?.submittedAt?'up':'warn')}</div><div class="inline-actions work-actions">
     ${reports.edit===true?button(mine?.submittedAt?'修改日报':'写工作汇报','edit-report'):''}${mine?.submittedAt?button('查看日报','own-report'):''}</div></section>`;
-  const reportsList=direct.length?section('直属日报',rows(roster.map(person=>{
-    const record=(data.dailies??[]).find(report=>report.personId===person.id&&report.date===state.workDate&&report.submittedAt);
+  const reportRecords=new Map((data.dailies??[]).filter(report=>report.date===state.workDate&&report.submittedAt).map(report=>[String(report.personId),report]));
+  const reportsList=hasSharedScope?section('人员日报',rows(roster.map(person=>{
+    const record=reportRecords.get(String(person.id));
     return {title:person.name,note:person.teamName,value:person.reportStatus,tone:submitted(person)?'up':'warn',action:record?'report':'',id:record?.id};
   }))):'';
   return tabs+date+summary+own+reportsList;
@@ -150,15 +155,3 @@ export function reportDetail(report){
   const items=Object.entries(report?.notes??{}).filter(([,value])=>typeof value==='string'&&value.trim());
   return `<p class="sheet-copy">${esc(report?.personName)} ${esc(report?.date)}</p>${items.length?items.map(([label,value])=>`<section class="detail-summary daily-read-section"><b>${esc(label)}</b><p class="sheet-copy">${esc(value)}</p></section>`).join(''):empty('没有可显示的日报内容。')}`;
 }
-
-export function reportFields(data){
-  const settings=data.settings?.reportFields??{};
-  const fields=settings[data.me?.orgRole]??settings[data.me?.role];
-  return [...new Set([...(Array.isArray(fields)?fields:[]),...Object.keys(data.currentDaily?.notes??{})])].filter(value=>typeof value==='string').slice(0,30);
-}
-
-export const editingReport=data=>{
-  const fields=reportFields(data);
-  return fields.length?`<form class="form" data-form="report">${fields.map((label,index)=>`<label>${esc(label)}<textarea name="field-${index}">${esc(data.currentDaily?.notes?.[label])}</textarea></label>`).join('')}
-    <div class="inline-actions">${!data.currentDaily?.submittedAt?'<button type="submit" class="section-action" value="draft">保存草稿</button>':''}<button type="submit" class="primary" value="submit">提交日报</button></div><p class="connected-error" data-form-error role="alert" hidden></p></form>`:empty('当前账号暂无可填写的日报模板。');
-};
