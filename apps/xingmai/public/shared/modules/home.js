@@ -6608,6 +6608,23 @@
         });
       }
       var boardSeq = 0;
+      var boardOrganization = null;
+      var boardOrganizationUntil = 0;
+      function dashboardVisible() {
+        return !dead && !document.hidden && !root.closest('[hidden]');
+      }
+      function readBoardOrganization() {
+        if (boardOrganization && Date.now() < boardOrganizationUntil) return boardOrganization;
+        boardOrganizationUntil = Infinity;
+        boardOrganization = Promise.all([
+          api('/api/people'), api('/api/people/shops'), api('/api/people/grants'),
+          api('/api/people/org/stores?_=' + Date.now())
+        ]).then(function (organization) {
+          boardOrganizationUntil = organization.every(Boolean) ? Date.now() + 30000 : 0;
+          return organization;
+        });
+        return boardOrganization;
+      }
       function refreshRange() {
         clearRangeData(state);
         if (state.view === "live") {
@@ -6706,7 +6723,7 @@
       function pollLive2() {
         window.clearTimeout(live2Poll);
         live2Poll = window.setTimeout(function () {
-          if (dead || state.view !== "live2") {
+          if (!dashboardVisible() || state.view !== "live2") {
             return;
           }
           watchLive2();
@@ -6757,10 +6774,7 @@
         return Promise.all([
           fetchRangePack(state.from, state.to, state.user),
           fetchRangePack(prev.from, prev.to, state.user),
-          api("/api/people"),
-          api("/api/people/shops"),
-          api("/api/people/grants"),
-          api("/api/people/org/stores?_=" + Date.now())
+          readBoardOrganization()
         ]).then(function (pack) {
           if (dead || seq !== boardSeq) {
             return;
@@ -6768,13 +6782,14 @@
           var rangePack = pack[0] || { records: [], summary: null };
           var prevPack = pack[1] || { records: [], summary: null };
           var catalogPack = { records: rangePack.records.concat(prevPack.records) };
-          var people = pack[2] && pack[2].people ? pack[2].people : [];
-          var peopleShops = pack[3] || { shops: [] };
-          var grants = pack[4] && pack[4].grants ? pack[4].grants : [];
-          var dutyShops = dutyShopsFrom(pack[5], peopleShops);
+          var organization = pack[2];
+          var people = organization[0]?.people || [];
+          var peopleShops = organization[1] || { shops: [] };
+          var grants = organization[2]?.grants || [];
+          var dutyShops = dutyShopsFrom(organization[3], peopleShops);
           state.people = people;
           state.dutyShops = dutyShops;
-          state.orgIdle = orgIdleNames(pack[5]);
+          state.orgIdle = orgIdleNames(organization[3]);
           state.rangePack = rangePack;
           state.prevPack = prevPack;
           state.dutyReady = true;
@@ -7954,14 +7969,19 @@
       } else {
         pullLive();
       }
-      poll = window.setInterval(function () {
+      function refreshVisibleDashboard() {
+        if (!dashboardVisible()) return;
         if (state.view === "live" || state.view === "company") {
           pullLive();
         }
         if (state.view === "live2") {
           watchLive2();
         }
-      }, LIVE_REFRESH_MS);
+      }
+      poll = window.setInterval(refreshVisibleDashboard, LIVE_REFRESH_MS);
+      document.addEventListener('visibilitychange', refreshVisibleDashboard);
+      var paneVisibility = new MutationObserver(refreshVisibleDashboard);
+      paneVisibility.observe(root, { attributes: true, attributeFilter: ['hidden'] });
       if (!state.user || !state.user.username) {
         api("/api/auth/me").then(function (user) {
           if (dead || !user) {
@@ -7987,6 +8007,8 @@
         window.removeEventListener("focus", onFeeResume);
         window.removeEventListener("pagehide", onFeePageHide);
         document.removeEventListener("visibilitychange", onFeeVisibility);
+        document.removeEventListener('visibilitychange', refreshVisibleDashboard);
+        paneVisibility.disconnect();
         clearLiveRowPicked();
         if (deskTimer) {
           window.clearInterval(deskTimer);
