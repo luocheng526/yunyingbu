@@ -2185,3 +2185,113 @@ html[data-theme=dark] .work-page .work-summary-panel {
 @keyframes wc-mgmt-bar { from { transform:scaleY(0); } to { transform:scaleY(1); } }
 @keyframes wc-mgmt-meter { from { transform:scaleX(0); } to { transform:scaleX(1); } }
 @keyframes wc-mgmt-line { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+
+.wc .wc-task-ui-shortcuts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.wc .wc-task-ui-shortcuts .wc-task-metric { position: relative; padding-inline-end: 31px; user-select: none; }
+.wc .wc-task-ui-card-grip {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 36px;
+  color: var(--wc-dash-muted);
+  opacity: .65;
+  cursor: grab;
+  touch-action: none;
+}
+.wc .wc-task-ui-shortcuts .wc-task-metric:hover .wc-task-ui-card-grip { opacity: 1; }
+.wc .wc-task-ui-shortcuts-dragging :is(.wc-task-metric, .wc-task-ui-card-grip) { cursor: grabbing; }
+.wc .wc-task-ui-shortcuts .wc-task-ui-card-dragging { opacity: .55; }
+.wc .wc-task-ui-shortcuts :is(.wc-task-ui-drop-before, .wc-task-ui-drop-after) { border-color: var(--wc-blue); background: var(--wc-dash-soft); }
+.wc .wc-task-ui-shortcuts .wc-task-ui-drop-before { box-shadow: inset 3px 0 var(--wc-blue); }
+.wc .wc-task-ui-shortcuts .wc-task-ui-drop-after { box-shadow: inset -3px 0 var(--wc-blue); }
+.wc .wc-task-ui-shortcut-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wc .wc-task-ui-shortcuts .wc-overview-icon-received { color: #14795c; background: #e4f6ef; }
+.wc .wc-task-ui-shortcuts [data-task-shortcut="published"] .wc-overview-icon { color: #6943b5; background: #f1eaff; }
+.wc .wc-task-ui-title { column-gap: 14px; flex-wrap: wrap; }
+.wc .wc-task-ui-head { margin-bottom: 11px; }
+.wc .wc-task-controls { max-width: 100%; justify-content: flex-end; min-width: 0; }
+.wc .wc-task-ui-count { min-width: 20px; padding: 0 5px; border-radius: 20px; background: var(--wc-dash-field); font-size: 11px; line-height: 19px; text-align: center; color: var(--wc-dash-muted); font-variant-numeric: tabular-nums; }
+.wc .wc-task-workspace .wc-task-table th:nth-child(1) { width: max(116px, 10%); }
+.wc .wc-task-workspace .wc-task-table th:nth-child(2) { width: 78px; }
+.wc .wc-task-workspace .wc-task-table th:nth-child(9) { width: max(112px, 8%); }
+.wc .wc-task-ui-column-filter {
+  position: relative;
+  display: inline-grid;
+  max-width: 100%;
+  gap: 1px;
+  padding: 3px 5px;
+  margin: -3px -5px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+.wc .wc-task-ui-column-filter-caption { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.wc .wc-task-ui-column-filter-caption .wc-task-ui-icon { width: 13px; height: 13px; color: var(--wc-blue); }
+.wc .wc-task-ui-column-filter.is-filtered, .wc .wc-task-ui-column-filter:hover { background: var(--wc-dash-soft); color: var(--wc-blue); }
+.wc .wc-task-ui-column-filter:focus-within { outline: 2px solid var(--wc-blue); outline-offset: 1px; }
+.wc .wc-task-ui-column-filter-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 500; }
+.wc .wc-task-ui-column-filter select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.wc .wc-task-workspace .wc-table-wrap + .wc-empty { margin-top: 8px; }
+
+.wc .wc-task-ui-icon { width: 15px; height: 15px; flex: 0 0 auto; }
+.wc .wc-task-ui-search, .wc .wc-task-ui-control {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--wc-dash-line);
+  border-radius: 7px;
+  background: var(--wc-dash-surface);
+  color: var(--wc-dash-text);
+  white-space: nowrap;
+}
+.wc .wc-task-ui-search { width: 224px; padding: 0 8px; }
+.wc .wc-task-ui-search .wc-task-ui-icon { color: var(--wc-dash-muted); }
+.wc .wc-task-ui-search input { border: 0; background: transparent; color: inherit; padding: 4px 0; min-width: 0; width: 100%; }
+.wc .wc-task-ui-search input::-webkit-search-cancel-button { appearance: none; }
+.wc .wc-task-ui-search button { display: inline-flex; padding: 2px; border: none; border-radius: 4px; background: var(--wc-dash-field); color: inherit; }
+.wc .wc-task-ui-search button[hidden] { display: none; }
+.wc details.wc-task-ui-popover { position: relative; }
+.wc details.wc-task-ui-popover > summary.wc-task-ui-control { padding: 0 8px; list-style: none; font-weight: 550; }
+.wc .wc-task-ui-control::-webkit-details-marker { display: none; }
+.wc .wc-task-ui-popover[open] > summary, .wc .wc-task-ui-control:hover { border-color: var(--wc-blue); }
+.wc .wc-task-ui-filter-panel {
+  position: absolute;
+  inset: calc(100% + 7px) 0 auto auto;
+  display: grid;
+  gap: 12px;
+  width: min(350px, calc(100vw - 36px));
+  max-height: min(70vh, 520px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--wc-dash-line);
+  border-radius: 10px;
+  background: var(--wc-dash-surface);
+  box-shadow: 0 12px 35px #17366323;
+  z-index: 6;
+}
+.wc .wc-task-ui-filter-grid, .wc .wc-task-ui-date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.wc .wc-task-ui-date-fields[hidden] { display: none; }
+.wc .wc-task-ui-filter-panel :is(select, input) { min-height: 34px; padding: 5px 7px; background: var(--wc-dash-surface); color: var(--wc-dash-text); }
+.wc .wc-task-ui-filter-actions { display: flex; justify-content: flex-end; gap: 7px; }
+.wc .wc-task-ui-filter-actions .wc-btn { padding: 5px 9px; }
+.wc .wc-task-ui-results-foot { margin-top: 9px; }
+
+
+.wc .wc-task-controls { display:flex; align-items:center; justify-content:flex-end; gap:8px; max-width:100%; }
+.wc .wc-task-ui-filter-actions .wc-task-review-link { margin-inline-end:auto; }
+@container (max-width: 760px) {
+  .wc .wc-task-ui-shortcuts { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .wc .wc-task-controls { flex-wrap:wrap; justify-content:flex-start; }
+}
+@container (max-width: 550px) {
+  .wc .wc-task-ui-shortcuts { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .wc .wc-task-ui-shortcuts .wc-task-metric { min-height:60px; }
+  .wc .wc-task-ui-shortcuts .wc-task-metric:last-child { grid-column:1/-1; }
+  .wc .wc-task-controls { width:100%; }
+  .wc .wc-task-ui-search { flex:1 1 145px; width:auto; }
+  .wc .wc-task-ui-filter-panel { position:fixed; inset:auto 12px 12px; width:auto; max-height:68vh; z-index:12; }
+}

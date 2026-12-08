@@ -6,8 +6,9 @@
   const link=(label,action,id)=>`<button type="button" class="wc-link" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
   const badge=(label,tone='')=>`<span class="wc-badge ${tone}">${esc(label)}</span>`;
   const taskPriorityTones=new Map([['紧急','urgent'],['高','high'],['普通','normal'],['低','low']]);
+  const taskPriorityLabel=priority=>taskPriorityTones.has(priority)?priority:'普通';
   function taskPriorityBadge(priority){
-    const label=taskPriorityTones.has(priority)?priority:'普通';
+    const label=taskPriorityLabel(priority);
     return `<span class="wc-task-priority" data-priority="${taskPriorityTones.get(label)}">${label}</span>`;
   }
   const status=s=>badge(s,['已完成','已提交','已解决'].includes(s)?'green':['未提交','已退回','已取消'].includes(s)?'red':s==='迟交'?'orange':['进行中','待验收'].includes(s)?'blue':'');
@@ -93,7 +94,7 @@
     form.closest('dialog').addEventListener('click',e=>{if(!picker.contains(e.target))picker.open=false;});
     refresh();
   }
-  const table=(headers,rows,centerMetrics=false,className='')=>rows.length?`<div class="wc-table-wrap"><table class="wc-table${centerMetrics?' wc-table-metrics':''}${className?' '+className:''}"><thead><tr>${headers.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty('暂无记录','调整筛选条件，或开始记录工作。');
+  const table=(headers,rows,centerMetrics=false,className='',{heading=esc,emptyMessage=''}={})=>rows.length||emptyMessage?`<div class="wc-table-wrap"><table class="wc-table${centerMetrics?' wc-table-metrics':''}${className?' '+className:''}"><thead><tr>${headers.map(x=>`<th scope="col" aria-label="${esc(x)}">${heading(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${rows.length?'':emptyMessage}`:empty('暂无记录','调整筛选条件，或开始记录工作。');
   const personCell=p=>`<div class="wc-person"><span class="wc-avatar">${esc(p.name?.slice(-2))}</span><div>${link(p.name,'person',p.id)}<div class="wc-small">${esc(p.role)}${p.orgRole&&p.orgRole!==p.role&&p.role==='员工'?' · '+esc(p.orgRole):''}</div></div></div>`;
   const progress=(n,label='')=>`<span class="wc-small">${esc(label||n+'%')}</span><div class="wc-progress"><span style="width:${Math.max(0,Math.min(100,Number(n)||0))}%"></span></div>`;
   async function api(path,body,method='POST',signal){
@@ -102,7 +103,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-list-priority',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-shortcuts',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -299,18 +300,22 @@
       view.showModal();
       view.querySelectorAll('form').forEach(form=>window.XmWorkRich.upgrade(form));
     }
-    function toolbar(personal=false){
+    function workFilterFields(personal=false){
       const options=data.options;
-      const single=tab==='overview';
       const reports=tab==='reports';
-      const showYesterday=tab==='overview'||reports;
       const teams=[...new Map(options.people.filter(p=>p.teamId).map(p=>[p.teamId,{id:p.teamId,name:p.teamName}])).values()];
       const shops=reports?[...new Map([...options.shops,...(data.shopDiarySummary?.shops||[])].map(shop=>[String(shop.id),shop])).values()]:options.shops;
-      const fields=[
+      return [
         ['组织板块','board',options.boards,'全部组织板块'],['团队','team',teams,'全部团队'],
         ['岗位','role',options.roles,'全部岗位'],['员工','person',options.people,'全部员工'],
         ['店铺','shop',shops,'全部店铺'],['部门','department',options.departments,'全部部门']
       ].filter(([,key])=>!reports||!personal||key==='shop');
+    }
+    function toolbar(personal=false){
+      const single=tab==='overview';
+      const reports=tab==='reports';
+      const showYesterday=tab==='overview'||reports;
+      const fields=workFilterFields(personal);
       const choices=fields.map(([label,key,rows,blank])=>select(label,key,rows,filters[key],blank)).join('');
       const dates=single?`<input aria-label="工作日期" name="from" type="date" required max="${esc(data.today)}" value="${esc(filters.to)}" data-overview-date>`:
         `<label><span>工作日期</span><input aria-label="开始日期" name="from" type="date" value="${filters.from}"></label><span class="wc-muted">至</span><input aria-label="结束日期" name="to" type="date" value="${filters.to}">`;
@@ -367,6 +372,7 @@
         done:'M21 12a9 9 0 1 1-5.3-8.2M8 11.5l3 3L21 5',
         review:'M9 4H5v17h14V4h-4M9 3h6v4H9zM8.5 13l2 2 4-4',
         late:'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+        received:'M3 13l3-8h12l3 8v6H3zM3 13h5l2 3h4l2-3h5',
         daily:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'
       };
       return `<span class="wc-overview-icon wc-overview-icon-${kind}" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[kind]}"/></svg></span>`;
@@ -754,7 +760,7 @@
     function taskListButton(label,id,className){
       return `<button type="button" class="wc-task-open ${className}" data-action="task" data-id="${esc(id)}" title="查看任务详情"><span>${esc(label)}</span></button>`;
     }
-    function taskTable(rows){
+    function taskTable(rows,presentation){
       return table(['负责人 / 团队','优先级','任务','任务说明','发布时间','截止时间','进度','状态','实际发布人','操作'],rows.map(t=>{
         const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
         return [
@@ -769,13 +775,369 @@
           `<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,
           taskListButton('查看详情',t.id,'wc-task-list-action')
         ];
-      }),false,'wc-task-table');
+      }),false,'wc-task-table',presentation);
     }
+    const taskShortcuts = [
+      ['all', '全部可见', 'task'],
+      ['published', '我发布的任务', 'daily'],
+      ['mine', '我收到的任务', 'received'],
+      ['overdue', '已逾期', 'late'],
+      ['completed', '已完成', 'done']
+    ];
+    const taskShortcutStorageKey = () => 'xm.work.task-shortcut-order.' + data.me.id;
+    let taskShortcutOrder;
+    let taskShortcutDrag = null;
+    let suppressTaskShortcutClick = false;
+    const taskColumnSelections = { ownership: null, priority: null, status: null, publisher: null };
+    const taskPeriods = [['today', '今天'], ['week', '近7天'], ['yesterday', '昨天'], ['30days', '近30天'], ['month', '本月'], ['lastmonth', '上月'], ['custom', '自定义日期']];
+
+    function taskPeriodRange(period) {
+      const today = data.today;
+      if (period === 'week') return [daysBefore(today, 6), today];
+      if (period === 'yesterday') return Array(2).fill(daysBefore(today, 1));
+      if (period === '30days') return [daysBefore(today, 29), today];
+      if (period === 'month') return [today.slice(0, 7) + '-01', today];
+      if (period === 'lastmonth') {
+        const end = daysBefore(today.slice(0, 7) + '-01', 1);
+        return [end.slice(0, 7) + '-01', end];
+      }
+      return [today, today];
+    }
+
+    function currentTaskPeriod() {
+      return taskPeriods.slice(0, -1).find(([key]) => {
+        const [from, to] = taskPeriodRange(key);
+        return from === filters.from && to === filters.to;
+      })?.[0] || 'custom';
+    }
+
+    function optionsMarkup(options, current) {
+      return options.map(([value, label]) => `<option value="${esc(value)}"${value === current ? ' selected' : ''}>${esc(label)}</option>`).join('');
+    }
+
+    function readTaskShortcutOrder() {
+      const defaults = taskShortcuts.map(([key]) => key);
+      try {
+        const stored = JSON.parse(localStorage.getItem(taskShortcutStorageKey()));
+        if (Array.isArray(stored)) return [...new Set([...stored.filter(key => defaults.includes(key)), ...defaults])];
+      } catch { /* Keep the default order if browser storage is unavailable. */ }
+      return defaults;
+    }
+
+    function taskShortcutCards() {
+      taskShortcutOrder ||= readTaskShortcutOrder();
+      return `<div class="wc-task-metrics wc-task-ui-shortcuts" role="group" aria-label="任务快捷卡片" aria-description="可拖动排序，也可按住 Shift 并按左右方向键排序">
+        <span class="wc-task-ui-shortcut-announcement" role="status"></span>
+        ${taskShortcutOrder.map(key => {
+          const [, label, icon] = taskShortcuts.find(([id]) => id === key);
+          return `<button type="button" class="wc-task-metric" data-task-shortcut="${key}" aria-pressed="${key === mode}" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight">
+            <span class="wc-task-metric-value"><span>${label}</span><strong>${filteredTaskRows(key, true).length}</strong></span>${overviewIcon(icon)}
+            <span class="wc-task-ui-card-grip" aria-hidden="true" title="拖动排序">${taskControlIcon('grip')}</span>
+          </button>`;
+        }).join('')}
+      </div>`;
+    }
+
+    function moveTaskShortcut(source, target) {
+      if (!target || target === source || !source.isConnected || source.parentElement !== target.parentElement) return;
+      const group = source.parentElement;
+      const key = source.dataset.taskShortcut;
+      const from = taskShortcutOrder.indexOf(key);
+      const to = taskShortcutOrder.indexOf(target.dataset.taskShortcut);
+      group.insertBefore(source, from < to ? target.nextElementSibling : target);
+      taskShortcutOrder.splice(from, 1);
+      taskShortcutOrder.splice(to, 0, key);
+      try {
+        localStorage.setItem(taskShortcutStorageKey(), JSON.stringify(taskShortcutOrder));
+      } catch { /* The order still applies to this page. */ }
+      source.focus({ preventScroll: true });
+      const [, label] = taskShortcuts.find(([id]) => id === key);
+      group.querySelector('.wc-task-ui-shortcut-announcement').textContent = `${label}已移到第 ${to + 1} 位`;
+    }
+
+    function finishTaskShortcutDrag(commit) {
+      if (!taskShortcutDrag) return;
+      const { source, target, moved, pointerId } = taskShortcutDrag;
+      taskShortcutDrag = null;
+      if (!moved) return;
+      suppressTaskShortcutClick = true;
+      source.classList.remove('wc-task-ui-card-dragging');
+      source.parentElement?.classList.remove('wc-task-ui-shortcuts-dragging');
+      target?.classList.remove('wc-task-ui-drop-before', 'wc-task-ui-drop-after');
+      if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
+      if (commit) moveTaskShortcut(source, target);
+    }
+
+    function taskStatusLabels(task) {
+      return [task.state, task.overdue && '已逾期', task.returned && '已退回', task.blocked && '有阻碍', task.delayed && '已延期'].filter(Boolean);
+    }
+
+    function taskPublisherOption(task) {
+      const label = task.publisherName || '未记录';
+      return [task.publisher == null || task.publisher === '' ? `name:${label}` : `id:${task.publisher}`, label];
+    }
+
+    function taskOwnershipOptions(task) {
+      const people = owners(task).filter(person => person.name).map(person => [
+        person.id ? `person:id:${person.id}` : `person:name:${person.name}`, person.name
+      ]);
+      const team = task.team_name || '团队待确认';
+      return [...people, [task.team_id ? `team:id:${task.team_id}` : `team:name:${team}`, team]];
+    }
+
+    function filteredTaskRows(filter = mode, ignoreSearch = false) {
+      const { ownership, priority, status, publisher } = taskColumnSelections;
+      return tasksForMode(filter, ignoreSearch).filter(task =>
+        (!ownership || taskOwnershipOptions(task).some(([value]) => value === ownership.value)) &&
+        (!priority || taskPriorityLabel(task.priority) === priority.value) &&
+        (!status || taskStatusLabels(task).includes(status.value)) &&
+        (!publisher || taskPublisherOption(task)[0] === publisher.value)
+      );
+    }
+
+    function taskColumnFilter(key, label, allLabel, options, groups) {
+      const selected = taskColumnSelections[key];
+      if (selected) options.set(selected.value, selected.label);
+      const value = selected?.value || '';
+      const entries = [...options];
+      const choices = groups ? Object.entries(groups).map(([prefix, group]) => {
+        const items = entries.filter(([id]) => id.startsWith(prefix + ':'));
+        return items.length ? `<optgroup label="${esc(group)}">${optionsMarkup(items, value)}</optgroup>` : '';
+      }).join('') : optionsMarkup(entries, value);
+      return `<label class="wc-task-ui-column-filter${selected ? ' is-filtered' : ''}" title="${selected ? esc(label + ' · ' + selected.label) : '筛选' + label}">
+        <span class="wc-task-ui-column-filter-caption"><span>${label}</span>${taskControlIcon('funnel')}</span>
+        ${selected ? `<span class="wc-task-ui-column-filter-value">${esc(selected.label)}</span>` : ''}
+        <select aria-label="筛选${label}" data-task-column-filter="${key}">${optionsMarkup([['', allLabel]], value)}${choices}</select>
+      </label>`;
+    }
+
+    function taskFilterHeading(label) {
+      if (label === '负责人 / 团队') {
+        return taskColumnFilter('ownership', label, '全部负责人和团队', new Map(data.tasks.flatMap(taskOwnershipOptions)), { person: '负责人', team: '团队' });
+      }
+      if (label === '优先级') {
+        return taskColumnFilter('priority', label, '全部优先级', new Map([...taskPriorityTones.keys()].map(priority => [priority, priority])));
+      }
+      if (label === '状态') {
+        const statuses = [...new Set(data.tasks.flatMap(taskStatusLabels))];
+        return taskColumnFilter('status', label, '全部状态', new Map(statuses.map(state => [state, state])));
+      }
+      if (label === '实际发布人') return taskColumnFilter('publisher', label, '全部发布人', new Map(data.tasks.map(taskPublisherOption)));
+      return esc(label);
+    }
+
+    function taskFilterMenu({ includeDate = false, dateOnly = false } = {}) {
+      const current = currentTaskPeriod();
+      const periodLabel = current === 'custom' ? [filters.from, filters.to].join(' 至 ') : taskPeriods.find(([key]) => key === current)[1];
+      const fields = dateOnly ? [] : workFilterFields();
+      const count = fields.filter(([, key]) => filters[key]).length;
+      const date = includeDate ? `<label class="wc-field"><span>工作日期</span><select name="taskPeriod" data-task-list-period>${optionsMarkup(taskPeriods, current)}</select></label>
+        <div class="wc-task-ui-date-fields" ${current === 'custom' ? '' : 'hidden'}>
+          <label class="wc-field"><span>开始日期</span><input name="from" type="date" value="${esc(filters.from)}" required></label>
+          <label class="wc-field"><span>结束日期</span><input name="to" type="date" value="${esc(filters.to)}" required></label>
+        </div>` : '';
+      const org = dateOnly ? '' : `<div class="wc-task-ui-filter-grid">${fields.map(([label, key, options, blank]) => select(label, key, options, filters[key], blank)).join('')}</div>`;
+      const review = !dateOnly && can('acceptance') ? btn('任务验收', 'taskView', 'wc-task-review-link', 'data-id="acceptance"') : '';
+      return `<details class="wc-task-ui-popover">
+        <summary class="wc-task-ui-control">${dateOnly ? taskControlIcon('calendar') + '<span>' + esc(periodLabel) + '</span>' : taskControlIcon('filter') + '<span>筛选</span>' + (count ? '<span class="wc-task-ui-count">' + count + '</span>' : '')}${taskControlIcon('chevron')}</summary>
+        <form class="wc-task-ui-filter-panel" data-task-list-filter>
+          ${date}${org}
+          <div class="wc-task-ui-filter-actions">${review}${dateOnly ? '' : '<button type="button" class="wc-btn" data-task-reset-filters>重置</button>'}<button type="submit" class="wc-btn primary">应用${dateOnly ? '日期' : '筛选'}</button></div>
+        </form>
+      </details>`;
+    }
+
+    function taskControlIcon(name) {
+      const paths = {
+        calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4m8-4v4M3 10h18"/>',
+        filter: '<path d="M4 7h16M7 12h10m-7 5h4"/>',
+        funnel: '<path d="M3 5h18l-7 8v5l-4 2v-7Z"/>',
+        grip: '<path stroke-width="3" d="M9 5h.01m5.99 0h.01M9 12h.01m5.99 0h.01M9 19h.01m5.99 0h.01"/>',
+        search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>',
+        chevron: '<path d="m7 10 5 5 5-5"/>',
+        close: '<path d="m7 7 10 10M17 7 7 17"/>'
+      };
+      return `<svg class="wc-task-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+    }
+
+    function taskListSearch() {
+      return `<form class="wc-task-ui-search" role="search" data-task-list-search>
+        ${taskControlIcon('search')}<input name="search" type="search" aria-label="搜索任务" placeholder="搜索任务、人员或店铺" value="${esc(search)}">
+        <button type="button" data-task-clear-search aria-label="清除搜索" ${search ? '' : 'hidden'}>${taskControlIcon('close')}</button>
+      </form>`;
+    }
+
+    function taskListResults() {
+      const rows = filteredTaskRows();
+      const size = 12;
+      const max = Math.max(1, Math.ceil(rows.length / size));
+      page = Math.min(page, max);
+      const emptyTitle = search ? '没有找到匹配的任务' : '当前筛选下暂无任务';
+      const emptyMessage = empty(emptyTitle, search ? '可以换个关键词试试。' : '可以调整筛选条件查看其他任务。');
+      const tableMarkup = taskTable(rows.slice((page - 1) * size, page * size), { heading: taskFilterHeading, emptyMessage });
+      return `${tableMarkup}<div class="wc-foot wc-task-ui-results-foot"><span role="status" aria-live="polite">共 ${rows.length} 项任务${max > 1 ? ` · 第 ${page} / ${max} 页` : ''}</span>
+        ${max > 1 ? `<div class="wc-actions">${btn('上一页', 'prev', '', page === 1 ? 'disabled' : '')}${btn('下一页', 'next', '', page === max ? 'disabled' : '')}</div>` : ''}
+      </div>`;
+    }
+
+    function taskWorkspace() {
+      const title = taskShortcuts.find(([key]) => key === mode && (key === 'mine' || key === 'published'))?.[1] || '任务清单';
+      const controls = `<div class="wc-task-controls">${taskListSearch()}${taskFilterMenu({ includeDate: true, dateOnly: true })}${taskFilterMenu()}</div>`;
+      return taskShortcutCards() + compactCard(title, `<div data-task-list-results>${taskListResults()}</div>`, controls, 'wc-work-sheet wc-task-sheet wc-task-workspace');
+    }
+
+    root.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      suppressTaskShortcutClick = false;
+      const source = event.target.closest('[data-task-shortcut]');
+      if (!source || (event.pointerType === 'touch' && !event.target.closest('.wc-task-ui-card-grip'))) return;
+      taskShortcutDrag = { source, target: null, pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    }, { signal: abort.signal });
+
+    document.addEventListener('pointermove', event => {
+      const drag = taskShortcutDrag;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const { source } = drag;
+      if (!source.isConnected) {
+        finishTaskShortcutDrag(false);
+        return;
+      }
+      if (!drag.moved) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 7) return;
+        drag.moved = true;
+        source.setPointerCapture(event.pointerId);
+        source.classList.add('wc-task-ui-card-dragging');
+        source.parentElement.classList.add('wc-task-ui-shortcuts-dragging');
+      }
+      const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-task-shortcut]');
+      const target = hit && hit !== source && hit.parentElement === source.parentElement ? hit : null;
+      if (drag.target === target) return;
+      drag.target?.classList.remove('wc-task-ui-drop-before', 'wc-task-ui-drop-after');
+      drag.target = target;
+      if (target) {
+        const from = taskShortcutOrder.indexOf(source.dataset.taskShortcut);
+        const to = taskShortcutOrder.indexOf(target.dataset.taskShortcut);
+        target.classList.add(from < to ? 'wc-task-ui-drop-after' : 'wc-task-ui-drop-before');
+      }
+    }, { signal: abort.signal });
+
+    document.addEventListener('pointerup', event => {
+      if (event.pointerId === taskShortcutDrag?.pointerId) finishTaskShortcutDrag(true);
+    }, { signal: abort.signal });
+
+    document.addEventListener('pointercancel', event => {
+      if (event.pointerId === taskShortcutDrag?.pointerId) finishTaskShortcutDrag(false);
+    }, { signal: abort.signal });
+
+    root.addEventListener('click', event => {
+      const queue = event.target.closest('[data-task-shortcut]');
+      if (queue) {
+        if (suppressTaskShortcutClick && event.detail !== 0) {
+          suppressTaskShortcutClick = false;
+          event.preventDefault();
+          return;
+        }
+        const next = queue.dataset.taskShortcut;
+        mode = next;
+        page = 1;
+        paint();
+        root.querySelector(`[data-task-shortcut="${next}"]`)?.focus({ preventScroll: true });
+      }
+      if (event.target.closest('[data-task-clear-search]')) {
+        const input = root.querySelector('[data-task-list-search] input');
+        input.value = '';
+        input.focus();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      if (event.target.closest('[data-task-reset-filters]')) {
+        const form = event.target.closest('form');
+        form.querySelectorAll('select').forEach(select => select.selectedIndex = 0);
+        form.querySelector('[data-task-list-period]')?.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }, { signal: abort.signal });
+
+    root.addEventListener('input', event => {
+      if (!event.target.matches('[data-task-list-search] input') || event.isComposing) return;
+      search = event.target.value.trim();
+      page = 1;
+      root.querySelector('[data-task-list-results]').innerHTML = taskListResults();
+      root.querySelector('[data-task-clear-search]').hidden = !event.target.value;
+    }, { signal: abort.signal });
+
+    root.addEventListener('compositionend', event => {
+      if (event.target.matches('[data-task-list-search] input')) event.target.dispatchEvent(new Event('input', { bubbles: true }));
+    }, { signal: abort.signal });
+
+    root.addEventListener('change', event => {
+      const select = event.target;
+      if (select.matches('[data-task-column-filter]')) {
+        const key = select.dataset.taskColumnFilter;
+        taskColumnSelections[key] = select.value ? { value: select.value, label: select.selectedOptions[0].textContent } : null;
+        const scrollLeft = select.closest('.wc-table-wrap').scrollLeft;
+        page = 1;
+        paint();
+        const nextSelect = root.querySelector(`[data-task-column-filter="${key}"]`);
+        nextSelect.closest('.wc-table-wrap').scrollLeft = scrollLeft;
+        nextSelect.focus({ preventScroll: true });
+        return;
+      }
+      if (select.matches('[data-task-list-period]')) {
+        const form = select.form;
+        const [from, to] = select.value === 'custom' ? [filters.from, filters.to] : taskPeriodRange(select.value);
+        form.elements.from.value = from;
+        form.elements.to.value = to;
+        form.elements.to.setCustomValidity('');
+        form.querySelector('.wc-task-ui-date-fields').hidden = select.value !== 'custom';
+        return;
+      }
+      if (select.type === 'date' && select.form?.matches('[data-task-list-filter]')) select.form.elements.to.setCustomValidity('');
+    }, { signal: abort.signal });
+
+    root.addEventListener('submit', async event => {
+      const form = event.target;
+      if (form.matches('[data-task-list-search]')) event.preventDefault();
+      if (!form.matches('[data-task-list-filter]')) return;
+      event.preventDefault();
+      const values = new FormData(form);
+      if (values.has('from') && values.get('from') > values.get('to')) {
+        form.elements.to.setCustomValidity('结束日期不能早于开始日期');
+        form.elements.to.reportValidity();
+        return;
+      }
+      for (const key of Object.keys(filters)) if (values.has(key)) filters[key] = values.get(key);
+      const dateOnly = values.has('from') && !values.has('board');
+      page = 1;
+      await reload();
+      const menus = root.querySelectorAll('.wc-task-ui-popover summary');
+      menus[dateOnly ? 0 : menus.length - 1]?.focus({ preventScroll: true });
+    }, { signal: abort.signal });
+
+    document.addEventListener('click', event => {
+      root.querySelectorAll('.wc-task-ui-popover[open]').forEach(menu => { if (!menu.contains(event.target)) menu.open = false; });
+    }, { signal: abort.signal });
+
+    root.addEventListener('keydown', event => {
+      const source = event.target.closest('[data-task-shortcut]');
+      if (source && event.shiftKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        event.preventDefault();
+        const target = event.key === 'ArrowLeft' ? source.previousElementSibling : source.nextElementSibling;
+        if (target?.matches('[data-task-shortcut]')) moveTaskShortcut(source, target);
+        return;
+      }
+      if (event.key !== 'Escape') return;
+      finishTaskShortcutDrag(false);
+      const menu = event.target.closest('.wc-task-ui-popover[open]');
+      if (!menu) return;
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    }, { signal: abort.signal });
+
+    const usesTaskWorkspace=()=>taskView==='list'&&!isAssistant()&&can('tasks');
     function tasks(){
+      if (usesTaskWorkspace()) return taskWorkspace();
       const acceptance=taskView==='acceptance';
       const modes=acceptance?[['all','待验收','review'],['review','由我验收','task'],['processed','我已处理','done']]
-        :isAssistant()?[['all','全部任务','task'],...assistantStages.map(([key,label,icon])=>[key,label,icon]),['overdue','已逾期','late']]
-        :[['all','全部可见','task'],['pending','待验收','review'],['overdue','已逾期','late'],['completed','已完成','done']];
+        :[['all','全部任务','task'],...assistantStages.map(([key,label,icon])=>[key,label,icon]),['overdue','已逾期','late']];
       const rows=tasksForMode(),size=12,max=Math.max(1,Math.ceil(rows.length/size));
       page=Math.min(page,max);
       const views=isAssistant()?'':`<nav class="wc-subtabs" aria-label="任务管理导航">${[['list','任务列表','tasks'],['acceptance','任务验收','acceptance']].filter(([, ,feature])=>can(feature)).map(([key,label])=>`
@@ -784,10 +1146,8 @@
         <button type="button" class="wc-task-metric" data-action="mode" data-id="${key}" aria-pressed="${mode===key}">
           <span class="wc-task-metric-value"><span>${label}</span><strong>${key===mode?rows.length:tasksForMode(key).length}</strong></span>${overviewIcon(icon)}
         </button>`).join('')}</div>`;
-      const personal=acceptance||isAssistant()?'':`<div class="wc-subtabs" role="group" aria-label="任务归属">${[['mine','我收到的'],['published','我发布的']].map(([key,label])=>
-        btn(label,'mode',mode===key?'active':'',`data-id="${key}" aria-pressed="${mode===key}"`)).join('')}</div>`;
       return `${metrics}${compactCard(acceptance?'验收清单':'任务清单',`
-        <div class="wc-task-tools">${personal}
+        <div class="wc-task-tools">
           <form data-form="search" class="wc-toolbar">
             <input class="wc-search" name="search" aria-label="搜索任务" placeholder="搜索任务、人员或店铺" value="${esc(search)}">
             <button class="wc-btn" type="submit">搜索</button>
@@ -1070,9 +1430,9 @@
       const body=!tab?empty('尚未开放工作功能','请在组织中心配置工作中心的功能与操作权限。')
         :tab==='overview'?overview(navigation):tab==='tasks'?tasks():tab==='reports'?reports():settingsPage();
       const descriptions={tasks:isAssistant()?'查看个人任务并跟进执行进度。':'跟进任务进度、验收和逾期事项。',reports:'填写日报，查看提交情况、工作汇总和自主工作记录。',settings:'配置日报规则、提醒和日报模板。'};
-      const showFilters=tab==='tasks'||tab==='reports';
+      const showFilters=tab==='tasks'&&!usesTaskWorkspace()||tab==='reports';
       const pageBody=tab==='overview'?body:`<div class="wc-dashboard wc-compact-dashboard wc-work-stack">
-        ${workIntro(descriptions[tab],showFilters?workDate():'')}${navigation}
+        ${workIntro(descriptions[tab],(tab==='tasks'||showFilters)?workDate():'')}${navigation}
         ${showFilters?`<div class="wc-dash-control-row wc-overview-tools">${toolbar(isAssistant())}</div>`:''}
         <div class="wc-work-content">${body}</div>
       </div>`;
