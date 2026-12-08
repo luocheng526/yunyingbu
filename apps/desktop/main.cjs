@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, Menu, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { centeredBounds, allowedUrl, desktopOrigin, updateWindowChrome } = require('./window-policy.cjs');
+const { centeredBounds, allowedUrl, desktopOrigin, updateWindowChrome, applyWindowsCornerShape } = require('./window-policy.cjs');
 const { UpdateService } = require('./update-service.cjs');
 const { startReplacement } = require('./portable-update.cjs');
 const { createUpdateFetch } = require('./update-network.cjs');
@@ -338,6 +338,7 @@ function createWindow(initialUrl) {
     },
   });
   const window = mainWindow;
+  if (windows) applyWindowsCornerShape(window);
   const contents = window.webContents;
   let workspaceBounds;
   let finishInitialLayout;

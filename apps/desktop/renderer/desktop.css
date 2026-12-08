@@ -153,8 +153,8 @@ html.xm-native .xd-sidebar .xm-menu {
   gap: 4px;
   padding: 12px var(--xd-sidebar-inset);
   overflow: hidden auto;
-  scrollbar-width: thin;
 }
+html.xm-native .xd-sidebar :is(.xm-menu, .xm-submenu) { scrollbar-width: none !important; }
 html.xm-native .xd-sidebar .xm-menu-main { flex: 1 1 auto; }
 html.xm-native .xd-sidebar .xm-menu-foot {
   flex: 0 1 auto;
