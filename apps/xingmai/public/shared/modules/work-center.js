@@ -9,6 +9,7 @@
   const percent=n=>n==null?'—':n+'%';
   const daysBefore=(date,count)=>new Date(Date.parse(date)-count*86400000).toISOString().slice(0,10);
   const when=v=>v?(/Z$/.test(v)?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):v.replace('T',' ')):'—';
+  const taskPublishedAt=task=>task.created_at||task.events?.find(event=>event.action==='发布任务')?.at;
   const empty=(title,detail='')=>`<div class="wc-empty"><strong>${esc(title)}</strong>${esc(detail)}</div>`;
   const card=(title,body,actions='',heading='h2')=>`<section class="wc-card"><div class="wc-card-head"><${heading}>${esc(title)}</${heading}><div class="wc-actions">${actions}</div></div>${body}</section>`;
   const field=(label,name,type='text',value='',full=false,extra='')=>`<label class="wc-field ${full?'full':''}"><span>${esc(label)}</span>${type==='textarea'?`<textarea name="${esc(name)}" ${extra}>${esc(value)}</textarea>`:`<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}>`}</label>`;
@@ -96,7 +97,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-daily-draft-history',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-published-at',mount(root){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
@@ -749,12 +750,13 @@
       return `<button type="button" class="wc-task-open ${className}" data-action="task" data-id="${esc(id)}" title="查看任务详情"><span>${esc(label)}</span></button>`;
     }
     function taskTable(rows){
-      return table(['负责人 / 团队','任务','任务说明','截止时间','进度','状态','实际发布人','操作'],rows.map(t=>{
+      return table(['负责人 / 团队','任务','任务说明','发布时间','截止时间','进度','状态','实际发布人','操作'],rows.map(t=>{
         const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
         return [
           `<div>${esc(ownerNames(t))}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,
           `${taskListButton(t.title,t.id,'wc-task-list-title')}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}`,
           taskListPreview(t),
+          esc(when(taskPublishedAt(t))),
           esc(when(t.due_at)),
           progress(t.progress||0,taskProgress(t)),
           `<div class="wc-badges">${status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>`,
@@ -1222,7 +1224,7 @@
     }
     function taskHistoryProgress(task){
       const events=currentTaskEvents(task);
-      const publishedAt=task.created_at||task.events?.find(event=>event.action==='发布任务')?.at;
+      const publishedAt=taskPublishedAt(task);
       const executionAt=events.find(event=>['开始执行','更新进度'].includes(event.action))?.at;
       const submittedAt=task.submitted_at||events.findLast(event=>event.action==='提交检查')?.at;
       const returnedAt=events.findLast(event=>event.action==='退回修改')?.at;
