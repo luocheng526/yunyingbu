@@ -10,7 +10,8 @@ const lastArchive=()=>shiftDay(today(),-1);
 const presets={day:1,week:7,month:30};
 const initialArchive=()=>({from:lastArchive(),to:lastArchive()});
 const state={phase:'loading',user:null,modules:[],route:null,businessKey:'',dataTab:null,data:null,error:'',panel:null,preset:'day',archive:initialArchive(),
-  workDate:today(),reportFilter:'',tabs:[],live:{scope:'',status:'',query:'',fee:'',metric:'deal',hour:null,columns:new Set(['deal','spend','fee'])}};
+  query:new URLSearchParams(),workDate:today(),workSection:'reports',reportFilter:'',taskFilter:'',workLimit:8,
+  tabs:[],live:{scope:'',status:'',query:'',fee:'',metric:'deal',hour:null,columns:new Set(['deal','spend','fee'])}};
 const readCache=new Map(), reads=new Map();
 let businessScreen;
 let activeRead='', navigationVersion=0, chartPointer, accessCheckedAt=0, reviewAccess;
@@ -37,6 +38,30 @@ const moduleFor=route=>{
 const allowed=route=>Boolean(moduleFor(route));
 const titleFor=route=>pageNames[route]??moduleFor(route)?.pages.find(page=>page.href===route)?.label??moduleFor(route)?.name??'';
 const dataRoute=route=>route?.startsWith('/data/');
+const hrSections=[['attendance','数据看板'],['clock','考勤管理'],['staff','员工管理'],['recruit','招聘管理'],['overtime','奋斗时长'],['org','组织架构']];
+const workFeatures=['overview','tasks','acceptance','settings','records','messages','publish'];
+const workStarter={overview:'[data-action="tab"][data-id="overview"]',publish:'[data-action="publish"]',
+  records:'[data-action="newWork"]',messages:'[data-action="notifications"]'};
+function canFeature(module,feature,right='enter'){
+  const acl=state.user?.siteAcl;
+  if(!acl?.configured)return true;
+  const grant=acl.modules?.[module]?.features?.[module+'.'+feature];
+  return grant?.see===true&&grant.enter===true&&grant[right]===true;
+}
+const hrChoices=()=>hrSections.filter(([key])=>canFeature('hr',key));
+function hrTab(){
+  const preferred=state.query.get('hrTab');
+  const choices=hrChoices();
+  return choices.some(([key])=>key===preferred)?preferred:choices[0]?.[0];
+}
+function workDesk(){
+  const feature=state.query.get('mobileFeature');
+  if(state.query.get('compose')==='1')return canFeature('work','reports','edit');
+  if(state.query.has('task')||state.query.has('taskId'))return canFeature('work','tasks')||canFeature('work','acceptance');
+  if(['taskMine','taskReview','taskPublish','acceptance','settings'].includes(state.query.get('tab')))return true;
+  return workFeatures.includes(feature)&&canFeature('work',feature,['records','publish'].includes(feature)?'edit':'enter');
+}
+const hrDesk=()=>Boolean(hrTab()&&(hrTab()!=='attendance'||state.query.get('insights')==='1'));
 const summaryFeatures={'/home':['home','home.realtime'],'/hr':['hr','hr.attendance']};
 function hasSummary(route){
   if(!Object.hasOwn(pageNames,route))return false;
@@ -45,8 +70,13 @@ function hasSummary(route){
   const permitted=acl.modules?.[feature[0]]?.features?.[feature[1]];
   return permitted?.see===true&&permitted.enter===true;
 }
-const hasMobileOverview=route=>['/home','/data/overview','/work','/hr'].includes(route)&&hasSummary(route);
-const businessRoute=()=>state.route&&(state.route!=='/home'||!hasMobileOverview(state.route));
+const hasMobileOverview=route=>{
+  if(route==='/work')return !workDesk()&&(canFeature('work','reports')||canFeature('work','tasks'));
+  if(route==='/hr')return !hrDesk()&&hrTab()==='attendance';
+  return ['/home','/data/overview'].includes(route)&&hasSummary(route);
+};
+const businessRoute=()=>state.route&&(!['/home','/work','/hr'].includes(state.route)||
+  (state.route==='/hr'?hrDesk():!hasMobileOverview(state.route)));
 const firstRoute=()=>state.modules[0]?.pages[0]?.href;
 function clearReadCache(){
   activeRead='';
@@ -91,9 +121,13 @@ function navigate(route,{replace=false,query=new URLSearchParams(),hash=''}={}){
   }
   if(next==='/work'){
     const date=url.searchParams.get('date');
-    state.workDate=date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<=today()?date:today();
+    state.workDate=date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date))&&shiftDay(date,0)===date&&date<=today()?date:today();
+    state.workSection=url.searchParams.get('tab')==='tasks'||!canFeature('work','reports')?'tasks':'reports';
     state.reportFilter='';
+    state.taskFilter='';
+    state.workLimit=8;
   }
+  state.query=url.searchParams;
   url.hash=hash;
   state.businessKey=next+'?'+url.searchParams.toString()+hash;
   if(url.href!==location.href)history[replace?'replaceState':'pushState'](null,'',url);
@@ -244,11 +278,16 @@ function body(){
   const heading=`<div class="page-heading"><h3 tabindex="-1">${esc(titleFor(state.route))}</h3></div>`;
   const submenu=module.pages.length>1?`<nav class="subpages" aria-label="${esc(module.name)}">${module.pages.map(({href,label})=>
     button(pageNames[href]??label,'open',href,'',href===state.route?'aria-current="page"':'')).join('')}</nav>`:'';
+  const hrMenu=state.route==='/hr'? `<nav class="mobile-hr-tabs" aria-label="智能人事功能">${hrChoices().map(([id,label])=>
+    button(label,'hr-tab',id,'',id===hrTab()?'aria-current="page"':'')).join('')}</nav>`:'';
+  if(state.route==='/work'&&workDesk())return heading+button('返回工作总览','work-home','','section-action work-overview-back');
+  if(state.route==='/hr'&&!hrTab())return heading+message('当前账号暂无可查看的人事功能。');
+  if(state.route==='/hr'&&hrDesk())return heading+hrMenu;
   if(!hasMobileOverview(state.route))return heading+submenu;
-  if(!state.data)return heading+submenu+(state.error?message(state.error,'reload'):
+  if(!state.data)return heading+hrMenu+submenu+(state.error?message(state.error,'reload'):
     businessRoute()?'':'<p class="connected-boot" role="status">正在读取数据…</p>');
   const content=state.route==='/home'?home(state):dataRoute(state.route)?archive(state,allowed):state.route==='/work'?work(state):hr(state.data);
-  return heading+submenu+content+(state.error?message(state.error,'reload'):'');
+  return (state.route==='/work'&&content?'':heading)+hrMenu+submenu+content+(state.error?message(state.error,'reload'):'');
 }
 
 function allModules(){
@@ -287,6 +326,19 @@ function showPanel(type,title,content){
   render();app.querySelector('.sheet-head [data-action="close"]')?.focus();
 }
 
+function openMountedControl(root,selector){
+  const observe=new MutationObserver(click);
+  function click(){
+    const control=root.querySelector(selector);
+    if(!control||control.hidden||control.disabled)return;
+    observe.disconnect();
+    control.click();
+  }
+  observe.observe(root,{childList:true,subtree:true});
+  click();
+  return ()=>observe.disconnect();
+}
+
 function showBusiness(host){
   const route=state.phase==='ready'&&businessRoute()?state.route:null;
   host.hidden=!route;
@@ -302,7 +354,11 @@ function showBusiness(host){
   root.setAttribute('aria-label',titleFor(route));
   host.dataset.route=route;
   host.append(root);
-  businessScreen={key:state.businessKey,stop:mountBusiness(root,route,route==='/data/overview')};
+  host.dataset.mobileDetail=route==='/hr'||(route==='/work'&&workDesk())?'true':'false';
+  const selector=route==='/hr'&&hrTab()!=='attendance'?'.hr-tab[data-tab="'+hrTab()+'"]':
+    route==='/work'?workStarter[state.query.get('mobileFeature')]:'';
+  const onMount=selector?()=>openMountedControl(root,selector):undefined;
+  businessScreen={key:state.businessKey,stop:mountBusiness(root,route,route==='/data/overview',onMount)};
 }
 
 function render(){
@@ -373,6 +429,19 @@ app.addEventListener('click',async event=>{
   const {action,value}=target.dataset;
   if(action==='open'){navigate(value);return;}
   if(action==='back'){history.back();return;}
+  if(action==='hr-tab'&&hrChoices().some(([key])=>key===value)){
+    navigate('/hr',{query:new URLSearchParams({hrTab:value})});return;
+  }
+  if(action==='hr-insights'&&canFeature('hr','attendance')){
+    navigate('/hr',{query:new URLSearchParams({hrTab:'attendance',insights:'1'})});return;
+  }
+  if(action==='work-home'){
+    navigate('/work',{query:new URLSearchParams({date:state.workDate})});return;
+  }
+  if(action==='work-feature'&&workFeatures.includes(value)&&canFeature('work',value,['records','publish'].includes(value)?'edit':'enter')){
+    const tab=['tasks','acceptance','overview','settings'].includes(value)?value:value==='publish'?'tasks':'overview';
+    navigate('/work',{query:new URLSearchParams({tab,date:state.workDate,mobileFeature:value})});return;
+  }
   if(action==='reconnect'){void connect();return;}
   if(action==='reload'){void reload(true);return;}
   if(action==='logout'){
@@ -401,7 +470,16 @@ app.addEventListener('click',async event=>{
   if(action==='live-status')state.live.status=value;
   if(action==='shop')state.live.scope=value;
   if(action==='expand'){showPanel('chart','实时成交额对比',`<div class="live-hero">${liveChart(homeSnapshot(scopeRows(state.data.records??[],state.live.scope)),true)}</div>`);return;}
-  if(action==='report-filter')state.reportFilter=state.reportFilter===value?'':value;
+  if(action==='work-section'){
+    state.workSection=value;state.workLimit=8;
+  }
+  if(action==='work-more')state.workLimit+=8;
+  if(action==='report-filter'){
+    state.workSection='reports';state.reportFilter=value;state.workLimit=8;
+    render();
+    if(target.classList.contains('mobile-work-count'))app.querySelector('#mobile-work-details')?.scrollIntoView({block:'start'});
+    return;
+  }
   if(action==='edit-report'&&state.data.permissions?.['work.reports']?.edit===true){
     navigate('/work',{query:new URLSearchParams({tab:'reports',date:state.workDate,compose:'1'}),replace:true});return;
   }
@@ -411,18 +489,14 @@ app.addEventListener('click',async event=>{
     return;
   }
   if(action==='work-task-summary'){
-    const data=state.data.taskCenter;
-    const review=data?.permissions?.['work.acceptance'];
-    if(!data||!['done','open','review'].includes(value)||(value==='review'&&!(review?.see&&review.enter)))return;
-    const shanghaiDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
-    const dayOf=date=>String(date??'').endsWith('Z')?shanghaiDay.format(new Date(date)):String(date??'').slice(0,10);
-    const done=task=>task.status==='已完成'&&dayOf(task.completed_at)<=state.workDate;
-    const eligible=(data.tasks??[]).filter(task=>task.status!=='已取消'&&(value==='review'?task.status==='待检查':
-      dayOf(task.due_at)===state.workDate&&(value==='done'?done(task):!done(task))));
-    const titles={done:'已完成任务',open:'未完成任务',review:'待验收任务'};
-    const details=rows(eligible.map(task=>({title:task.title,note:[task.assigneeName,task.due_at?.slice(0,16).replace('T',' ')].filter(Boolean).join(' · '),
-      value:task.status==='已完成'&&!done(task)?'后续完成':task.state||task.status})));
-    showPanel('task-summary',titles[value],details);
+    state.workSection='tasks';state.taskFilter=value;state.workLimit=8;
+    render();
+    if(target.classList.contains('mobile-work-count'))app.querySelector('#mobile-work-details')?.scrollIntoView({block:'start'});
+    return;
+  }
+  if(action==='open-work-task'&&state.data.taskCenter?.tasks?.some(task=>String(task.id)===value)){
+    const tab=state.workDate===today()?'tasks':'reports';
+    navigate('/work',{query:new URLSearchParams({tab,date:state.workDate,task:value})});
     return;
   }
   if(action==='attendance'){

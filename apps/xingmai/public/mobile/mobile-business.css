@@ -111,3 +111,16 @@ html[data-runtime="mobile"] :is(.wc-dialog,.wc-dialog-card,.fb-overlay-card,.xm-
 .mobile-business[data-route="/me"] #me-tabs [data-me-tab].on {background:#e5efff;color:#1b4d9c}
 .mobile-business[data-route="/me"] .me-dev {gap:6px!important;min-width:0!important}
 .mobile-business[data-route="/me"] .me-note-item {align-items:flex-start}
+.mobile-business[data-route="/hr"][data-mobile-detail="true"] .hr-tabs {display:none!important}
+.mobile-business[data-route="/hr"][data-mobile-detail="true"] .hr-dashboard-title {display:none}
+.mobile-business[data-route="/me"] .me-banner [data-go="security"] {display:none}
+.mobile-business[data-route="/me"] .me-profile .xm-ui-card__body {min-height:91px}
+.mobile-business[data-route="/me"] #me-tabs [role="tablist"] {
+  display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px!important;
+  width:100%;padding:4px;border:1px solid #dce6f5;border-radius:12px;background:#e9f0fb;
+}
+.mobile-business[data-route="/me"] #me-tabs [data-me-tab] {
+  white-space:normal!important;min-width:0!important;padding:4px 1px!important;
+  line-height:1.25;font-size:11.5px;border:0;border-radius:8px;background:transparent;
+}
+.mobile-business[data-route="/me"] #me-tabs [data-me-tab].on {background:#fff;box-shadow:0 2px 5px #223c6618}

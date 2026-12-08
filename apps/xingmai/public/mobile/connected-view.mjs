@@ -107,57 +107,112 @@ export function archive(state,allowed){
   return heading+card+profitTrend(data.history??[])+section('店铺成交排行前五',list);
 }
 
+const canWork=grant=>grant?.see===true&&grant.enter===true;
+const shanghaiDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+const taskDay=date=>String(date??'').endsWith('Z')?shanghaiDay.format(new Date(date)):String(date??'').slice(0,10);
+const workFilters=(items,selection,action)=>`<div class="mobile-work-filters" role="group" aria-label="明细状态">${items.map(([key,label])=>
+  button(label,action,key,'',`aria-pressed="${selection===key}"`)).join('')}</div>`;
+const percentage=value=>value==null?'—':esc(value)+'%';
+const progress=value=>value==null?'':`<progress class="mobile-work-progress" max="100" value="${esc(value)}"></progress>`;
+const workCardStats=(action,items,unit)=>`<div class="mobile-work-counts">${items.map(([key,label,value])=>
+  `<button class="mobile-work-count" type="button" ${attrs(action,key)}><span>${label}</span><b>${esc(value)}<small>${unit}</small></b></button>`).join('')}</div>`;
+
 export function work(state){
-  const data=state.data;
-  const reports=data.permissions?.['work.reports']??{};
+  const {data,workDate,workLimit}=state;
   const tasks=data.taskCenter;
-  const taskAccess=tasks?.permissions?.['work.tasks'];
-  const review=tasks?.permissions?.['work.acceptance'];
-  const count=tasks?.counts;
-  const taskStats=taskAccess?.see&&taskAccess.enter&&count?`<section class="app-section mobile-task-completion">
-    <div class="records-head"><h4>任务完成</h4><span>当日到期 ${esc(count.due)} 项 · ${count.completionRate==null?'—':esc(count.completionRate)+'%'}</span></div>
-    <div class="stats">${[['done','已完成',count.completed],['open','未完成',count.due-count.completed],
-      ...(review?.see&&review.enter?[['review','待验收',count.pending]]:[])].map(([key,label,value])=>
-      `<button class="stat stat-link" type="button" ${attrs('work-task-summary',key)}><span>${label}</span><b>${esc(value)}</b><small>项</small></button>`).join('')}</div>
-    ${review?.see&&review.enter?'<p class="mobile-metric-note">待验收包含其他日期到期的可见任务</p>':''}</section>`:'';
-  const date=`<label class="work-report-date">查看日期<input type="date" data-field="work-date" max="${esc(data.today||state.workDate)}" value="${esc(state.workDate)}"></label>`;
-  if(reports.see!==true||reports.enter!==true)return taskStats?date+taskStats:'';
+  const permissions=data.permissions??tasks?.permissions??{};
+  const reportGrant=data.permissions?.['work.reports'];
+  const canReport=canWork(reportGrant);
+  const canTask=canWork(tasks?.permissions?.['work.tasks']);
+  const canReview=canWork(tasks?.permissions?.['work.acceptance']);
+  if(!canReport&&!canTask)return '';
+  const counts=data.counts??{}, taskCounts=tasks?.counts??{};
   const people=data.people??[];
-  const hasSharedScope=people.some(person=>String(person.id)!==String(data.me?.id));
+  const shared=people.some(person=>String(person.id)!==String(data.me?.id));
   const submitted=person=>['已提交','迟交'].includes(person.reportStatus);
-  const roster=people.filter(person=>!state.reportFilter||(person.required&&(state.reportFilter==='submitted'?submitted(person):!submitted(person))));
-  const should=data.counts?.should??people.filter(person=>person.required).length;
-  const reported=data.counts?.reported??people.filter(person=>person.required&&submitted(person)).length;
-  const missing=data.counts?.missing??should-reported;
-  const summary=hasSharedScope?`<section class="hero work-report-summary"><div class="hero-line"><h4>${state.workDate===data.today?'今日日报':'日报提交情况'}</h4><span>应提交 ${esc(should)} 人${data.counts?.reportRate==null?'':' · '+esc(data.counts.reportRate)+'%'}</span></div><div class="work-report-counts">
-    ${[['submitted','已提交',reported],['missing','未提交',missing]].map(([key,name,count])=>`<button type="button" ${attrs('report-filter',key)} aria-pressed="${state.reportFilter===key}"><span>${name}</span><b>${esc(count)}</b><small>人</small></button>`).join('')}</div></section>`:'';
+  const should=counts.should??people.filter(person=>person.required).length;
+  const reported=counts.reported??people.filter(person=>person.required&&submitted(person)).length;
+  const missing=counts.missing??should-reported;
   const mine=data.currentDaily;
-  const own=`<section class="app-section personal-daily"><div class="records-head"><h4>我的日报</h4>${tag(mine?.submittedAt?'已提交':mine?'草稿':'未提交',mine?.submittedAt?'up':'warn')}</div><div class="inline-actions work-actions">
-    ${reports.edit===true?button(mine?.submittedAt?'修改日报':'写工作汇报','edit-report'):''}${mine?.submittedAt?button('查看日报','own-report'):''}</div></section>`;
-  const reportRecords=new Map((data.dailies??[]).filter(report=>report.date===state.workDate&&report.submittedAt).map(report=>[String(report.personId),report]));
-  const reportsList=hasSharedScope?`<details${state.reportFilter?' open':''}><summary>人员日报（${roster.length}）</summary>`+rows(roster.map(person=>{
-    const record=reportRecords.get(String(person.id));
-    return {title:person.name,note:person.teamName,value:person.reportStatus,tone:submitted(person)?'up':'warn',action:record?'report':'',id:record?.id};
-  }))+'</details>':'';
-  return `<section class="mobile-work-summary">${date+summary+taskStats+own+reportsList}</section>`;
+  const myStatus=mine?.submittedAt?'已提交':mine?'草稿':'未提交';
+  const reportCard=canReport?`<article class="mobile-work-card mobile-work-report">
+    <div class="mobile-work-card-head"><div><h4>${shared?'日报提交':'我的日报'}</h4>
+      <p>${shared?'应交 '+esc(should)+' 人':''}${data.settings?.deadline?' · '+esc(data.settings.deadline)+' 截止':''}</p></div>
+      ${shared?`<strong>${percentage(counts.reportRate)} <small>提交率</small></strong>`:tag(myStatus,mine?.submittedAt?'up':'warn')}</div>
+    ${shared?progress(counts.reportRate)+workCardStats('report-filter',[['submitted','已提交',reported],['missing','未提交',missing]],'人'):''}
+  </article>`:'';
+  const taskCard=canTask?`<article class="mobile-work-card mobile-task-completion">
+    <div class="mobile-work-card-head"><div><h4>任务完成</h4><p>当日到期 ${esc(taskCounts.due??0)} 项</p></div>
+      <strong>${percentage(taskCounts.completionRate)} <small>完成率</small></strong></div>
+    ${progress(taskCounts.completionRate)}
+    ${workCardStats('work-task-summary',[['done','已完成',taskCounts.completed??0],['open','未完成',(taskCounts.due??0)-(taskCounts.completed??0)],
+      ...(canReview?[['review','待验收',taskCounts.pending??0]]:[])],'项')}
+    ${canReview?'<p class="mobile-metric-note">待验收包含其他日期到期的可见任务</p>':''}
+  </article>`:'';
+  const view=canTask&&(state.workSection==='tasks'||!canReport)?'tasks':'reports';
+  const date=`<div class="mobile-work-heading page-heading"><h3 tabindex="-1">工作中心</h3>
+    <input type="date" aria-label="查看日期" data-field="work-date" max="${esc(data.today||workDate)}" value="${esc(workDate)}"></div>`;
+  const sectionItems=[...(canReport?[['reports','日报明细']]:[]),...(canTask?[['tasks','任务清单']]:[])];
+  const sectionSwitch=`<div class="mobile-work-switch" role="group" aria-label="工作明细">${sectionItems.map(([key,label])=>
+    button(label,'work-section',key,'',`aria-pressed="${view===key}"`)).join('')}</div>`;
+  const reportRecords=new Map((data.dailies??[]).filter(report=>report.date===workDate&&report.submittedAt).map(report=>[String(report.personId),report]));
+  let choices,list;
+  if(view==='reports'){
+    choices=workFilters([['','全部'],['missing','未提交'],['submitted','已提交']],state.reportFilter,'report-filter');
+    list=people.filter(person=>!state.reportFilter||(person.required&&(state.reportFilter==='submitted'?submitted(person):!submitted(person))))
+      .sort((a,b)=>Number(submitted(a))-Number(submitted(b))).map(person=>{
+        const report=reportRecords.get(String(person.id));
+        return {title:person.name,note:person.teamName,value:person.reportStatus,tone:submitted(person)?'up':'warn',action:report?'report':'',id:report?.id};
+      });
+  }else{
+    choices=workFilters([['','当日到期'],['open','未完成'],...(canReview?[['review','待验收']]:[]),['done','已完成']],state.taskFilter,'work-task-summary');
+    const done=task=>task.status==='已完成'&&taskDay(task.completed_at)<=workDate;
+    list=(tasks?.tasks??[]).filter(task=>task.status!=='已取消'&&(state.taskFilter==='review'&&canReview?task.status==='待检查':
+      taskDay(task.due_at)===workDate&&(state.taskFilter==='done'?done(task):state.taskFilter==='open'?!done(task):true)))
+      .sort((a,b)=>Number(done(a))-Number(done(b))||String(a.due_at).localeCompare(String(b.due_at))).map(task=>({
+        title:task.title,note:[task.assigneeName,task.due_at?.slice(0,16).replace('T',' ')].filter(Boolean).join(' · '),
+        value:task.status==='已完成'&&!done(task)?'后续完成':task.state||task.status,tone:done(task)?'up':task.status==='待检查'?'warn':'info',
+        action:'open-work-task',id:task.id,
+      }));
+  }
+  const links=[['overview','团队总览'],['acceptance','任务验收'],['settings','工作设置'],['records','登记工作'],['messages','工作消息']]
+    .filter(([key])=>canWork(permissions['work.'+key]));
+  const actions=`<div class="inline-actions work-actions">
+    ${canReport&&reportGrant.edit===true?button(mine?.submittedAt?'修改日报':'写日报','edit-report','','primary'):''}
+    ${canReport&&mine?.submittedAt?button('我的日报','own-report'):''}
+    ${data.canPublish&&permissions['work.publish']?.edit?button('发布任务','work-feature','publish'):''}
+    ${canTask?button('任务管理','work-feature','tasks'):''}
+  </div>`;
+  return `<section class="mobile-work-summary">${date+reportCard+taskCard+actions}
+    <section id="mobile-work-details">${sectionSwitch}<div class="mobile-work-filterline">${choices}<span>${list.length} ${view==='reports'?'人':'项'}</span></div>
+      ${rows(list.slice(0,workLimit))}${list.length>workLimit?button('查看更多','work-more','','work-more'):''}</section>
+    ${links.length?`<section class="app-section mobile-work-tools"><h4>工作功能</h4><div class="inline-actions">${links
+      .map(([key,label])=>button(label,'work-feature',key)).join('')}</div></section>`:''}
+  </section>`;
 }
 
 export function hr(data){
   const punched=number(data.board?.punched), expected=number(data.board?.expected);
-  const attendance=punched!==null&&expected!==null?`<section class="hero attendance-hero"><div><span>今日出勤</span><strong>${punched}<small>/${expected}</small></strong><span class="muted">实际打卡 / 应出勤</span></div>
+  const attendance=punched!==null&&expected!==null?`<section class="hero attendance-hero"><div><span>今日出勤</span><strong>${punched}<small> / ${expected} 人</small></strong><span class="muted">实际打卡 / 应出勤${data.boardTime?' · '+esc(data.boardTime.slice(11,16))+' 归档':''}</span></div>
     ${expected>0?`<div class="attendance-ring" style="--attendance:${Math.min(punched/expected*100,100)}%" aria-label="打卡比例"><b>${(punched/expected*100).toFixed(1)}%</b></div>`:''}</section>`:'';
   const counts=[['leave','今日请假'],['late','今日迟到']].map(([id,name])=>{
     const names=(data.todos??[]).find(item=>item.kind===id)?.names;
-    return `<button type="button" class="stat stat-link" ${attrs('attendance',id)}><span>${name}</span><b>${Array.isArray(names)?names.length:'—'}</b><small>人</small></button>`;
+    return `<button type="button" class="stat stat-link mobile-hr-${id}" ${attrs('attendance',id)}><span>${name}</span><b>${Array.isArray(names)?names.length:'—'}</b><small>人</small><span class="mobile-metric-note">查看名单 ›</span></button>`;
   }).join('');
-  const lunch=data.kpis?.lunch, birthday=data.kpis?.birthday;
+  const {lunch,birthday,active,hired,left}=data.kpis??{};
+  const todos=(data.todos??[]).filter(item=>!['leave','late'].includes(item.kind));
   const lunchNote=lunch?.delta==null?'':lunch.delta===0?'与昨日持平':'较昨日 '+(lunch.delta>0?'+':'')+lunch.delta+' 人';
-  const people=lunch||birthday?`<section class="app-section mobile-hr-people"><h4>人员概况</h4><div class="stats">
-    ${lunch?`<div class="stat"><span>今天午餐人数</span><b>${esc(lunch.value)}</b><small>人</small><span class="mobile-metric-note">${esc(lunchNote)}</span></div>`:''}
-    ${birthday?`<button class="stat stat-link" type="button" ${attrs('hr-birthday')} aria-label="查看本月生日明细"><span>本月生日</span>
+  const people=`<section class="app-section mobile-hr-people"><h4>人员概况</h4>
+  <div class="stats mobile-hr-headcounts">${[['在职人数',active],['本月入职',hired],['本月离职',left]].map(([label,metric])=>
+    `<div class="stat"><span>${label}</span><b>${esc(metric?.value??'—')}</b><small>人</small></div>`).join('')}</div>
+  <div class="stats">
+    ${lunch?`<div class="stat mobile-hr-lunch"><span>今天午餐人数</span><b>${esc(lunch.value)}</b><small>人</small><span class="mobile-metric-note">${esc(lunchNote)}</span></div>`:''}
+    ${birthday?`<button class="stat stat-link mobile-hr-birthday" type="button" ${attrs('hr-birthday')} aria-label="查看本月生日明细"><span>本月生日</span>
       <b>${esc(birthday.value)}</b><small>人</small><span class="mobile-metric-note">${esc(birthday.next?'最近 '+birthday.next.name+' '+birthday.next.date:'查看明细')}</span></button>`:''}
-  </div></section>`:'';
-  return attendance+(attendance?`<div class="stats">${counts}</div>`:section('今日考勤',`<div class="stats">${counts}</div>`))+people;
+  </div></section>`;
+  return `<section class="mobile-hr-overview">${attendance}<div class="stats mobile-hr-status">${counts}</div>
+    ${section('人事待办',rows(todos.map(item=>({title:item.title,note:item.when,action:item.names?.length?'attendance':'',id:item.kind}))))}
+    ${people}${button('人员趋势与部门分析','hr-insights','','section-action')}</section>`;
 }
 
 export function reportDetail(report){

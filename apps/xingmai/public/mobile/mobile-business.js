@@ -69,8 +69,8 @@ function adaptTables(root){
   }
 }
 
-export function mountBusiness(root,route,defer=false){
-  let active=true,stop,tables,visibility;
+export function mountBusiness(root,route,defer=false,onMount){
+  let active=true,stop,tables,visibility,stopMount;
   root.innerHTML='<p class="connected-boot" role="status">正在打开页面…</p>';
   const open=async()=>{
     try{
@@ -84,6 +84,7 @@ export function mountBusiness(root,route,defer=false){
       tables=new MutationObserver(()=>adaptTables(root));
       tables.observe(root,{childList:true,subtree:true});
       adaptTables(root);
+      stopMount=onMount?.();
     }catch(error){
       if(!active)return;
       root.innerHTML='<div class="empty-note" role="alert"><p></p><button class="section-action" type="button">重试</button></div>';
@@ -103,6 +104,7 @@ export function mountBusiness(root,route,defer=false){
     active=false;
     visibility?.disconnect();
     tables?.disconnect();
+    stopMount?.();
     root.__xmAccessObserver?.disconnect();
     if(typeof stop==='function')stop();
   };
