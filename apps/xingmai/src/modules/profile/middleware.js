@@ -684,7 +684,33 @@ async function attachDesk(user) {
   }
 }
 
+const mobileAppAssets = new Set([
+  "index.html", "manifest.webmanifest", "sw.js",
+  "brand.png", "icon-192.png", "icon-512.png", "icon-maskable.png", "apple-touch-icon.png",
+  "preview.css", "layout-b.css", "mobile.css", "connected.css",
+  "install.mjs", "connected.mjs", "connected-api.mjs", "connected-view.mjs", "home-realtime.mjs"
+]);
+
+function serveMobileApp(req, res) {
+  if (!isReadMethod(req)) return false;
+  if (req.path === "/mobile" || req.path === "/mobile/") {
+    res.redirect(302, "/mobile/index.html");
+    return true;
+  }
+  if (!req.path.startsWith("/mobile/")) return false;
+  const filename = req.path.slice("/mobile/".length);
+  if (!mobileAppAssets.has(filename)) return false;
+
+  if (filename.endsWith(".mjs")) res.type("application/javascript");
+  if (filename === "manifest.webmanifest") res.type("application/manifest+json");
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Cache-Control", filename === "index.html" ? "no-store" : "public, max-age=0, must-revalidate");
+  res.sendFile(filename, { root: path.join(publicDir, "mobile"), cacheControl: false });
+  return true;
+}
+
 export function requireLoginUnlessPublic(req, res, next) {
+  if (serveMobileApp(req, res)) return;
   attachGzip(req, res);
   if (isPublicRequest(req)) {
     if (serveAppIcon(req, res)) {
