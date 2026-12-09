@@ -3411,6 +3411,16 @@
   workScripts.set(src, pending);
   return pending;
  }
+ function loadPlanner() {
+  if (!document.getElementById('work-plans-css')) {
+   const css = document.createElement('link');
+   css.id = 'work-plans-css';
+   css.rel = 'stylesheet';
+   css.href = '/shared/modules/work-plans.css?v=work-plans';
+   document.head.appendChild(css);
+  }
+  return loadWorkScript('/shared/modules/work-plans.js?v=work-plans', () => typeof window.XmWorkPlans?.create === 'function', false);
+ }
  window.XmModules['/work'] = {
   permissionVersion: 'catalog-2',
   mount: function (root) {
@@ -3431,8 +3441,8 @@
     root.innerHTML = '<div style="padding:32px" role="status">正在打开工作中心…</div>';
     try {
      await Promise.all([
-      loadWorkScript('/shared/modules/work-center.js?v=work-task-list-dates', function () {
-       return window.XmWorkCenter?.entryVersion === 'work-task-list-dates' && typeof window.XmWorkCenter.mount === 'function';
+      loadWorkScript('/shared/modules/work-center.js?v=work-plans', function () {
+       return window.XmWorkCenter?.entryVersion === 'work-plans' && typeof window.XmWorkCenter.mount === 'function';
       }, retry),
       loadWorkScript('/shared/modules/work-tasks.js?v=work-daily-draft-history', function () {
        return window.XmWorkRich?.entryVersion === 'work-daily-draft-history' && typeof window.XmWorkRich.style === 'function';
@@ -3440,7 +3450,7 @@
      ]);
      if (stopped || !root.isConnected) return;
      window.XmWorkRich.style();
-     cleanup = window.XmWorkCenter.mount(root);
+     cleanup = window.XmWorkCenter.mount(root,loadPlanner);
     } catch (error) {
      if (stopped || !root.isConnected) return;
      console.error('工作中心初始化失败', error);

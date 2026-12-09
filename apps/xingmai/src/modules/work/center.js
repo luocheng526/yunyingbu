@@ -16,6 +16,7 @@ import { exportWorkCenter } from './center-export.js';
 import { workLink } from './dingtalk.js';
 import { taskAssigneeIds, isTaskAssignee, canReplyToTask } from './center-access.js';
 import { unreadTaskReplies } from './center-db.js';
+import { listPlans, savePlan } from './plans.js';
 
 const MAX_RANGE=366;
 const clean=(v,n=4000)=>String(v||'').trim().slice(0,n);
@@ -382,8 +383,16 @@ centerRouter.get('/image/:id',wrap(async(req,res)=>{
   await pipeline(readDailyImageChunks(image),res).catch(error=>res.destroy(error));
 }));
 centerRouter.get('/',wrap((req,res)=>{
+  if(req.query.view==='plans'){
+    res.set('Cache-Control','private, no-store');
+    return listPlans(req.user);
+  }
   if(req.query.diaryTeamId)res.set('Cache-Control','private, no-store');
   return centerData(req.user,req.query);
+}));
+centerRouter.put('/',wrap(req=>{
+  if(req.body?.resource!=='plan')fault('工作中心操作无效');
+  return savePlan(req.user,req.body.id,req.body);
 }));
 centerRouter.get('/badges',wrap((req,res)=>{
   res.set('Cache-Control','private, no-store');

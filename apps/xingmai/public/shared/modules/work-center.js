@@ -126,8 +126,9 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-list-dates',mount(root){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-plans',mount(root,loadPlanner){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
+    let plans;
     let initial=true;
     const readSignal=()=>AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]);
     let settingsSection='policy';
@@ -165,6 +166,22 @@
     const deep=new URLSearchParams(location.search);if(deep.get('tab')==='taskMine'){tab='tasks';mode='mine';}if(['reports','people'].includes(deep.get('tab'))){tab='reports';const date=deep.get('date');if(/^\d{4}-\d{2}-\d{2}$/.test(date||''))filters.from=filters.to=date;}if(['taskReview','acceptance'].includes(deep.get('tab'))){tab='tasks';taskView='acceptance';}if(deep.get('tab')==='taskPublish'){tab='tasks';mode='published';}if(deep.get('tab')==='tasks'){tab='tasks';if(deep.get('view')==='acceptance')taskView='acceptance';}
     const notify=(message,error=false)=>{document.querySelectorAll('.wc-toast').forEach(n=>n.remove());const node=document.createElement('div');node.className='wc-toast'+(error?' error':'');node.textContent=message;node.setAttribute('role','status');document.body.appendChild(node);setTimeout(()=>node.remove(),5000);};
     if(deep.get('tab')==='settings')tab='settings';
+    if(loadPlanner&&deep.get('tab')==='plans')tab='plans';
+    function mountPlans(target){
+      target.innerHTML='<p class="wc-loading" role="status">正在读取工作计划…</p>';
+      plans ||= Promise.all([loadPlanner(),api('center?view=plans',undefined,'GET',readSignal())]).then(([,seed])=>
+        window.XmWorkPlans.create(seed,(id,fields)=>api('center',{...fields,resource:'plan',id},'PUT',readSignal()))
+      );
+      const pending=plans;
+      pending.then(planner=>{
+        if(alive&&target.isConnected&&plans===pending)planner.mount(target);
+      }).catch(error=>{
+        if(plans!==pending)return;
+        plans=undefined;
+        if(!alive||!target.isConnected)return;
+        target.innerHTML=`<p class="wc-error" role="alert">${esc(error.message)}</p>${btn('重新加载','refreshPlans')}`;
+      });
+    }
     async function reload({focusDate='',diaryTeamId=data?.diarySettingsTeamId||'',keepDialog=false}={}){
       const id=++request;
       if(initial)root.innerHTML='<main class="wc"><div class="wc-loading" role="status">正在读取团队与工作记录…</div></main>';
@@ -203,6 +220,7 @@
       }
     }
     function paintTab(){
+      if(tab==='plans')return paint();
       if(tab==='overview'&&filters.from!==filters.to){filters.from=filters.to;return reload();}
       if(tab==='reports'||data?.shopDiarySummary)return reload();
       paint();
@@ -1447,6 +1465,7 @@
         .map(t=>t.tab==='acceptance'?['tasks','任务管理']:t.tab==='tasks'&&isAssistant()?['tasks','我的任务']:[t.tab,t.name])
         .filter(([id],index,rows)=>rows.findIndex(([key])=>key===id)===index);
       if(dashboardAvailable())tabs.unshift(['overview','工作总览']);
+      if(loadPlanner)tabs.push(['plans','工作计划']);
       if(!tabs.some(([id])=>id===tab))tab=tabs[0]?.[0]||'';
       if(tab==='tasks'&&(isAssistant()&&(taskView==='acceptance'||mode==='published')||!can(taskView==='acceptance'?'acceptance':'tasks'))){taskView=can('tasks')?'list':'acceptance';mode='all';page=1;}
       const tabsMarkup=tabs.map(([id,label])=>`<button data-action="tab" data-id="${id}" class="${tab===id?'active':''}" aria-current="${tab===id?'page':'false'}">${label}${tabBadgeLabels[id]?`<span class="wc-nav-count" data-wc-tab-count="${id}" hidden></span>`:''}</button>`).join('');
@@ -1454,15 +1473,17 @@
       const actions=`<div class="wc-actions wc-page-actions">${badge(data.me.name+' · '+roleLabel,'blue')}${btn('消息 '+(data.notices.filter(n=>!n.readAt).length+data.alerts.length),'notifications')}${btn('登记工作','newWork',isAssistant()?'primary':'')}${isAssistant()?'':data.canPublish?btn('发布任务','publish','primary'):btn('写日报','writeDaily','primary')}</div>`;
       const navigation=`<div class="wc-navigation-row"><nav class="wc-nav" aria-label="工作中心导航">${tabsMarkup}</nav>${actions}</div>`;
       const body=!tab?empty('尚未开放工作功能','请在组织中心配置工作中心的功能与操作权限。')
-        :tab==='overview'?overview(navigation):tab==='tasks'?tasks():tab==='reports'?reports():settingsPage();
-      const descriptions={tasks:isAssistant()?'查看个人任务并跟进执行进度。':'跟进任务进度、验收和逾期事项。',reports:'填写日报，查看提交情况、工作汇总和自主工作记录。',settings:'配置日报规则、提醒和日报模板。'};
+        :tab==='overview'?overview(navigation):tab==='tasks'?tasks():tab==='reports'?reports():tab==='plans'?'<div data-work-plan-host></div>':settingsPage();
+      const descriptions={tasks:isAssistant()?'查看个人任务并跟进执行进度。':'跟进任务进度、验收和逾期事项。',reports:'填写日报，查看提交情况、工作汇总和自主工作记录。',settings:'配置日报规则、提醒和日报模板。',plans:'查看周计划和月计划，跟进团队的具体事项。'};
       const showFilters=tab==='tasks'&&!usesTaskWorkspace()||tab==='reports';
       const pageBody=tab==='overview'?body:`<div class="wc-dashboard wc-compact-dashboard wc-work-stack">
         ${workIntro(descriptions[tab],(tab==='tasks'||showFilters)?workDate():'')}${navigation}
         ${showFilters?`<div class="wc-dash-control-row wc-overview-tools">${toolbar(isAssistant())}</div>`:''}
         <div class="wc-work-content">${body}</div>
       </div>`;
-      const markup=`<main class="wc ${tab==='overview'?'wc-overview-page':'wc-work-page'}"><div data-wc-body>${pageBody}</div><footer class="wc-foot"><span>北京时间 · 数据来自组织、任务及工作记录</span>${tab==='overview'?'':btn('刷新数据','refresh')}</footer></main>`;
+      const footer=tab==='plans'?'北京时间':'北京时间 · 数据来自组织、任务及工作记录';
+      const footerAction=tab==='plans'?btn('刷新计划','refreshPlans'):tab==='overview'?'':btn('刷新数据','refresh');
+      const markup=`<main class="wc ${tab==='overview'?'wc-overview-page':'wc-work-page'}${tab==='plans'?' wc-plan-page':''}"><div data-wc-body>${pageBody}</div><footer class="wc-foot"><span>${footer}</span>${footerAction}</footer></main>`;
       if(dialog?.open&&(keepDialog||dialog.querySelector('form[data-form="daily"]'))){
         const page=document.createElement('template');
         page.innerHTML=markup;
@@ -1484,6 +1505,7 @@
       }).catch(error=>{if(summaryHost.isConnected)summaryHost.textContent=error.message;});
       applyPermissions();
       paintTabBadges();
+      if(tab==='plans')mountPlans(root.querySelector('[data-work-plan-host]'));
       if(tab==='overview')animateOverviewMetrics(previousMetrics);
       void loadOverviewTrend();
     }
@@ -2131,7 +2153,7 @@
       e.target.parentElement.hidden=true;
       preview.querySelector('[data-task-image-fallback]').hidden=false;
     },{capture:true,signal:abort.signal});
-    root.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el||!root.contains(el))return;const action=el.dataset.action,id=el.dataset.id;if(!actionAllowed(action,id,el.dataset.kind)){notify('组织中心未授予此操作权限',true);return;}if(action==='previewComposer'){window.XmWorkRich.preview(dialog||root,el.dataset.src,'图片');return;}if(action==='close'){dismissDialog();return;}if(action==='refresh'){await reload();return;}if(action==='chartMode'){
+    root.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el||!root.contains(el))return;const action=el.dataset.action,id=el.dataset.id;if(!actionAllowed(action,id,el.dataset.kind)){notify('组织中心未授予此操作权限',true);return;}if(action==='previewComposer'){window.XmWorkRich.preview(dialog||root,el.dataset.src,'图片');return;}if(action==='close'){dismissDialog();return;}if(action==='refresh'){await reload();return;}if(action==='refreshPlans'){plans=undefined;mountPlans(root.querySelector('[data-work-plan-host]'));return;}if(action==='chartMode'){
         if(!can('statistics'))return;
         chartMode=el.dataset.mode==='line'?'line':'bar';paint();
         root.querySelector('[data-action="chartMode"][aria-pressed="true"]')?.focus({preventScroll:true});

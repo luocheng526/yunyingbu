@@ -1,0 +1,200 @@
+.wc.wc-plan-page { max-width: 1600px; }
+.wc.wc-plan-page .wc-work-stack > :is(.wc-overview-intro, .wc-navigation-row), .wc.wc-plan-page .wc-foot { width: 100%; max-width: 1480px; margin-inline: auto; }
+.wc.wc-plan-page .wc-overview-intro { min-height: 76px; padding-block: 8px; }
+.wc.wc-plan-page .wc-overview-intro h1 { font-size: 28px; }
+@media (min-width: 900px) {
+  .xm-workspace > .xm-pane.is-active:has(> .wc-plan-page) { block-size: 100%; }
+  .wc.wc-plan-page { min-block-size: 100%; }
+  .wc.wc-plan-page:has(.wp-layout-overview),
+  .wc.wc-plan-page :is([data-wc-body], .wc-work-stack, .wc-work-content, .wp-local):has(.wp-layout-overview) {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+}
+.wp-local {
+  --wp-text: var(--xm-text, #172b46);
+  --wp-bg: var(--xm-card, #fff);
+  --wp-soft: var(--xm-hover, #edf4ff);
+  --wp-muted: var(--xm-text-muted, #536c89);
+  --wp-line: var(--xm-border, #d8e5f5);
+  --wp-blue: var(--xm-primary, #1163dc);
+  --wp-soft-panel: color-mix(in srgb, var(--wp-soft) 50%, var(--wp-bg));
+  width: min(100%, 1480px);
+  margin-inline: auto;
+  container-type: inline-size;
+  color: var(--wp-text);
+  font-size: 13px;
+}
+.wp-local *, .wp-local *::before { box-sizing: border-box; }
+.wp-local [hidden] { display: none !important; }
+.wp-local h2, .wp-local h3, .wp-local p { margin: 0; }
+.wp-local h2 { font-size: 16px; }
+.wp-local h3 { font-size: 14px; }
+.wp-local button, .wp-local input, .wp-local select, .wp-local textarea { font: inherit; color: inherit; }
+.wp-local button { border: 1px solid var(--wp-line); border-radius: 6px; background: var(--wp-bg); padding: 4px 9px; min-height: 32px; cursor: pointer; }
+.wp-local button:hover { border-color: var(--wp-blue); }
+.wp-local button[aria-pressed='true'] { background: var(--wp-soft); border-color: var(--wp-blue); color: var(--wp-blue); }
+.wp-local button.wp-link { border: 0; background: transparent; color: var(--wp-blue); padding: 0; min-height: 22px; text-align: left; overflow-wrap: anywhere; }
+.wp-local button.wp-link:hover { text-decoration: underline; }
+.wp-local button.wp-item-link { color: var(--wp-text); }
+.wp-local button.wp-item-link:is(:hover, :focus-visible, [data-reviewing]) { color: var(--wp-blue); text-decoration: underline; }
+.wp-local button.wp-primary { border-color: var(--wp-blue); background: var(--wp-blue); color: white; }
+.wp-local input:not([type='checkbox']), .wp-local select, .wp-local textarea { min-width: 0; border: 1px solid var(--wp-line); border-radius: 6px; background: var(--wp-bg); padding: 5px 8px; min-height: 32px; }
+.wp-local input[type='checkbox'] { accent-color: var(--wp-blue); }
+.wp-local small, .wp-local .wp-muted { font-size: 12px; color: var(--wp-muted); }
+.wp-local .wp-toolbar, .wp-local .wp-controls, .wp-local .wp-head { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.wp-local .wp-toolbar, .wp-local .wp-head { justify-content: space-between; }
+.wp-local .wp-toolbar { margin-bottom: 10px; row-gap: 8px; }
+.wp-local .wp-mode { gap: 2px; padding: 3px; border: 1px solid var(--wp-line); border-radius: 8px; background: var(--wp-bg); }
+.wp-local .wp-mode button { border-color: transparent; padding-inline: 11px; }
+.wp-local .wp-mode button[aria-pressed='true'] { font-weight: 650; border-color: transparent; }
+.wp-local .wp-filter { justify-content: flex-end; }
+.wp-local .wp-filter select { padding-inline: 8px 24px; }
+.wp-local .wp-search { width: 172px; }
+.wp-local .wp-reset { margin-inline: 4px; }
+.wp-local .wp-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.wp-local .wp-stat { display: grid; grid-template-columns: minmax(0, 1fr) minmax(30px, .64fr); align-items: center; gap: 7px; min-width: 0; padding: 8px 12px; border: 1px solid var(--wp-line); border-radius: 8px; background: var(--wp-bg); }
+.wp-local .wp-stat-title { display: grid; justify-items: start; gap: 3px; }
+.wp-local .wp-stat-title strong { font-size: 20px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.wp-local .wp-stat-title strong.wp-overview-name { font-size: 15px; color: inherit; }
+.wp-local .wp-stat-title small { font-weight: 400; white-space: nowrap; }
+.wp-local .wp-stat progress { width: 100%; height: 5px; accent-color: var(--wp-blue); }
+.wp-local .wp-stat-button { text-align: start; }
+.wp-local .wp-stat-destination { justify-self: end; color: var(--wp-blue); font-size: 12px; }
+.wp-local .wp-stat-button:hover { background: var(--wp-soft-panel); }
+.wp-local .wp-stat-action { display: grid; gap: 5px; color: var(--wp-blue); font-size: 12px; }
+.wp-local .wp-stat-action > span { justify-self: end; }
+.wp-local .wp-stat-button[aria-pressed='true'] { box-shadow: inset 0 -2px var(--wp-blue); }
+.wp-local .wp-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 28%, 410px); gap: 12px; align-items: start; }
+.wp-local .wp-panel { min-width: 0; border: 1px solid var(--wp-line); border-radius: 10px; background: var(--wp-bg); overflow: hidden; }
+.wp-local .wp-layout-overview { --wp-calendar-day-min: 38px; }
+.wp-local .wp-layout-overview:has(.wp-team-week) { --wp-calendar-day-min: 34px; }
+.wp-local .wp-layout-overview > .wp-panel { display: flex; flex-direction: column; }
+.wp-local .wp-layout-overview .wp-month-panel { background: var(--wp-soft-panel); }
+.wp-local .wp-layout-overview .wp-month-panel > * { background: var(--wp-bg); }
+.wp-local .wp-layout-overview .wp-week-grid { flex: 1 0 auto; background: var(--wp-soft-panel); }
+.wp-local .wp-layout-overview .wp-day[data-selected='true'] { background: var(--wp-soft); }
+.wp-local .wp-head { padding: 9px 12px; }
+.wp-local .wp-period-head { padding: 10px 12px; }
+.wp-local .wp-period { padding: 1px 7px; border-radius: 5px; background: var(--wp-soft); font-variant-numeric: tabular-nums; }
+.wp-local .wp-period-controls { gap: 3px; }
+.wp-local .wp-period-controls button { width: 28px; padding: 1px; }
+.wp-local .wp-section-head { border-top: 1px solid var(--wp-line); }
+.wp-local .wp-week-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) repeat(2, minmax(0, .82fr)); border-top: 1px solid var(--wp-line); }
+.wp-local .wp-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.wp-local .wp-day { display: flex; flex-direction: column; min-width: 0; }
+.wp-local .wp-day + .wp-day { border-inline-start: 1px solid var(--wp-line); }
+.wp-local .wp-day[data-weekend='true'] { background: var(--wp-soft-panel); }
+.wp-local .wp-personal-week .wp-day { min-height: 168px; }
+.wp-local button.wp-date { display: grid; justify-items: center; align-content: center; gap: 1px; width: 100%; border: 0; border-radius: 0; padding: 5px 1px; min-height: 66px; background: var(--wp-soft-panel); }
+.wp-local button.wp-date[aria-pressed='true'] { box-shadow: inset 0 2px var(--wp-blue); }
+.wp-local .wp-day-label { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 1px 4px; }
+.wp-local .wp-today-chip { font-size: 10px; line-height: 1.25; padding: 1px 3px; border-radius: 3px; background: var(--wp-line); color: var(--wp-text); }
+.wp-local .wp-personal-week button.wp-date { border-bottom: 1px solid var(--wp-line); }
+.wp-local ul { list-style: none; margin: 0; padding: 0; }
+.wp-local .wp-day li { display: flex; align-items: start; gap: 5px; margin: 6px; border: 1px solid var(--wp-line); border-radius: 6px; background: var(--wp-bg); padding: 7px; }
+.wp-local .wp-day li input { margin: 4px 0 0; flex-shrink: 0; }
+.wp-local .wp-personal-week .wp-day li .wp-tag { font-size: 11px; }
+.wp-local button.wp-insert { align-self: flex-start; margin: 2px 6px 6px; border-color: transparent; background: transparent; color: var(--wp-blue); font-size: 12px; }
+.wp-local button.wp-insert:hover { background: var(--wp-soft); border-color: var(--wp-line); }
+.wp-local .wp-team-week .wp-day { min-height: 178px; }
+.wp-local .wp-team-week .wp-date { border-bottom: 1px solid var(--wp-line); }
+.wp-local .wp-team-week .wp-day li { display: grid; gap: 3px; padding: 7px 6px; }
+.wp-local .wp-team-week .wp-day li[data-state='blocked'] { box-shadow: inset 2px 0 light-dark(#ce8a4e, #ce985f); }
+.wp-local .wp-team-week .wp-day li > .wp-link { font-size: 13px; line-height: 1.4; font-weight: 600; }
+.wp-local .wp-team-item-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 5px; }
+.wp-local button.wp-owner-link { color: var(--wp-muted); font-size: 12px; min-height: 18px; line-height: 1.4; }
+.wp-local button.wp-owner-link:hover { color: var(--wp-blue); }
+.wp-local .wp-team-item-meta .wp-tag { font-size: 11px; }
+.wp-local .wp-day-empty { text-align: center; color: var(--wp-muted); padding: 8px 2px; }
+.wp-local .wp-calendar { gap: 3px; padding: 1px 10px 10px; }
+.wp-local .wp-calendar span.wp-weekday { color: var(--wp-muted); text-align: center; font-size: 11px; }
+.wp-local .wp-calendar button { display: grid; justify-items: center; align-content: center; border-color: transparent; min-height: 29px; gap: 0; padding: 1px; line-height: 1.15; }
+.wp-local .wp-calendar button[aria-pressed='true'] { border-color: var(--wp-blue); }
+.wp-local .wp-calendar button[data-this-week='true'] { background: var(--wp-soft-panel); }
+.wp-local .wp-calendar button small { color: var(--wp-muted); font-size: 10px; }
+.wp-local .wp-calendar button[data-today='true'] .wp-cal-number { position: relative; font-weight: 700; }
+.wp-local .wp-calendar button[data-today='true'] .wp-cal-number::after { content: ''; position: absolute; inset: 0 -5px auto auto; width: 4px; height: 4px; border-radius: 50%; background: var(--wp-muted); }
+.wp-local .wp-layout-overview .wp-calendar { flex: 1 0 auto; }
+.wp-local .wp-layout-overview .wp-calendar button { min-height: var(--wp-calendar-day-min); border-color: var(--wp-line); font-variant-numeric: tabular-nums; }
+.wp-local .wp-layout-overview .wp-calendar button:has(small):not([aria-pressed='true']) { background: var(--wp-soft-panel); }
+.wp-local .wp-layout-overview .wp-calendar button:hover,
+.wp-local .wp-layout-overview .wp-calendar button[aria-pressed='true'] { border-color: var(--wp-blue); }
+.wp-local .wp-calendar button[aria-pressed='true'] { background: var(--wp-soft); }
+.wp-local .wp-month-list-heading { display: grid; gap: 2px; }
+.wp-local .wp-month-selection { font-variant-numeric: tabular-nums; }
+.wp-local .wp-items > li { padding: 5px 10px; border-top: 1px solid var(--wp-line); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; }
+.wp-local .wp-layout-overview .wp-items > li { min-height: 46px; }
+.wp-local .wp-layout-overview .wp-items > li:has(.wp-month-owner) { padding-block: 3px; }
+.wp-local .wp-layout-overview .wp-items .wp-item-name > .wp-link { min-height: 20px; }
+.wp-local .wp-month-owner { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.wp-local .wp-items li[data-focus='true'] { box-shadow: inset 2px 0 var(--wp-blue); background: var(--wp-soft); }
+.wp-local .wp-items small { display: block; }
+.wp-local .wp-item-date { color: var(--wp-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--wp-soft-panel); padding: 2px 5px; border-radius: 4px; }
+.wp-local .wp-item-name { display: flex; align-items: start; gap: 5px; }
+.wp-local .wp-tag { display: inline-block; white-space: nowrap; font-size: 12px; border-radius: 4px; padding: 1px 5px; background: light-dark(#edf0f4, #2b3444); color: light-dark(#4d5969, #ced5e0); }
+.wp-local .wp-tag.doing { background: light-dark(#e9f1ff, #203554); color: light-dark(#1756ae, #a8caff); }
+.wp-local .wp-tag.blocked { background: light-dark(#fff0dd, #4d3520); color: light-dark(#8e460c, #ffc58d); }
+.wp-local .wp-tag.done { background: light-dark(#e7f6ed, #204536); color: light-dark(#086853, #94e8cb); }
+.wp-local .wp-empty { padding: 10px; color: var(--wp-muted); }
+.wp-local .wp-feedback { position: fixed; inset: auto 24px 24px auto; z-index: 115; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 48px); padding: 10px 12px; border: 1px solid var(--wp-line); border-radius: 8px; background: var(--wp-bg); color: var(--wp-text); box-shadow: 0 8px 24px #17335a26; }
+.wp-local .wp-feedback button { flex-shrink: 0; }
+.wp-local dialog { border: 1px solid var(--wp-line); border-radius: 9px; width: min(440px, calc(100% - 24px)); max-height: calc(100% - 24px); margin: auto; padding: 0; color: var(--wp-text); background: var(--wp-bg); }
+.wp-local dialog::backdrop { background: #15284866; }
+.wp-local .wp-dialog-body { padding: 12px; border-top: 1px solid var(--wp-line); display: grid; gap: 8px; }
+.wp-local .wp-dialog-body label, .wp-local .wp-detail-field { display: grid; gap: 3px; }
+.wp-local .wp-dialog-body textarea { min-height: 68px; resize: vertical; }
+.wp-local .wp-dialog-body p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wp-local .wp-error { color: light-dark(#a3283b, #ff98a5); }
+.wp-local .wp-dialog-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
+.wp-local dialog.wp-review-dialog { position: fixed; inset: 76px 14px auto auto; width: min(380px, calc(100vw - 28px)); max-height: calc(100vh - 100px); margin: 0; z-index: 110; box-shadow: 0 10px 35px #17335a33; }
+.wp-local .wp-review-dialog .wp-head { flex-wrap: nowrap; }
+.wp-local .wp-review-dialog h2 { overflow-wrap: anywhere; }
+.wp-local .wp-review-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--wp-line); }
+.wp-local .wp-review-nav button:disabled { opacity: .5; cursor: default; }
+.wp-local .wp-review-nav button:disabled:hover { border-color: var(--wp-line); }
+.wp-local .wp-detail-records { display: grid; gap: 8px; padding: 0 12px 12px; }
+.wp-local .wp-detail-record { display: grid; gap: 7px; padding: 10px 12px; border: 1px solid var(--wp-line); border-radius: 8px; min-width: 0; }
+.wp-local .wp-detail-record-head, .wp-local .wp-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.wp-local .wp-detail-record-head { justify-content: space-between; }
+.wp-local .wp-detail-record-title { display: flex; align-items: start; gap: 6px; min-width: 0; }
+.wp-local .wp-detail-record-title input { margin: 3px 0 0; flex-shrink: 0; }
+.wp-local .wp-detail-record-head :is(h3, h4) { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.wp-local .wp-detail-meta { color: var(--wp-muted); font-size: 12px; }
+.wp-local .wp-detail-note { padding: 7px 9px; border-radius: 5px; background: var(--wp-soft-panel); }
+.wp-local .wp-detail-note p { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wp-local .wp-detail-group { display: grid; gap: 7px; min-width: 0; }
+.wp-local .wp-detail-group + .wp-detail-group { margin-top: 3px; }
+.wp-local .wp-detail-group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; padding: 6px 9px; border-radius: 5px; background: var(--wp-soft); }
+.wp-local .wp-detail-group-head h3 { color: var(--wp-blue); }
+.wp-local .wp-detail-empty { border-top: 1px solid var(--wp-line); padding: 18px 12px; }
+.wp-local .wp-detail-week-picker { background: var(--wp-soft-panel); }
+.wp-local .wp-week-picker-hint { flex-basis: 100%; }
+.wp-local .wp-year-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; padding: 0 12px 12px; }
+.wp-local button.wp-year-month { display: grid; justify-items: center; gap: 3px; min-width: 0; padding: 7px 3px; }
+@container (min-width: 741px) {
+  .wp-local .wp-layout-overview { flex: 1 0 auto; align-items: stretch; }
+  .wp-local .wp-layout-overview .wp-calendar { grid-template-rows: auto; grid-auto-rows: minmax(var(--wp-calendar-day-min), 1fr); max-block-size: calc(var(--wp-calendar-weeks) * 55px + 30px); }
+  .wp-local .wp-layout-overview .wp-calendar button { grid-template-rows: auto 12px; }
+  .wp-local .wp-layout-overview .wp-cal-number { font-size: 14px; }
+}
+@container (max-width: 740px) {
+  .wp-local .wp-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 540px) {
+  .wp-local .wp-week-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wp-local .wp-week-grid .wp-day { min-height: 95px; border-bottom: 1px solid var(--wp-line); }
+  .wp-local .wp-stat { padding: 6px; }
+  .wp-local .wp-filter { justify-content: start; }
+}
+@container (max-width: 300px) {
+  .wp-local .wp-stat, .wp-local .wp-items > li { grid-template-columns: minmax(0, 1fr); }
+  .wp-local .wp-stats { grid-template-columns: minmax(0, 1fr); }
+  .wp-local .wp-calendar { gap: 1px; padding-inline: 2px; }
+  .wp-local .wp-calendar button small { display: none; }
+  .wp-local .wp-search { max-width: 100%; }
+  .wp-local .wp-calendar button, .wp-local .wp-weekday { font-size: 10px; }
+  .wp-local .wp-week-grid { grid-template-columns: minmax(0, 1fr); }
+  .wp-local .wp-year-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
