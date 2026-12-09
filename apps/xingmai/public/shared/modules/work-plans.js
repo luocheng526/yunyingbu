@@ -306,8 +306,19 @@
         dialog.querySelector('input[name=title]')?.focus();
       }
 
-      function mount(node) {
+      function mount(node, destination) {
         host = node;
+        if (destination) {
+          const { kind, date, team, person } = destination;
+          scope = 'team';
+          detailMode = kind;
+          weekDate = monthDate = date;
+          viewedMonth = monthOf(date);
+          pickerYear = Number(date.slice(0, 4));
+          group = groups.has(team) ? team : '';
+          member = users.has(person) && (!group || users.get(person).groupId === group) ? person : '';
+          status = keyword = '';
+        }
         host.onclick = event => {
           const control = event.target.closest('[data-plan]');
           if (!control || !host.contains(control)) return;

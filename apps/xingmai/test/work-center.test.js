@@ -968,6 +968,27 @@ test('employee detail keeps received and published tasks separate under a person
   const d=await centerData(users.manager,{person:'8'});
   assert.deepEqual(d.tasks.map(t=>t.id),[received.id]);assert.deepEqual(d.publishedTasks.map(t=>t.id),[published.id]);
 });
+test('upcoming tasks use the reminder window and exclude tasks with execution already submitted', async () => {
+  const config = await settings();
+  await saveSettings(users.director, { revision: config.revision, dueSoonMinutes: 30 });
+  await create();
+  const saved = exportTasks();
+  const [template] = saved.tasks;
+  const now = Date.now();
+  const at = minutes => new Date(now + minutes * 60000).toISOString();
+  saved.tasks = [
+    ['near', '进行中', 15], ['far', '待执行', 45], ['late', '待执行', -5],
+    ['review', '待检查', 15], ['done', '已完成', 15], ['cancelled', '已取消', 15]
+  ].map(([id, status, minutes]) => ({
+    ...template, id, status, created_at: at(-90), start_at: at(-60), due_at: at(minutes)
+  }));
+  importTasks(saved);
+
+  const { tasks } = await centerData(users.director, { from: day(new Date(at(-1440))), to: day(new Date(at(1440))) });
+  assert.equal(tasks.length, 6);
+  assert.deepEqual(tasks.filter(task => task.dueSoon).map(task => task.id), ['near']);
+  assert.deepEqual(tasks.filter(task => task.overdue).map(task => task.id), ['late']);
+});
 test('metrics separate deadline cohort, first submission, accepted submission and review time',async()=>{
   const t=await create();const saved=exportTasks();
   Object.assign(saved.tasks[0],{created_at:'2026-01-01T09:00',start_at:'2026-01-01T09:00',due_at:'2026-01-03T18:00',first_submitted_at:'2026-01-03T17:00',submitted_at:'2026-01-04T10:00',accepted_submission_at:'2026-01-04T10:00',completed_at:'2026-01-04T11:00',status:'已完成',reviewer:'8',events:[{actor:'5',action:'提交检查',at:'2026-01-03T17:00'},{actor:'8',action:'退回修改',at:'2026-01-03T19:00'},{actor:'5',action:'提交检查',at:'2026-01-04T10:00'},{actor:'8',action:'检查通过',at:'2026-01-04T11:00'}]});

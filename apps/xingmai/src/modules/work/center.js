@@ -75,12 +75,14 @@ function actionOptions(ctx,t) {
   return actions.filter(action=>ctx.permissions.can(workTaskActionFeature(action),"edit"));
 }
 function decorate(ctx,t,now=Date.now()) {
-  const overdue=!terminal(t)&&time(t.due_at)<now;
+  const due=time(t.due_at);
+  const overdue=!terminal(t)&&due<now;
+  const dueSoon=!terminal(t)&&t.status!=='待检查'&&due>now&&due-now<=ctx.config.dueSoonMinutes*60000;
   const reviewHours=t.status==='待检查'&&t.submitted_at?Math.max(0,(now-time(t.submitted_at))/3600000):0;
   const assigneePeople=taskAssigneeIds(t).map(id=>({
     id,name:(id===t.assignee&&t.assignee_name)||ctx.byId.get(id)?.name||'历史员工',teamName:ctx.byId.get(id)?.teamName||''
   }));
-  return {...t,state:stateOf(t),overdue,reviewHours:Math.floor(reviewHours),reviewLate:reviewHours>ctx.config.reviewHours,
+  return {...t,state:stateOf(t),overdue,dueSoon,reviewHours:Math.floor(reviewHours),reviewLate:reviewHours>ctx.config.reviewHours,
     stale:!terminal(t)&&['紧急','高'].includes(t.priority)&&(now-time(t.updated_at))/3600000>ctx.config.staleHours,
     publisherName:t.publisher_name||ctx.byId.get(t.publisher)?.name||'历史发布人',assigneeName:t.assignee_name||ctx.byId.get(t.assignee)?.name||'历史员工',reviewerName:t.reviewer_name||ctx.byId.get(t.reviewer)?.name||'历史验收人',
     assigneePeople,actions:actionOptions(ctx,t)};

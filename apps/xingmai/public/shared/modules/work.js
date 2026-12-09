@@ -3416,17 +3416,17 @@
    const css = document.createElement('link');
    css.id = 'work-plans-css';
    css.rel = 'stylesheet';
-   css.href = '/shared/modules/work-plans.css?v=work-plans';
+   css.href = '/shared/modules/work-plans.css?v=work-overview-panels';
    document.head.appendChild(css);
   }
-  return loadWorkScript('/shared/modules/work-plans.js?v=work-plans', () => typeof window.XmWorkPlans?.create === 'function', false);
+  return loadWorkScript('/shared/modules/work-plans.js?v=work-overview-panels', () => typeof window.XmWorkPlans?.create === 'function', false);
  }
  window.XmModules['/work'] = {
   permissionVersion: 'catalog-2',
   mount: function (root) {
    let stopped = false;
    let cleanup;
-   const cssPath = '/shared/modules/work-center.css?v=work-task-list-dates';
+   const cssPath = '/shared/modules/work-center.css?v=work-overview-panels';
    let css = document.getElementById('work-center-css');
    if (!css) {
     css = document.createElement('link');
@@ -3441,8 +3441,8 @@
     root.innerHTML = '<div style="padding:32px" role="status">正在打开工作中心…</div>';
     try {
      await Promise.all([
-      loadWorkScript('/shared/modules/work-center.js?v=work-plans', function () {
-       return window.XmWorkCenter?.entryVersion === 'work-plans' && typeof window.XmWorkCenter.mount === 'function';
+      loadWorkScript('/shared/modules/work-center.js?v=work-overview-panels', function () {
+       return window.XmWorkCenter?.entryVersion === 'work-overview-panels' && typeof window.XmWorkCenter.mount === 'function';
       }, retry),
       loadWorkScript('/shared/modules/work-tasks.js?v=work-daily-draft-history', function () {
        return window.XmWorkRich?.entryVersion === 'work-daily-draft-history' && typeof window.XmWorkRich.style === 'function';
