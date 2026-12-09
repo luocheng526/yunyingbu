@@ -3411,15 +3411,21 @@
   workScripts.set(src, pending);
   return pending;
  }
+ const planAssetsVersion = 'work-plan-calendar';
  function loadPlanner() {
-  if (!document.getElementById('work-plans-css')) {
-   const css = document.createElement('link');
+  const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;
+  let css = document.getElementById('work-plans-css');
+  if (!css) {
+   css = document.createElement('link');
    css.id = 'work-plans-css';
    css.rel = 'stylesheet';
-   css.href = '/shared/modules/work-plans.css?v=work-overview-panels';
+   css.href = cssPath;
    document.head.appendChild(css);
+  } else if (css.getAttribute('href') !== cssPath) {
+   css.href = cssPath;
   }
-  return loadWorkScript('/shared/modules/work-plans.js?v=work-overview-panels', () => typeof window.XmWorkPlans?.create === 'function', false);
+  return loadWorkScript('/shared/modules/work-plans.js?v=' + planAssetsVersion,
+   () => window.XmWorkPlans?.entryVersion === planAssetsVersion && typeof window.XmWorkPlans.create === 'function', false);
  }
  window.XmModules['/work'] = {
   permissionVersion: 'catalog-2',
