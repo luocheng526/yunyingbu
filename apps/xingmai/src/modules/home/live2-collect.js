@@ -30,7 +30,7 @@ function shopBudgetMs() {
   return Number.isFinite(value) && value >= 1000 ? value : 90000;
 }
 
-export const LIVE2_RUNTIME_MARK = "home-relogin-retry";
+export const LIVE2_RUNTIME_MARK = "home-recovery-continuity";
 export const LIVE2_INTERVAL_MS = 10 * 60 * 1000;
 export const LIVE2_STALE_MS = 15 * 60 * 1000;
 
@@ -242,6 +242,10 @@ export function createLive2Collector(deps = {}) {
       copy.online = false;
       copy.offline = false;
       copy.pendingUpdate = false;
+      if ((copy.loginPhase === "recovering" || copy.offlineReason === "登录失效，正在自动重新登录") && !inflight.has(copy.shop)) {
+        copy.loginPhase = "cooldown";
+        copy.offlineReason = "自动登录任务已结束，等待冷却后重试";
+      }
       copy.offlineReason = copy.offlineReason || "登录已失效，请重新登录";
       return copy;
     }
@@ -255,9 +259,13 @@ export function createLive2Collector(deps = {}) {
     if (!isFreshStamp(copy.capturedAt, nowStamp)) {
       copy.partialData = false;
       copy.online = false;
-      copy.offline = true;
-      copy.pendingUpdate = false;
-      copy.offlineReason = copy.offlineReason || "采集已停止";
+      // Age describes data freshness, not proof of an expired login. Explicit
+      // platform/identity failures keep their own status and reason.
+      if (!copy.offline || copy.offlineReason === "采集已停止") {
+        copy.offline = false;
+        copy.pendingUpdate = true;
+        copy.offlineReason = "数据更新延迟，等待下一轮采集";
+      }
       return copy;
     }
     if (!copy.offline && (copy.liveAmount == null || copy.paidAmount == null)) {
@@ -424,6 +432,7 @@ export function createLive2Collector(deps = {}) {
     const previous = loginRetries.get(shop.store) || (prior.loginSessionVersion === phase.sessionVersion
       ? { attempts: Number(prior.loginFailures) || 0, version: phase.sessionVersion } : null);
     const attempts = phase.loginReserved ? phase.loginState.loginFailures
+      : error.recoveryDeferred ? (previous?.attempts || 0)
       : previous && previous.version === phase.sessionVersion ? previous.attempts + 1 : 1;
     loginRetries.set(shop.store, {
       version: phase.sessionVersion, attempts, reason,
@@ -434,6 +443,8 @@ export function createLive2Collector(deps = {}) {
     phase.loginState = {
       checkedAt: now(), loginSessionVersion: phase.sessionVersion, loginFailures: attempts,
       loginNeedsHuman: error.needsHuman === true,
+      loginPhase: error.needsHuman ? "human" : error.recoveryDeferred ? "queued" : "cooldown",
+      loginQueuedAt: error.recoveryDeferred ? prior.loginQueuedAt || clock() : 0,
       loginRetryAt: loginRetries.get(shop.store).until,
       platformLimited: false, platformRetryAt: 0,
       ...(error.loginAttempted || phase.loginReserved ? { passwordAttemptedVersion: phase.sessionVersion } : {})
@@ -618,13 +629,13 @@ export function createLive2Collector(deps = {}) {
       return row;
     }
     const base = kept ? Object.assign({}, kept) : blankFor(shop);
-    const reason = kept && !isFreshStamp(kept.capturedAt, stamp) ? "采集已停止" : "采集超时";
+    const reason = "采集超时，等待下一轮更新";
     const row = publicRecord(Object.assign({}, base, {
-      pendingUpdate: false,
+      pendingUpdate: true,
       pendingCollect: false,
       loginExpired: false,
       online: false,
-      offline: true,
+      offline: false,
       offlineReason: reason
     }));
     await markCollectFail(shop, reason, phase, true);
@@ -635,7 +646,7 @@ export function createLive2Collector(deps = {}) {
   function markLoggedOut(shop, draft, samples, reason, state = {}) {
     const kept = keepNumbers(shop, draft, samples) || blankFor(shop);
     const retry = Object.fromEntries(["checkedAt", "loginSessionVersion", "loginFailures", "loginNeedsHuman",
-      "loginRetryAt", "platformLimited", "platformRetryAt", "passwordAttemptedVersion"]
+      "loginRetryAt", "loginPhase", "loginQueuedAt", "platformLimited", "platformRetryAt", "passwordAttemptedVersion"]
       .filter(key => key in state).map(key => [key, state[key]]));
     const patched = publicRecord(Object.assign({}, kept, retry, {
       loginExpired: true,
@@ -685,13 +696,8 @@ export function createLive2Collector(deps = {}) {
     }
     const expired = isLoginExpiredSession(saved) || (base.loginSessionVersion === phase.sessionVersion &&
       Boolean((draft.get(shop.store) || published.get(shop.store))?.loginExpired));
-    if (expired && client.recoverBrowserSession) {
-      if (recoverySlots <= 0) return { ...base, loginExpired: true, online: false, offline: false,
-        loginSessionVersion: phase.sessionVersion, loginRetryAt: phase.nextRecoveryBatchAt,
-        offlineReason: "登录失效，等待下一轮分批恢复" };
-      recoverySlots--;
-      phase.recoverySlot = true;
-    }
+    // Checking a saved browser session does not submit credentials. Apply the
+    // recovery quota only in takeReloginSlot, after an actual login redirect.
     const claimed = await claimOwner(shop.store, COLLECTOR_OWNER_HOME);
     if (!claimed || !claimed.ok || inactive(shop, phase)) return null;
     const prior = saved && Array.isArray(saved.cookies) ? saved.cookies : [];
@@ -776,6 +782,7 @@ export function createLive2Collector(deps = {}) {
               await markExpiredLogin(shop, "登录失效，正在自动重新登录", phase, { loginAttempted: true });
               if (inactive(shop, phase)) throw Object.assign(new Error("采集已取消"), { code: "timeout" });
               phase.loginReserved = true;
+              phase.loginState.loginPhase = "recovering";
               Object.assign(base, phase.loginState);
               const reserved = publicRecord({ ...base, loginExpired: true, online: false,
                 offlineReason: "登录失效，正在自动重新登录" });
@@ -790,6 +797,22 @@ export function createLive2Collector(deps = {}) {
               if (rejectedWrite(updated, phase) || inactive(shop, phase)) {
                 throw Object.assign(new Error("店铺登录已更新，停止旧任务"), { code: "timeout" });
               }
+              const marked = await markSessionAuth(shop.store, "ok", "", writeOptions(shop, phase));
+              if (rejectedWrite(marked, phase) || inactive(shop, phase)) {
+                throw Object.assign(new Error("店铺登录已更新，停止旧任务"), { code: "timeout" });
+              }
+              // Authentication has succeeded independently of the following
+              // metrics request. Publish only its status, retaining old amounts
+              // and timestamps until the complete round is committed.
+              phase.loginReserved = false;
+              loginRetries.delete(shop.store);
+              phase.loginState = { loginSessionVersion: phase.sessionVersion, loginFailures: 0,
+                loginNeedsHuman: false, loginRetryAt: 0, loginQueuedAt: 0, loginPhase: "verified",
+                loginVerifiedAt: now(), loginExpired: false, platformLimited: false, platformRetryAt: 0 };
+              Object.assign(base, phase.loginState, { online: false, offline: false,
+                pendingUpdate: true, offlineReason: "登录已恢复，等待采集更新" });
+              draft.set(shop.store, publicRecord(base));
+              checkpointLogin(base);
             }
           });
           jar = recovered.cookies;

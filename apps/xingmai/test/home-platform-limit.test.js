@@ -114,10 +114,10 @@ test("a limited store retains its data and cookies, backs off across restarts, a
     client: { fetchHome: async jar => {
       const store = jar[0].value; calls[store]++;
       if (store === "A" && blocked) throw Object.assign(new Error("京东提示操作频繁"), { code: "platform_limited" });
-      return { dealAmount: 100, paidAmount: 5 };
+      return { dealAmount: 100, paidAmount: 5, totalSpend: 5 };
     } }
   };
-  let collector = createLive2Collector({ ...deps, published: [{ shop: "A", liveAmount: 72, paidAmount: 4.2, capturedAt: "2026/11/21 01:00:00" }] });
+  let collector = createLive2Collector({ ...deps, published: [{ shop: "A", liveAmount: 72, paidAmount: 4.2, spendScope: "jzt-total", adsCapturedAt: "2026/11/21 01:00:00", capturedAt: "2026/11/21 01:00:00" }] });
   async function round() { await collector.start(""); await pending; return (await collector.board("")).records; }
   let rows = await round();
   let a = rows.find(r => r.shop === "A");
@@ -160,7 +160,7 @@ for (const outcome of ["success", "platform_limited", "identity", "login", "netw
           requests.push("metrics:" + jar[0].value);
           if (expected.store === "A") { assert.equal(jar[0].value, "A-renewed"); assert.equal(expected.browserDeal.dealAmount, 100); }
           else assert.equal(expected.browserDeal, undefined);
-          return { dealAmount: 100, paidAmount: 5 };
+          return { dealAmount: 100, paidAmount: 5, totalSpend: 5 };
         }
       }
     });
@@ -204,7 +204,7 @@ test(`verified browser route survives later rounds, restart, midnight and ads er
   const deps = {
     storePath: path.join(dir, "state.json"), concurrency: 1, clock: () => time, now: stamp,
     loadOrg: async () => ["A", "B"].map(store => ({ store, shopId: store, enabled: true })),
-    listSessions, listSamples: async () => sampleAvailable ? [{ store: "A", capturedAt: stamp(), ok: true, dealAmount: 999, paidAmount: 5 }] : [], track: task => { pending = task; },
+    listSessions, listSamples: async () => sampleAvailable ? [{ store: "A", capturedAt: stamp(), ok: true, dealAmount: 999, paidAmount: 5, totalSpend: 5 }] : [], track: task => { pending = task; },
     client: {
       fetchAccountIdentity: async jar => { const store = jar[0].value[0]; calls.push("identity:" + store); return { shopId: store }; },
       recoverBrowserSession: async (_jar, _signal, expected) => {
@@ -220,6 +220,7 @@ test(`verified browser route survives later rounds, restart, midnight and ads er
         return { dealAmount: expected.browserDeal?.dealAmount || 100,
           ...(expected.store === "A" && learnFrom === "native_identity" ? { preferNativeCollection: true } : {}),
           paidAmount: expected.store === "A" && adsFail ? null : 5,
+          totalSpend: expected.store === "A" && adsFail ? null : 5,
           ...(expected.store === "A" && adsFail ? { paidError: "广告暂不可用" } : {}) };
       }
     }
@@ -252,11 +253,12 @@ test(`verified browser route survives later rounds, restart, midnight and ads er
   collector = createLive2Collector(deps);
   await round();
   assert.deepEqual(calls, ["identity:B", "metrics:B"], "the persisted route must never bypass cooldown");
-  // An explicitly saved new login is a different session, not the old preference.
+  // A fresh human session releases the hold and reuses the proven browser
+  // route with the newly saved cookies (session-handoff behavior).
   await saveSession("A", { cookies: cookies("A-new-login"), authState: "ok", enabled: true, shopId: "A" });
-  blocked = false; expectPreferred = false;
+  blocked = false; expectPreferred = true;
   rows = await round();
-  assert.deepEqual(calls, ["identity:A", "metrics:A", "identity:B", "metrics:B"]);
+  assert.deepEqual(calls, ["browser:A", "metrics:A", "identity:B", "metrics:B"]);
   assert.equal(rows.find(r => r.shop === "A").online, true);
 });
 }

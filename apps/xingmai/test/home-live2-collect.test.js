@@ -174,7 +174,7 @@ test("opening the board keeps the last published round until the new round finis
   assert.equal(doneView.publishedAt, "2026/11/19 19:20:00");
 });
 
-test("a shop without an account is 待接入, and a slow shop older than 15 minutes is 掉线 采集已停止", async () => {
+test("an unlinked shop stays 待接入 and an old slow reading is delayed, not logged out", async () => {
   let done;
   const gate = new Promise(function (resolve) {
     done = resolve;
@@ -212,7 +212,7 @@ test("a shop without an account is 待接入, and a slow shop older than 15 minu
   });
   const started = await collector.start("");
   assert.equal(started.records.find((row) => row.shop === "没账号").pendingCollect, true);
-  assert.equal(Boolean(started.records.find((row) => row.shop === "慢店").pendingUpdate), false);
+  assert.equal(Boolean(started.records.find((row) => row.shop === "慢店").pendingUpdate), true);
   await gate;
   const view = await collector.board("");
   const slow = view.records.find((row) => row.shop === "慢店");
@@ -220,8 +220,9 @@ test("a shop without an account is 待接入, and a slow shop older than 15 minu
   assert.equal(slow.liveAmount, 10);
   assert.equal(slow.capturedAt, "2026/11/19 10:00:00");
   assert.equal(slow.loginExpired, false);
-  assert.equal(slow.offline, true);
-  assert.equal(slow.offlineReason, "采集已停止");
+  assert.equal(slow.offline, false);
+  assert.equal(slow.pendingUpdate, true);
+  assert.equal(slow.offlineReason, "数据更新延迟，等待下一轮采集");
   assert.equal(slow.pendingCollect, false);
   assert.equal(bare.pendingCollect, true);
   assert.equal(bare.liveAmount, null);
@@ -340,7 +341,7 @@ test("静默登录遇到验证码就停在失效，不打开窗口也不抓数",
   assert.equal(view.loginExpiredShops, 1);
 });
 
-test("京麦超时保留会话并标掉线，最近一次有效数据超过 15 分钟则原因是采集已停止", async () => {
+test("京麦超时保留会话和真实时间，旧数据标待更新", async () => {
   assert.equal(LIVE2_STALE_MS, 15 * 60 * 1000);
   let done;
   const gate = new Promise(function (resolve) {
@@ -387,8 +388,9 @@ test("京麦超时保留会话并标掉线，最近一次有效数据超过 15 �
   const row = view.records[0];
   assert.equal(row.liveAmount, 20);
   assert.equal(row.loginExpired, false);
-  assert.equal(row.offline, true);
-  assert.equal(row.offlineReason, "采集已停止");
+  assert.equal(row.offline, false);
+  assert.equal(row.pendingUpdate, true);
+  assert.equal(row.offlineReason, "数据更新延迟，等待下一轮采集");
 });
 
 test("成交金额是空的且报错没有成交字段时不按掉线算", async () => {
@@ -583,9 +585,10 @@ test("a shop that times out keeps today's saved server reading instead of a blan
   const row = view.records[0];
   assert.equal(row.liveAmount, 5958.55);
   assert.equal(row.capturedAt, "2026/11/19 17:22:59");
-  assert.equal(row.offline, true);
+  assert.equal(row.offline, false);
+  assert.equal(row.pendingUpdate, true);
   assert.equal(row.loginExpired, false);
-  assert.equal(row.offlineReason, "采集已停止");
+  assert.equal(row.offlineReason, "数据更新延迟，等待下一轮采集");
   assert.equal(row.pendingCollect, false);
 });
 

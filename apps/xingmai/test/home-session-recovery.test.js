@@ -211,7 +211,9 @@ test("healthy shops run first and expired shops recover in bounded batches witho
     listSessions: async () => sessions, listSamples: async () => [], claimOwner: async () => ({ ok: true }), saveSample: async () => ({ saved: true }),
     track: task => { pending = task; }, client: {
       fetchHome: async () => { time += 30000; order.push("healthy"); return { dealAmount: 100, paidAmount: 10 }; },
-      recoverBrowserSession: async (_jar, _signal, expected) => { order.push(expected.store);
+      recoverBrowserSession: async (_jar, _signal, expected) => {
+        if (!expected.takeReloginSlot()) throw Object.assign(new Error("登录失效，等待下一轮分批恢复"), { code: "login", recoveryDeferred: true });
+        order.push(expected.store);
         time += 20000;
         throw Object.assign(new Error("需要验证码"), { code: "login", needsHuman: true, loginAttempted: true }); }
     }

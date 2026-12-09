@@ -13,7 +13,8 @@ const deferred = () => {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
-const metrics = { dealAmount: 100, paidAmount: 10 };
+// Spend shown in live2 is the all-channel total, separate from ROI spend.
+const metrics = { dealAmount: 100, paidAmount: 10, totalSpend: 12 };
 
 async function seed(value, name = store) {
   return saveSession(name, { cookies: cookies(value), authState: "ok", authMessage: "", enabled: true, shopId: "1" });

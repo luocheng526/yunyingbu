@@ -1200,7 +1200,7 @@ export async function recoverBrowserSession(cookies, signal, expected = {}, deps
   let jar = (cookies || []).map(cookie => ({ ...cookie }));
   // Credentials are only supplied to the normal browser login, never to metrics.
   const { credentials, takeReloginSlot, beforeRelogin, onLoginVerified, ...hint } = expected;
-  let deal;
+  let deal, verified = false;
   try {
     deal = await readDeal(jar, signal, { ...hint, requireIdentity: true });
   } catch (error) {
@@ -1216,6 +1216,7 @@ export async function recoverBrowserSession(cookies, signal, expected = {}, deps
       // Identity has been verified by the browser. Keep the renewed session
       // even if the following metrics request fails; never invent fresh data.
       if (onLoginVerified) await onLoginVerified(jar);
+      verified = true;
       deal = await readDeal(jar, signal, { ...hint, requireIdentity: true });
     } catch (failed) {
       failed.loginAttempted = true;
@@ -1224,6 +1225,7 @@ export async function recoverBrowserSession(cookies, signal, expected = {}, deps
     }
   }
   if (!deal || !jar.length) throw jingmaiError("login", "服务器登录需要验证，请打开这家店的登录窗口");
+  if (!verified && onLoginVerified) await onLoginVerified(jar);
   return { cookies: jar, deal };
 }
 
