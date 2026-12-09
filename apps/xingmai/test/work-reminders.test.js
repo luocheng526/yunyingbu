@@ -11,6 +11,7 @@ import { saveSettings, saveDaily, centerData } from '../src/modules/work/center.
 import { saveBinds, resetDingStore, setDingTransport } from '../src/modules/work/dingtalk.js';
 import { taskReminderPlan, dailyReminderPlan, deliverReminder, runWorkReminders, reminderStatus } from '../src/modules/work/reminders.js';
 import { deliverDailyNotices } from '../src/modules/work/notice-delivery.js';
+import { enableDesktopReminders, unreadDesktopNotices } from '../src/modules/work/desktop-notices.js';
 import { workRouter } from '../src/modules/work/router.js';
 
 const director = { username: '罗成' }, operator = { username: '张文静' };
@@ -40,12 +41,79 @@ test('due, overdue and next-day reminders respect Shanghai boundaries and termin
 
 test('pending review notifies reviewer at review threshold, including legacy submission events', () => {
   const pending = task({ status: '待检查', submitted_at: '2026-11-22T18:00' });
-  assert.equal(taskReminderPlan([pending], context(), at('17:59')).length, 0);
+  assert.equal(taskReminderPlan([pending], context(), at('16:59:59')).length, 0);
   const notices = taskReminderPlan([pending], context(), at('18:00'));
   assert.equal(notices.length, 1); assert.equal(notices[0].personId, '8');
   assert.equal(notices[0].reminderKind, 'review_late'); assert.match(notices[0].url, /tab=taskReview/);
   assert.equal(taskReminderPlan([task({ status: '待检查', events: [{ action: '提交检查', at: '2026-11-22T18:00' }] })], context(), at('18:00')).length, 1);
   assert.equal(taskReminderPlan([task({ status: '待检查' })], context(), at('18:00')).length, 0);
+});
+
+test('review reminder uses the final hour of the current submission, independently of the task deadline', () => {
+  const pending = task({ status: '待检查', due_at: '2026-11-30T18:00', submitted_at: '2026-11-22T18:00' });
+  const ctx = context({ dueSoonMinutes: 15 });
+  const [notice] = taskReminderPlan([pending], ctx, at('17:00'));
+  assert.equal(notice.reminderKind, 'review_due');
+  assert.equal(notice.personId, '8');
+  assert.equal(notice.desktopOnly, true);
+  assert.match(notice.text, /2026-11-23 18:00/);
+  assert.match(notice.url, /tab=taskReview/);
+  assert.equal(taskReminderPlan([pending], ctx, at('17:59:59'))[0].id, notice.id);
+  assert.equal(taskReminderPlan([pending], ctx, at('18:00'))[0].reminderKind, 'review_late');
+  const resubmitted = { ...pending, submitted_at: '2026-11-22T18:30' };
+  assert.deepEqual(taskReminderPlan([resubmitted], ctx, at('17:29:59')), []);
+  assert.notEqual(taskReminderPlan([resubmitted], ctx, at('17:30'))[0].id, notice.id);
+  const submission = { id: 'first', action: '提交检查', at: pending.submitted_at };
+  const firstCycle = taskReminderPlan([{ ...pending, events: [submission] }], ctx, at('17:30'))[0];
+  const secondCycle = taskReminderPlan([{ ...pending, events: [submission, { ...submission, id: 'second' }] }], ctx, at('17:30'))[0];
+  assert.notEqual(firstCycle.id, secondCycle.id);
+  assert.deepEqual(taskReminderPlan([pending], context({ taskReminders: false }), at('17:00')), []);
+  assert.deepEqual(taskReminderPlan([{ ...pending, status: '已完成' }], ctx, at('17:00')), []);
+});
+
+test('scheduler delivers a review reminder once to the reviewer’s desktop before expiry', async () => {
+  await saveSettings(director, { revision: 0, dailyReminders: false });
+  importTasks({ tasks: [task({ status: '待检查', submitted_at: '2026-11-22T18:00' })] });
+  const sends = [];
+  const options = { send: async userid => { sends.push(userid); return 'work'; } };
+  assert.equal((await runWorkReminders(at('17:00'), options)).sent, 0);
+  assert.deepEqual(await unreadDesktopNotices('8', at('17:00')), []);
+  await enableDesktopReminders('8');
+  assert.equal((await runWorkReminders(at('17:01'), options)).sent, 1);
+  assert.equal((await runWorkReminders(at('17:02'), options)).sent, 0);
+  const [notice] = await unreadDesktopNotices('8', at('17:02'));
+  assert.equal(notice.reminderKind, 'review_due');
+  assert.equal(notice.button, '立即验收');
+  assert.equal((await record(notice.id)).channel, 'desktop');
+  assert.deepEqual(await unreadDesktopNotices('4', at('17:02')), []);
+  assert.deepEqual(await unreadDesktopNotices('8', at('18:00')), []);
+  assert.deepEqual(sends, []);
+});
+
+test('desktop feed drops a queued review reminder if the review has already been completed', async t => {
+  const now = new Date();
+  const pending = task({
+    reviewer: '3', status: '待检查', submitted_at: new Date(now.getTime() - 23.5 * 3600000).toISOString()
+  });
+  importTasks({ tasks: [pending] });
+  await enableDesktopReminders('3');
+  const [notice] = taskReminderPlan([pending], await organizationContext(), now);
+  assert.equal(await deliverReminder(notice, { now }), 'sent');
+
+  const app = express();
+  app.use((req, _res, next) => { req.user = director; next(); });
+  app.use('/work', workRouter);
+  const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/work/center/notices/desktop`;
+  const desktopIds = async () => {
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    return (await response.json()).notices.map(item => item.id);
+  };
+  assert.deepEqual(await desktopIds(), [notice.id]);
+  importTasks({ tasks: [{ ...pending, status: '已完成' }] });
+  assert.deepEqual(await desktopIds(), []);
 });
 
 test('config switches, inactive recipients, invalid dates and changed deadlines are honored', () => {

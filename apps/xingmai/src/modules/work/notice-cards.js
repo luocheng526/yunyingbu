@@ -7,6 +7,7 @@ export const NOTICE_TYPES = Object.freeze({
   blocked: ['任务执行', '需要支持', '任务执行遇到阻碍', '查看问题', 'orange'],
   task_due: ['定时催办', '即将到期', '任务即将到期', '提交成果', 'orange'],
   task_overdue: ['定时催办', '已逾期', '任务已逾期，请尽快处理', '处理任务', 'red'],
+  review_due: ['定时催办', '验收即将到期', '任务验收即将到期', '立即验收', 'orange'],
   review_late: ['定时催办', '验收超时', '有一项成果等待你验收', '立即验收', 'orange'],
   daily_missing: ['定时催办', '待提交', '今天的日报还没提交', '去填日报', 'orange'],
   submitted: ['成果验收', '待验收', '任务成果已提交', '立即验收', 'blue'],
@@ -59,11 +60,12 @@ export function noticeCard(kind, { task = {}, original = {}, event = {}, recipie
     add(kind === 'assigned' ? '发布人' : kind === 'approved' || kind === 'returned' ? '验收人' : '负责人',
       kind === 'assigned' ? task.publisher_name : kind === 'approved' || kind === 'returned' ? task.reviewer_name : task.assignee_name);
     if (['progress', 'blocked'].includes(kind)) add('当前进度', `${Number(task.progress) || 0}%`);
-    if (['submitted', 'resubmitted', 'review_late'].includes(kind)) add('提交时间', noticeTime(task.submitted_at));
+    if (['submitted', 'resubmitted', 'review_due', 'review_late'].includes(kind)) add('提交时间', noticeTime(task.submitted_at));
+    if (kind === 'review_due') add('验收截止', deadline);
     if (kind === 'review_late') add('验收时限', `${reviewHours} 小时`);
     if (kind === 'approved') add('完成时间', noticeTime(task.completed_at));
   }
-  if (!['rescheduled', 'approved', 'cancelled'].includes(kind)) add('截止', noticeTime(task.due_at));
+  if (!['rescheduled', 'approved', 'cancelled', 'review_due'].includes(kind)) add('截止', noticeTime(task.due_at));
   if (kind === 'assigned') add('优先级', task.priority || '普通');
   if (kind === 'cancelled') { add('操作人', event.actor_name); card.description = '无需继续执行或验收此任务。'; }
   if (kind === 'task_due') card.description = '请在截止前提交成果。';

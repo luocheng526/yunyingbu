@@ -5,6 +5,7 @@ import { record, records, day } from './center-db.js';
 import { eligibility } from './center-reporting.js';
 import { readyDiary, syncDiaryAttendance } from './diary.js';
 import { attendanceSnapshotStatus } from './attendance-snapshot.js';
+import { usesDesktopReminders } from './desktop-notices.js';
 import { dingUserOf, shanghaiNow, workLink } from './dingtalk.js';
 import { reminderTasks, retryTaskNotices } from './tasks.js';
 
@@ -13,6 +14,7 @@ import { noticeCard } from './notice-cards.js';
 export { deliverReminder };
 
 const MINUTE = 60000;
+const REVIEW_NOTICE_MINUTES = 60;
 const ATTENDANCE_SYNC_AT = '10:00';
 const time = value => Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value || '') ? value : value + '+08:00');
 const labelTime = value => String(value || '').replace('T', ' ');
@@ -24,21 +26,30 @@ export function taskReminderPlan(tasks, ctx, now = new Date()) {
   if (!ctx.config.taskReminders) return [];
   const clock = shanghaiNow(now), at = now.getTime(), result = [];
   const active = new Map(ctx.active.map(p => [String(p.id), p]));
-  const append = (task, kind, personId, cycle, title, text, tab) => {
+  const append = (task, kind, personId, cycle, title, text, tab, { deadline, ...delivery } = {}) => {
     const person = active.get(String(personId));
     if (!person) return;
     const url = workLink(tab, task.id);
-    const card = noticeCard(kind, { task, recipientName: person.name, reviewHours: ctx.config.reviewHours, url });
+    const card = noticeCard(kind, { task, recipientName: person.name, reviewHours: ctx.config.reviewHours, deadline, url });
     result.push({ id: keyOf([kind, task.id, String(personId), cycle]), reminderKind: kind,
       personId: String(personId), personName: person.name, taskId: task.id, title, text,
-      url, card, button: card.button });
+      url, card, button: card.button, ...delivery });
   };
   for (const task of tasks) {
     if (terminal(task)) continue;
     if (task.status === '待检查') {
-      const submitted = task.submitted_at || [...(task.events || [])].reverse().find(e => e.action === '提交检查')?.at;
-      const threshold = time(submitted) + Number(ctx.config.reviewHours) * 3600000;
-      if (Number.isFinite(threshold) && at >= threshold &&
+      const submission = (task.events || []).findLast(event => event.action === '提交检查');
+      const submitted = task.submitted_at || submission?.at;
+      const submittedAt = time(submitted);
+      const threshold = submittedAt + Number(ctx.config.reviewHours) * 3600000;
+      if (Number.isFinite(threshold) && at >= Math.max(submittedAt, threshold - REVIEW_NOTICE_MINUTES * MINUTE) && at < threshold) {
+        const expiresAt = new Date(threshold);
+        const reviewClock = shanghaiNow(expiresAt);
+        const deadline = `${reviewClock.date} ${reviewClock.hm}`;
+        append({ ...task, submitted_at: submitted }, 'review_due', task.reviewer, [submitted, submission?.id, ctx.config.reviewHours],
+          '任务验收即将到期', `「${task.title}」的验收时限将于 ${deadline} 到期，请及时验收。`, 'taskReview',
+          { deadline, desktopOnly: true, expiresAt: expiresAt.toISOString() });
+      } else if (Number.isFinite(threshold) && at >= threshold &&
           (day(new Date(threshold)) === clock.date || clock.hm >= ctx.config.repeatReminderAt)) {
         append(task, 'review_late', task.reviewer, [submitted, ctx.config.reviewHours, clock.date],
           '任务验收超时', `「${task.title}」已提交超过 ${ctx.config.reviewHours} 小时，请及时验收。`, 'taskReview');
@@ -99,7 +110,13 @@ async function runCycle(now, options) {
   const result = { candidates: taskPlan.length + dailyPlan.length, sent: 0, failed: 0, blocked: 0, skipped: 0, cancelled: 0 };
   for (const item of taskPlan) {
     const isCurrent = async () => taskReminderPlan(await reminderTasks(item.taskId), ctx, currentTime()).some(next => next.id === item.id);
-    try { result[await deliverReminder(item, { ...options, now: currentTime(), isCurrent })]++; }
+    try {
+      if (item.desktopOnly && !await usesDesktopReminders(item.personId)) {
+        result.skipped++;
+        continue;
+      }
+      result[await deliverReminder(item, { ...options, now: currentTime(), isCurrent })]++;
+    }
     catch { result.failed++; console.error('工作提醒记录失败，将在下一轮重试', item.id); }
   }
   const dailyResult = await deliverDailyNotices(dailyPlan, {
@@ -138,5 +155,5 @@ export async function reminderStatus(ctx) {
       nextAttemptAt: n.nextAttemptAt, providerErrorCode: n.providerErrorCode || undefined }));
   return { ok: true, active: people.length, bound: people.length - unbound.length, unbound, recent,
     attendanceSync: await attendanceSnapshotStatus(shanghaiNow().date),
-    rule: `北京时间：每日 ${ATTENDANCE_SYNC_AT} 同步钉钉排班和请假；截止前 ${ctx.config.dueSoonMinutes} 分钟提醒；持续逾期 / 验收超时每日 ${ctx.config.repeatReminderAt} 催办；日报 ${ctx.config.deadline} 催交。` };
+    rule: `北京时间：每日 ${ATTENDANCE_SYNC_AT} 同步钉钉排班和请假；任务截止前 ${ctx.config.dueSoonMinutes} 分钟提醒；验收截止前 ${REVIEW_NOTICE_MINUTES} 分钟桌面提醒；持续逾期 / 验收超时每日 ${ctx.config.repeatReminderAt} 催办；日报 ${ctx.config.deadline} 催交。` };
 }

@@ -100,18 +100,20 @@ test('new reviewer receives changes and cancellation; acting user never receives
   assert.deepEqual(calls.map(c => c.personId), ['4','8']);
 });
 
-test('all four scheduled cases use the shared brand card and real task/report facts', async () => {
+test('scheduled cases use the shared brand card and real task/report facts', async () => {
   const task = await create(), ctx = await organizationContext();
   const at = clock => new Date('2026-11-23T' + clock + ':00+08:00');
   const due = taskReminderPlan([task], ctx, at('17:00'))[0];
   const late = taskReminderPlan([task], ctx, at('18:00'))[0];
   const review = taskReminderPlan([{ ...task, status: '待检查', submitted_at: '2026-11-22T16:00' }], ctx, at('18:00'))[0];
+  const reviewDue = taskReminderPlan([{ ...task, status: '待检查', submitted_at: '2026-11-22T18:30' }], ctx, at('18:00'))[0];
   const daily = (await dailyReminderPlan(ctx, at('18:00'))).find(n => n.personId === '4');
-  assert.deepEqual([due,late,review,daily].map(n => n.card.kind), ['task_due','task_overdue','review_late','daily_missing']);
+  assert.deepEqual([due,late,reviewDue,review,daily].map(n => n.card.kind), ['task_due','task_overdue','review_due','review_late','daily_missing']);
   assert.equal(review.personId, '8'); assert.equal(review.button, '立即验收');
+  assert.deepEqual(reviewDue.card.fields.find(field => field.label === '验收截止'), { label: '验收截止', value: '2026-11-23 18:30' });
   assert.equal(daily.card.fields[0].value, '2026-11-23'); assert.match(daily.url, /date=2026-11-23&compose=1/);
-  for (const n of [due,late,review,daily]) assert.match(cardMarkdown(n.card), /甄选未来 · 工作中心/);
-  assert.equal(Object.keys(NOTICE_TYPES).length, 17);
+  for (const n of [due,late,reviewDue,review,daily]) assert.match(cardMarkdown(n.card), /甄选未来 · 工作中心/);
+  assert.equal(Object.keys(NOTICE_TYPES).length, 18);
 });
 
 test('failed events survive process reload, retry concurrently once and preserve read state', async () => {

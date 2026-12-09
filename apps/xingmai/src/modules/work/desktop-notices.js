@@ -16,7 +16,8 @@ export async function enableDesktopReminders(personId) {
   }
 }
 
-export async function unreadDesktopNotices(personId) {
+export async function unreadDesktopNotices(personId, now = new Date()) {
+  const cutoff = now.toISOString();
   let notices;
   if (dbMode() === 'mysql') {
     await ensureCenterSchema();
@@ -25,11 +26,15 @@ export async function unreadDesktopNotices(personId) {
         AND JSON_UNQUOTE(JSON_EXTRACT(body, '$.personId')) = ?
         AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(body, '$.readAt')), 'null'), '') = ''
         AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(body, '$.deliveryStatus')), '') <> 'cancelled'
-      ORDER BY JSON_UNQUOTE(JSON_EXTRACT(body, '$.createdAt')) DESC, id LIMIT 100`, [String(personId)]);
+        AND (JSON_EXTRACT(body, '$.expiresAt') IS NULL OR
+          (JSON_UNQUOTE(JSON_EXTRACT(body, '$.expiresAt')) > ? AND
+           JSON_UNQUOTE(JSON_EXTRACT(body, '$.deliveryStatus')) = 'sent'))
+      ORDER BY JSON_UNQUOTE(JSON_EXTRACT(body, '$.createdAt')) DESC, id LIMIT 100`, [String(personId), cutoff]);
     notices = rows.map(row => JSON.parse(row.body));
   } else {
     notices = (await records('notice')).filter(notice =>
-      String(notice.personId) === String(personId) && !notice.readAt && notice.deliveryStatus !== 'cancelled')
+      String(notice.personId) === String(personId) && !notice.readAt && notice.deliveryStatus !== 'cancelled' &&
+      (!notice.expiresAt || (notice.expiresAt > cutoff && notice.deliveryStatus === 'sent')))
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 100);
   }
   return notices.map(({ id, title, text, url, button, reminderKind, eventKind, workDate, taskId, card }) => ({

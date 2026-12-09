@@ -5,12 +5,12 @@ import { Router, raw } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, canUseWorkSettings, diaryReportTemplate, diarySettingsOwner, diarySettingsScopes, diaryShopScope, DIARY_TEMPLATE_KIND, isDirectAssistant, allowedReviewers, reviewerOptions, recordVisible, managedRecord, scopeSnapshot, reportTemplateRoles, personalReportFields, WORK_ROLES, normalizedRole, roleLevel } from './center-access.js';
-import { visibleTasks } from './tasks.js';
+import { reminderTasks, visibleTasks } from './tasks.js';
 import { records, record, scopedDiaryRecord, writeRecord, withNotice, fault, copy, stamp, day, validDay, normalizeReportPolicyRoles, REPORT_POLICY_ROLES } from './center-db.js';
 import { eligibility } from './center-reporting.js';
 import { diarySummary, getCombinedDiaryFields, prepareDiarySave, saveCombinedDiaryFields, saveProductProofTemplates } from './diary.js';
 import { isWorkAdmin } from './store.js';
-import { reminderStatus } from './reminders.js';
+import { reminderStatus, taskReminderPlan } from './reminders.js';
 import { acknowledgeNotice, enableDesktopReminders, unreadDesktopNotices } from './desktop-notices.js';
 import { exportWorkCenter } from './center-export.js';
 import { workLink } from './dingtalk.js';
@@ -452,7 +452,13 @@ centerRouter.get('/notices/desktop',wrap(async(req,res)=>{
   const ctx=await access(req.user);
   if(!ctx.permissions.can('messages'))fault('组织中心未授予消息权限',403);
   res.set('Cache-Control','private, no-store');
-  return {ok:true,account:ctx.me.id,notices:await unreadDesktopNotices(ctx.me.id)};
+  const now=new Date(), notices=await unreadDesktopNotices(ctx.me.id,now);
+  const current=await Promise.all(notices.map(async notice=>{
+    if(notice.reminderKind!=='review_due')return true;
+    const tasks=await reminderTasks(notice.taskId);
+    return taskReminderPlan(tasks,ctx,now).some(item=>item.id===notice.id);
+  }));
+  return {ok:true,account:ctx.me.id,notices:notices.filter((_notice,index)=>current[index])};
 }));
 centerRouter.post('/notices/desktop',wrap(async(req,res)=>{
   const ctx=await access(req.user);
