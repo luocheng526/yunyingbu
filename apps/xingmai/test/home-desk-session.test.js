@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { EventEmitter } from "node:events";
 
 const source = readFileSync(new URL("../src/modules/home/jingmai-desk.js", import.meta.url), "utf8");
-const start = source.indexOf("export async function closeDesk()");
+const start = source.indexOf("export async function closeDesk(");
 const end = source.indexOf("async function readLoginPage", start);
 assert.ok(start >= 0 && end > start);
 const closeSource = source.slice(start, end).replace("export async function", "async function");

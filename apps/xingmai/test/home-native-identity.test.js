@@ -21,6 +21,7 @@ test("merchant-only proof requires a configured unique merchant and no conflicti
   assert.equal(nativeMerchantMatches({ merchantId: "9" }, {}, "9"), true);
   for (const [expected, page, seen] of [[{}, {}, "9"], [{ merchantId: "9", ambiguousMerchant: true }, {}, "9"],
     [{ merchantId: "9" }, { shopId: "2" }, "9"], [{ merchantId: "9" }, { ambiguousShopId: true }, "9"],
+    [{ merchantId: "9" }, { merchantId: "8" }, "9"], [{ merchantId: "9" }, { ambiguousMerchantId: true }, "9"],
     [{ merchantId: "9" }, {}, "8"]]) assert.equal(nativeMerchantMatches(expected, page, seen), false);
 });
 

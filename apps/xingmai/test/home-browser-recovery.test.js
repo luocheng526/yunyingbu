@@ -47,17 +47,22 @@ test("the real relogin adapter accepts only the bound native shop ID and closes 
   }
 });
 
-async function browserCase({ resident = "resident-new", saved = "database-old", name = "本店旗舰店", pageId = "", merchantId = "", unavailable = false, lateRedirect = false, loading = false, response = null, limits = {}, accountMerchant = "", expectedMerchant = "", ambiguousMerchant = false, refreshDuringIdentityCheck = false, preferSavedSession = false } = {}) {
+async function browserCase({ resident = "resident-new", saved = "database-old", name = "本店旗舰店", pageId = "", merchantId = "", unavailable = false, lateRedirect = false, loading = false, response = null, limits = {}, accountMerchant = "", expectedMerchant = "", ambiguousMerchant = false, refreshDuringIdentityCheck = false, preferSavedSession = false, freshPageId } = {}) {
   const input = saved ? jar(saved) : [];
   let browserJar = resident ? jar(resident) : [], href = "about:blank";
   const commands = [], cookieReads = [], waits = [], openedWith = [];
   let locationReads = 0, identityReads = 0, refreshStarted = false, accountReady = true;
+  let clean = false, repaired = 0;
+  const launches = [];
   const context = vm.createContext({
+    setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
     input, signal: new AbortController().signal, expected: { store: "本店旗舰店", shopId: "1", merchantId: expectedMerchant, ambiguousMerchant, requireIdentity: true, preferSavedSession },
     normalizeDealExpected: x => x, profileIdentity: () => ({ key: "p_1", ephemeral: false }),
-    isForbiddenLegacyProfileKey: () => false, launchChrome: async () => ({ ws: {} }), discard: () => {},
+    isForbiddenLegacyProfileKey: () => false,
+    discard: desk => { desk.chrome.exitCode = 0; desk.chrome.emit("exit"); },
+    finishProfileRepair: desk => { assert.equal(desk.identityVerified, true); assert.equal(desk.chrome.exitCode, 0); repaired++; },
     watchVaneIdentity: () => ({ read: () => ({}), stop: () => {} }), watchShopData: () => response ? Promise.resolve(JSON.stringify(response)) : unavailable ? Promise.resolve("") : new Promise(() => {}),
-    watchPlatformLimits: () => ({ read: () => limits, stop: () => {} }),
+    watchPlatformLimits: () => ({ read: () => clean && freshPageId ? {} : limits, stop: () => {} }),
     watchNativeAccount: () => ({ read: () => accountReady ? accountMerchant : "", stop: () => {} }), nativeMerchantMatches,
     send: async (_ws, method, params) => {
       commands.push(method);
@@ -79,14 +84,36 @@ async function browserCase({ resident = "resident-new", saved = "database-old", 
       return lateRedirect && locationReads > 1 ? "https://passport.shop.jd.com/login/index.action/jdm" : href;
     },
     readShopBaseName: async () => name,
-    readShopBaseIdentity: async () => { identityReads++; return { shopName: name, shopId: pageId, merchantId }; }, assertPageShopIdentity, cookieParams,
+    readShopBaseIdentity: async () => { identityReads++; return { shopName: name, shopId: clean && freshPageId !== undefined ? freshPageId : pageId, merchantId }; }, assertPageShopIdentity, cookieParams,
     normalizeCookie: x => x, hasSession: x => x.some(c => c.name === "thor"),
     parseHomeCard, homeDealUnavailable, shopDealUnavailable, extractShopDeal,
     homeCardText: async () => response || loading ? "正在加载中..." : "经营数据\n成交金额\n" + (unavailable ? "—" : "100") + "\n成交单量\n1\n成交客户数\n1"
   });
+  context.launchChrome = async (_signal, options) => {
+    launches.push(options); clean = Boolean(options.repairProfile);
+    if (clean) browserJar = [];
+    const chrome = new EventEmitter(); chrome.exitCode = null;
+    return { ws: {}, chrome, ...(clean ? { repairTarget: "fixture-target" } : {}) };
+  };
   const outcome = vm.runInContext(readCookies + "\n" + readBrowser + "\nreadHomeDealNow(input, signal, expected)", context);
-  return { outcome, input, commands, cookieReads, waits, openedWith };
+  return { outcome, input, commands, cookieReads, waits, openedWith, launches, repairs: () => repaired };
 }
+
+test("an identity-only failure repairs one clean browser profile only after matching the live shop ID", async () => {
+  const run = await browserCase({ limits: { identity: "身份核验受限" }, freshPageId: "1" });
+  assert.equal((await run.outcome).dealAmount, 100);
+  assert.equal(run.launches.length, 2);
+  assert.equal(run.launches[1].ephemeral, true);
+  assert.equal(run.repairs(), 1);
+  assert.equal(run.input[0].value, "browser-renewed");
+  const wrong = await browserCase({ limits: { identity: "身份核验受限" }, freshPageId: "2" });
+  await assert.rejects(wrong.outcome, error => error.code === "identity");
+  assert.equal(wrong.repairs(), 0);
+  assert.equal(wrong.input[0].value, "database-old");
+  const trade = await browserCase({ limits: { deal: "成交受限" }, freshPageId: "1" });
+  await assert.rejects(trade.outcome, error => error.platformLimitSource === "browser_trade");
+  assert.equal(trade.launches.length, 1);
+});
 
 const tradeResponse = value => ({ code: 200, data: { refreshTime: "2026-11-21 00:02:00", modules: [{
   moduleCode: "deal", indicators: ["OrdAmt", "OrdNum", "OrdCustNum"].map(code => ({ code, value }))
@@ -98,10 +125,10 @@ test("a browser trade limit preserves the old cookie jar and rejects the reading
   assert.equal(r.input[0].value, "database-old");
 });
 
-test("a newer linked session opens the shop once and still stops on a live platform limit", async () => {
+test("a newer linked session tries one clean profile and still stops on an identity limit", async () => {
   const run = await browserCase({ saved: "manually-linked", preferSavedSession: true, limits: { identity: "京东提示操作频繁" } });
   await assert.rejects(run.outcome, error => error.code === "platform_limited" && error.platformLimitSource === "browser_identity");
-  assert.deepEqual(run.openedWith, ["manually-linked"]);
+  assert.deepEqual(run.openedWith, ["manually-linked", "browser-renewed"]);
   assert.equal(run.input[0].value, "manually-linked");
 });
 
@@ -139,6 +166,48 @@ test("an account refresh during the final page check is awaited instead of false
   assert.equal(result.preferNativeCollection, true);
   assert.ok(run.waits.includes(500));
   assert.equal(run.input[0].value, "browser-renewed");
+});
+
+test("a current unique merchant proof accepts a renamed shop even when its information card is blocked", async () => {
+  const run = await browserCase({ name: "京东新店名专卖店", accountMerchant: "9", expectedMerchant: "9",
+    response: tradeResponse("100"), limits: { identity: "信息卡片受限" } });
+  assert.equal((await run.outcome).dealAmount, 100);
+  assert.equal(run.input[0].value, "browser-renewed");
+  const unverified = await browserCase({ name: "京东新店名专卖店", expectedMerchant: "9" });
+  await assert.rejects(unverified.outcome, e => e.code === "identity");
+  assert.equal(unverified.input[0].value, "database-old");
+});
+
+test("a native proof cannot override a conflicting visible merchant ID even if the display name matches", async () => {
+  const run = await browserCase({ accountMerchant: "9", expectedMerchant: "9", merchantId: "8" });
+  await assert.rejects(run.outcome, e => e.code === "identity");
+  assert.equal(run.input[0].value, "database-old");
+});
+
+test("manual login verifies renamed shops through the same current unique merchant proof", async () => {
+  const desk = { store: "旧名称", shopId: "1", merchantId: "9", ws: {},
+    accountWatch: { read: () => "9" }, accessWatch: { read: () => ({ identity: "卡片受限" }) } };
+  const result = await vm.runInNewContext(extract("async function verifiedDeskSession", "async function finishOpen") +
+    '\nverifiedDeskSession(desk, cookies, "https://shop.jd.com/jdm/home")', {
+      desk, cookies: jar("session"), sessionReady, nativeMerchantMatches, assertPageShopIdentity, sleep: async () => {},
+      readShopBaseIdentity: async () => ({ shopName: "京东改名", shopId: "" })
+    });
+  assert.equal(result.status, "ok");
+});
+
+test("browser startup is blank until its caller installs observers and navigates", async () => {
+  let launched;
+  const sentinel = new Error("spawn intercepted");
+  const run = vm.runInNewContext(extract("async function startChromeProcess", "async function readCookies") +
+    '\nstartChromeProcess("chrome", undefined, 8000, [], { ephemeral: true })', {
+      profileIdentity: () => ({ ephemeral: true }), isForbiddenLegacyProfileKey: () => false,
+      tmpdir: () => "/tmp", mkdtempSync: () => "/tmp/test-browser", process: { env: {} },
+      libraryPath: "", fontConfig: "", reservePort: async () => 1234, sleep: () => new Promise(() => {}),
+      spawn: (_bin, flags) => { launched = flags; throw sentinel; }
+    });
+  await assert.rejects(run, error => error === sentinel);
+  assert.equal(launched.at(-1), "about:blank");
+  assert.ok(!launched.some(flag => /^https?:/.test(flag)));
 });
 
 test("conflicting native merchant or labeled shop IDs still reject data and cookies", async () => {
@@ -288,16 +357,16 @@ test("an expired browser profile falls back once to a saved human session", asyn
 });
 
 test("a late login-page redirect is an authentication failure, not missing sales", async () => {
-  const run = await browserCase({ lateRedirect: true });
+  const run = await browserCase({ lateRedirect: true, saved: "" });
   await assert.rejects(run.outcome, e => e.code === "login" && /登录页/.test(e.message));
-  assert.equal(run.input[0].value, "database-old");
+  assert.equal(run.input.length, 0);
 });
 
 test("a late redirect with no trade response fails promptly instead of waiting for the response timeout", async () => {
-  const run = await browserCase({ loading: true, lateRedirect: true });
+  const run = await browserCase({ loading: true, lateRedirect: true, saved: "" });
   await assert.rejects(run.outcome, e => e.code === "login");
   assert.ok(run.waits.reduce((a,b)=>a+b,0) <= 1300);
-  assert.equal(run.input[0].value, "database-old");
+  assert.equal(run.input.length, 0);
 });
 
 test("a verified unavailable sales card renews the session without inventing zero sales", async () => {
@@ -349,7 +418,7 @@ test("closing a login panel releases its persistent profile before resolving and
   const context = vm.createContext({ current: { chrome, persistProfile: true, ws: {}, store: "本店" }, openTicket: 0, readerDesk: null,
     loginVisible: true, shotCache: {}, setTimeout, clearTimeout, deskUsable: () => true,
     send: async (_ws, method) => { commands.push(method); }, removeDeskDir: () => {}, stopCurrent: () => assert.fail("must use graceful close") });
-  await vm.runInContext(extract("function discard(desk)", "function closeReader()") + "\n" + extract("export async function closeDesk()", "async function readLoginPage") + "\ncloseDesk()", context);
+  await vm.runInContext(extract("function discard(desk)", "function closeReader()") + "\n" + extract("export async function closeDesk(", "async function readLoginPage") + "\ncloseDesk()", context);
   assert.equal(context.current, null);
   assert.equal(chrome.exitCode, 0);
   assert.deepEqual(signals, ["SIGTERM"]);

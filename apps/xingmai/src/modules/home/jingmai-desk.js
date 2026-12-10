@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import zlib from "node:zlib";
 import { passwordPageIssue, recoverPasswordSession } from "./session-recovery.js";
 import { nativeMerchantMatches, watchNativeAccount } from "./browser-identity.js";
+import { commitVerifiedProfile } from "./profile-recovery.js";
 import { beijingParts, collectPinRecords, extractShopDeal, homeDealUnavailable, shopDealUnavailable, jingmaiAccessLimit, readJztPaidScopes, parseHomeCard, withDeadline } from "./jingmai.js";
 
 const LOGIN_URL =
@@ -1957,7 +1958,8 @@ async function startChromeProcess(chromePath, signal, budgetMs, extraFlags, opti
   const profileKey = String(opts.profileKey || identity.key || "").trim();
   const ephemeral =
     opts.ephemeral === true || identity.ephemeral || !profileKey || isForbiddenLegacyProfileKey(profileKey);
-  const dir = ephemeral
+  const repairTarget = opts.repairProfile && identity.shopId && !identity.ephemeral ? profileDirForShop(identity) : "";
+  const dir = repairTarget ? mkdtempSync(repairTarget + ".repair-") : ephemeral
     ? mkdtempSync(tmpdir() + "/shen-jingmai-")
     : profileDirForShop({ store: identity.store, shopId: identity.shopId, tenant: identity.tenant });
   const env = Object.assign({}, process.env);
@@ -1993,7 +1995,10 @@ async function startChromeProcess(chromePath, signal, budgetMs, extraFlags, opti
       flags.push(flag);
     }
   });
-  flags.push(LOGIN_URL);
+  // Install the page/network observers before the first authenticated request.
+  // Every caller navigates explicitly; opening login here used to start an
+  // extra SSO/home load, then cancel it and load the same account again.
+  flags.push("about:blank");
   const chrome = spawn(chromePath, flags, { env: env, stdio: ["ignore", "pipe", "pipe"] });
   booting = chrome;
   const controller = new AbortController();
@@ -2098,6 +2103,7 @@ async function startChromeProcess(chromePath, signal, budgetMs, extraFlags, opti
       password: "",
       profileKey: ephemeral ? "" : profileKey,
       persistProfile: !ephemeral,
+      repairTarget,
       identity: identity
     };
   } catch (error) {
@@ -2517,6 +2523,7 @@ async function acquireDesk(store, ticket, signal, shopId, manual) {
   const desk = await launchChrome(signal, {
     profileKey: manual === true ? "" : profileKey,
     ephemeral: manual === true || identity.ephemeral || !profileKey,
+    repairProfile: manual === true,
     identity: identity
   });
   if ((ticket != null && ticket !== openTicket) || (signal && signal.aborted)) {
@@ -2537,7 +2544,7 @@ async function acquireDesk(store, ticket, signal, shopId, manual) {
   return desk;
 }
 
-export async function closeDesk() {
+export async function closeDesk(options = {}) {
   openTicket += 1;
   if (!deskUsable(current) && current && current.chrome && current.chrome.exitCode == null) {
     try {
@@ -2572,8 +2579,28 @@ export async function closeDesk() {
   loginVisible = false;
   shotCache = { at: 0, store: "", image: null, ready: false };
   if (readerDesk === desk) readerDesk = null;
+  if (options.commitProfile && desk.identityVerified && desk.repairTarget) desk.persistProfile = true;
   discard(desk);
   await closed;
+  if (options.commitProfile) finishProfileRepair(desk);
+}
+
+function finishProfileRepair(desk) {
+  if (!desk?.repairTarget || !desk.identityVerified) return false;
+  const committed = commitVerifiedProfile({ candidate: desk.dir, target: desk.repairTarget,
+    verified: true, stopped: Boolean(desk.chrome && (desk.chrome.exitCode != null || desk.chrome.signalCode)),
+    available: () => {
+      if (booting || (current && (current.profileKey === desk.identity?.key || current.identity?.key === desk.identity?.key))) return false;
+      try {
+        return !readdirSync("/proc").filter(pid => /^\d+$/.test(pid)).some(pid => {
+          try { return readFileSync("/proc/" + pid + "/cmdline", "utf8").split("\0").includes("--user-data-dir=" + desk.repairTarget); }
+          catch { return false; }
+        });
+      } catch { return process.platform !== "linux"; }
+    }
+  });
+  // A failed filesystem swap keeps the verified candidate for recovery.
+  return committed;
 }
 
 async function readLoginPage(ws) {
@@ -2585,30 +2612,35 @@ async function readLoginPage(ws) {
 }
 
 async function fillLoginOnDesk(ws, loginName, password) {
-  const expression = `(${loginPageAction.toString()})(document, ${JSON.stringify({ fill: { loginName: loginName, password: password } })})`;
   const frames = await frameIds(ws);
-  let account = false;
-  let secret = false;
-  for (let i = 0; i < frames.length; i += 1) {
-    try {
-      let contextId = 0;
-      if (frames[i]) {
-        const world = await send(ws, "Page.createIsolatedWorld", { frameId: frames[i], grantUniveralAccess: true }, undefined, 2500);
-        contextId = world.executionContextId || 0;
-      }
-      const result = contextId
-        ? await send(ws, "Runtime.evaluate", { expression: expression, contextId: contextId, returnByValue: true }, undefined, 2500)
-        : await send(ws, "Runtime.evaluate", { expression: expression, returnByValue: true }, undefined, 2500);
-      const hit = result && result.result ? result.result.value : null;
-      if (hit && hit.kind === "filled") {
-        account = account || hit.account === true;
-        secret = secret || hit.password === true;
-      }
-    } catch {
-      /* try the next frame */
+  // Use real browser text input. Writing values from an isolated JavaScript
+  // world can appear successful before the login component clears them.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    for (const frame of frames) {
+      try {
+        const world = frame ? await send(ws, "Page.createIsolatedWorld", { frameId: frame, grantUniveralAccess: true }, undefined, 2500) : {};
+        const evaluateAction = async action => {
+          const result = await send(ws, "Runtime.evaluate", {
+            expression: `(${loginPageAction.toString()})(document, ${JSON.stringify(action)})`,
+            ...(world.executionContextId ? { contextId: world.executionContextId } : {}), returnByValue: true
+          }, undefined, 2500);
+          return result?.result?.value;
+        };
+        let filled = true;
+        for (const [field, text] of [["account", loginName], ["password", password]]) {
+          const hit = await evaluateAction({ locateLoginField: field });
+          if (hit?.kind !== "field") { filled = false; break; }
+          await send(ws, "Input.insertText", { text: String(text) }, undefined, 2500);
+        }
+        if (!filled) continue;
+        await sleep(350);
+        const check = await evaluateAction({ matchesFilled: { loginName, password } });
+        if (check?.account && check?.password) return true;
+      } catch { /* the login component may still be mounting */ }
     }
+    await sleep(350);
   }
-  return account && secret;
+  return false;
 }
 
 async function verifiedDeskSession(desk, cookies, href) {
@@ -2641,10 +2673,11 @@ async function verifiedDeskSession(desk, cookies, href) {
   try {
     assertPageShopIdentity({ store: desk.store, shopId: desk.shopId, merchantId: desk.merchantId,
       ambiguousMerchant: desk.ambiguousMerchant, requireIdentity: true }, identity.shopName,
-      { ...identity, ...(nativeMatch ? { venderId: accountMerchant } : {}) });
+      { ...identity, ...(nativeMatch ? { nativeMerchantId: accountMerchant } : {}) });
   } catch (error) {
     return { status: "login", message: String(error.message || "登录店铺不一致") };
   }
+  desk.identityVerified = true;
   return { status: "ok", cookies, href: String(href || ""), pageMatch: true, manual: desk.human === true };
 }
 
@@ -3151,6 +3184,31 @@ export function loginPageAction(doc, action, classifyPasswordPage) {
     });
     return found;
   }
+  if (action && (action.locateLoginField || action.matchesFilled)) {
+    let account, password;
+    for (const item of docsOf(doc)) {
+      for (const field of item.querySelectorAll ? item.querySelectorAll("input") : []) {
+        if (!visible(field)) continue;
+        const hint = String(field.placeholder || "") + String(field.type || "") + String(field.name || "");
+        if (/password|密码/.test(hint)) password ||= field;
+        else if (/账号|登录名|用户名/.test(hint) && !/验证码/.test(hint)) account ||= field;
+      }
+    }
+    if (action.matchesFilled) return { account: Boolean(account && account.value === action.matchesFilled.loginName),
+      password: Boolean(password && password.value === action.matchesFilled.password) };
+    const field = action.locateLoginField === "password" ? password : account;
+    if (!field) {
+      for (const item of docsOf(doc)) {
+        const tab = [...(item.querySelectorAll ? item.querySelectorAll("a, button, [role=tab], span") : [])]
+          .find(node => textOf(node) === "密码登录" && visible(node));
+        if (tab?.click) { tab.click(); break; }
+      }
+      return { kind: "wait" };
+    }
+    field.focus();
+    field.select();
+    return { kind: "field" };
+  }
   if (action && action.fill) {
     const loginName = String(action.fill.loginName || "");
     const secret = String(action.fill.password || "");
@@ -3579,6 +3637,7 @@ function normalizeDealExpected(shopKeyOrExpected) {
       requireIdentity: shopKeyOrExpected.requireIdentity === true,
       ambiguousMerchant: shopKeyOrExpected.ambiguousMerchant === true,
       preferSavedSession: shopKeyOrExpected.preferSavedSession === true
+      ,freshProfile: shopKeyOrExpected.freshProfile === true
     };
   }
   const key = String(shopKeyOrExpected || "").trim();
@@ -3739,7 +3798,8 @@ export function pageShopIdentity(name, text) {
   }
   const onlyId = values => values.size === 1 ? [...values][0] : "";
   return { shopName: String(name || "").trim(), shopId: onlyId(ids.店铺), merchantId: onlyId(ids.商家),
-    ...(ids.店铺.size > 1 ? { ambiguousShopId: true } : {}) };
+    ...(ids.店铺.size > 1 ? { ambiguousShopId: true } : {}),
+    ...(ids.商家.size > 1 ? { ambiguousMerchantId: true } : {}) };
 }
 
 async function readShopBaseIdentity(ws) {
@@ -3776,6 +3836,15 @@ export function assertPageShopIdentity(expected, pageName, vane) {
     if (wantId === pageId) return;
     throw Object.assign(new Error("京麦店铺ID不符，未保存数据"), { code: "identity" });
   }
+  if (vane?.ambiguousMerchantId || (merchantId && vane?.merchantId && merchantId !== String(vane.merchantId).trim())) {
+    throw Object.assign(new Error("京麦页面商家身份不符，未保存数据"), { code: "identity" });
+  }
+  // Only a current native account proof can outrank an old/internal org name.
+  // Generic vane responses and a matching display name are not this proof.
+  if (vane?.nativeMerchantId) {
+    if (nativeMerchantMatches(expected, vane, vane.nativeMerchantId)) return;
+    throw Object.assign(new Error("京麦当前账号商家身份不符，未保存数据"), { code: "identity" });
+  }
   if (!gotName && !gotId) {
     if (expected && expected.requireIdentity) {
       throw Object.assign(new Error("未能核验服务器浏览器中的店铺身份"), { code: "identity" });
@@ -3810,7 +3879,7 @@ export function assertPageShopIdentity(expected, pageName, vane) {
   }
 }
 
-async function readHomeDealNow(cookies, signal, shopKeyOrExpected, savedOnly = false) {
+async function readHomeDealNow(cookies, signal, shopKeyOrExpected, savedOnly = false, freshProfile = false) {
   if (signal && signal.aborted) {
     throw Object.assign(new Error("采集超时"), { code: "timeout", name: "AbortError" });
   }
@@ -3848,7 +3917,9 @@ async function readHomeDealNow(cookies, signal, shopKeyOrExpected, savedOnly = f
   try {
     const identity = profileIdentity({ store: expected.store, shopId: expected.shopId });
     const usePersist = identity && identity.key && !identity.ephemeral && !isForbiddenLegacyProfileKey(identity.key);
-    desk = await launchChrome(signal, usePersist
+    desk = await launchChrome(signal, freshProfile
+      ? { ephemeral: true, profileKey: "", identity, repairProfile: true }
+      : usePersist
       ? { ephemeral: false, profileKey: identity.key, shopId: expected.shopId, store: expected.store, identity: identity }
       : { ephemeral: true, profileKey: "" });
     if (signal && signal.aborted) {
@@ -3948,12 +4019,13 @@ async function readHomeDealNow(cookies, signal, shopKeyOrExpected, savedOnly = f
         if (limited) throw Object.assign(new Error(limited), { code: "platform_limited", platformLimitSource: "browser_identity" });
       }
       assertPageShopIdentity({ ...expected, requireIdentity: true }, identity.shopName,
-        { ...vaneWatch.read(), ...identity, ...(nativeMatch ? { venderId: accountMerchant } : {}) });
+        { ...vaneWatch.read(), ...identity, ...(nativeMatch ? { nativeMerchantId: accountMerchant } : {}) });
       const renewed = await readCookies(ws);
       if (hasSession(renewed) && Array.isArray(cookies)) {
         cookies.splice(0, cookies.length, ...renewed);
       }
       settled = true;
+      desk.identityVerified = true;
       return nativeMatch ? { ...metrics, preferNativeCollection: true } : metrics;
     }
     let card = null;
@@ -4011,6 +4083,27 @@ async function readHomeDealNow(cookies, signal, shopKeyOrExpected, savedOnly = f
     throw error;
   } catch (error) {
     settled = true;
+    // A broken resident profile can reject only the identity calls while its
+    // sales request succeeds. Try the same session in one clean context; no
+    // password is submitted and no identity check is relaxed.
+    if (error?.code === "platform_limited" && error.platformLimitSource === "browser_identity" &&
+        !freshProfile && expected.shopId && desk && !signal?.aborted) {
+      const candidateCookies = await readCookies(desk.ws).catch(() => []);
+      if (hasSession(candidateCookies)) {
+        const chrome = desk.chrome;
+        const closed = chrome && chrome.exitCode == null ? new Promise(resolve => {
+          const timer = globalThis.setTimeout(resolve, 3500);
+          chrome.once("exit", () => { globalThis.clearTimeout(timer); resolve(); });
+        }) : Promise.resolve();
+        killOwn(); await closed;
+        if (!chrome || chrome.exitCode != null) {
+          const metrics = await readHomeDealNow(candidateCookies, signal, shopKeyOrExpected, true, true);
+          if (!metrics) throw error;
+          if (Array.isArray(cookies)) cookies.splice(0, cookies.length, ...candidateCookies);
+          return { ...metrics, preferNativeCollection: true };
+        }
+      }
+    }
     // Client-side redirects can arrive after DOMContentLoaded. Apply the same
     // one-time saved-session fallback used for an immediate redirect. Close
     // this browser first so the retry has fresh identity/network listeners.
@@ -4042,8 +4135,20 @@ async function readHomeDealNow(cookies, signal, shopKeyOrExpected, savedOnly = f
     if (signal) {
       signal.removeEventListener("abort", onAbort);
     }
-    // Old-site finally: close this shop context only.
+    // A verified clean context must survive the handoff. Cookies alone lose
+    // the browser storage that just made the identity calls work.
+    const repaired = desk?.repairTarget && desk.identityVerified && !signal?.aborted ? desk : null;
+    let closed;
+    if (repaired) {
+      repaired.persistProfile = true;
+      closed = new Promise(resolve => {
+        if (!repaired.chrome || repaired.chrome.exitCode != null || repaired.chrome.signalCode) { resolve(); return; }
+        const timer = globalThis.setTimeout(resolve, 3500);
+        repaired.chrome.once("exit", () => { globalThis.clearTimeout(timer); resolve(); });
+      });
+    }
     killOwn();
+    if (repaired) { await closed; if (!signal?.aborted) finishProfileRepair(repaired); }
   }
 }
 
@@ -4114,7 +4219,8 @@ async function reloginHomeNow(signal, expected, credentials, allowed) {
   let desk, watch, identityWaitingAt = 0;
   const close = () => { if (desk) discard(desk); };
   try {
-    desk = await launchChrome(signal, { ephemeral: false, profileKey: identity.key, identity,
+    desk = await launchChrome(signal, { ephemeral: expected.freshProfile === true, repairProfile: expected.freshProfile === true,
+      profileKey: identity.key, identity,
       store: expected.store, shopId: expected.shopId });
     signal?.addEventListener("abort", close, { once: true });
     await send(desk.ws, "Page.enable");
@@ -4153,7 +4259,8 @@ async function reloginHomeNow(signal, expected, credentials, allowed) {
           return null;
         }
         assertPageShopIdentity({ ...expected, requireIdentity: true }, actual.shopName,
-          { ...actual, ...(nativeMatch ? { venderId: accountMerchant } : {}) });
+          { ...actual, ...(nativeMatch ? { nativeMerchantId: accountMerchant } : {}) });
+        desk.identityVerified = true;
         return cookies;
       }
     }, credentials, signal);
@@ -4161,6 +4268,7 @@ async function reloginHomeNow(signal, expected, credentials, allowed) {
     watch?.stop();
     signal?.removeEventListener("abort", close);
     if (desk) {
+      if (desk.identityVerified && desk.repairTarget && !signal?.aborted) desk.persistProfile = true;
       const exited = new Promise(resolve => {
         if (!desk.chrome || desk.chrome.exitCode != null) { resolve(); return; }
         const timer = setTimeout(resolve, 3500);
@@ -4168,6 +4276,7 @@ async function reloginHomeNow(signal, expected, credentials, allowed) {
       });
       discard(desk);
       await exited;
+      if (desk.identityVerified && desk.repairTarget && !signal?.aborted) finishProfileRepair(desk);
     }
   }
 }

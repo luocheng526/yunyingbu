@@ -1199,25 +1199,27 @@ export async function recoverBrowserSession(cookies, signal, expected = {}, deps
   const relogin = deps.relogin || reloginHomeSession;
   let jar = (cookies || []).map(cookie => ({ ...cookie }));
   // Credentials are only supplied to the normal browser login, never to metrics.
-  const { credentials, takeReloginSlot, beforeRelogin, onLoginVerified, ...hint } = expected;
+  const { credentials, takeReloginSlot, beforeRelogin, onLoginVerified, allowIdentityRenewal, ...hint } = expected;
   let deal, verified = false;
   try {
     deal = await readDeal(jar, signal, { ...hint, requireIdentity: true });
   } catch (error) {
-    if (error.code !== "login" || !credentials?.loginName || !credentials?.password || signal?.aborted) throw error;
+    const identityRecovery = allowIdentityRenewal === true && error.code === "platform_limited" && error.platformLimitSource === "browser_identity";
+    if ((!identityRecovery && error.code !== "login") || !credentials?.loginName || !credentials?.password || signal?.aborted) throw error;
     if (takeReloginSlot && !takeReloginSlot()) {
+      if (identityRecovery) throw error;
       throw Object.assign(new Error("登录失效，等待下一轮分批恢复"), { code: "login", recoveryDeferred: true });
     }
     // Reserve/persist the attempt before submitting, so a timeout or restart
     // cannot turn a failed login into another immediate password request.
-    if (beforeRelogin) await beforeRelogin();
+    if (beforeRelogin) await beforeRelogin({ identityRecovery });
     try {
-      jar = await relogin(signal, hint, credentials);
+      jar = await relogin(signal, { ...hint, freshProfile: identityRecovery }, credentials);
       // Identity has been verified by the browser. Keep the renewed session
       // even if the following metrics request fails; never invent fresh data.
       if (onLoginVerified) await onLoginVerified(jar);
       verified = true;
-      deal = await readDeal(jar, signal, { ...hint, requireIdentity: true });
+      deal = await readDeal(jar, signal, { ...hint, requireIdentity: true, preferSavedSession: true });
     } catch (failed) {
       failed.loginAttempted = true;
       if (["identity", "identity_missing"].includes(failed.code)) failed.needsHuman = true;

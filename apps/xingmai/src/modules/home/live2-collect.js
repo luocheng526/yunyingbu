@@ -30,7 +30,7 @@ function shopBudgetMs() {
   return Number.isFinite(value) && value >= 1000 ? value : 90000;
 }
 
-export const LIVE2_RUNTIME_MARK = "home-recovery-continuity";
+export const LIVE2_RUNTIME_MARK = "home-identity-recovery";
 export const LIVE2_INTERVAL_MS = 10 * 60 * 1000;
 export const LIVE2_STALE_MS = 15 * 60 * 1000;
 
@@ -646,7 +646,8 @@ export function createLive2Collector(deps = {}) {
   function markLoggedOut(shop, draft, samples, reason, state = {}) {
     const kept = keepNumbers(shop, draft, samples) || blankFor(shop);
     const retry = Object.fromEntries(["checkedAt", "loginSessionVersion", "loginFailures", "loginNeedsHuman",
-      "loginRetryAt", "loginPhase", "loginQueuedAt", "platformLimited", "platformRetryAt", "passwordAttemptedVersion"]
+      "loginRetryAt", "loginPhase", "loginQueuedAt", "platformLimited", "platformRetryAt", "passwordAttemptedVersion",
+      "identityRenewalVersion", "identityRenewalAt"]
       .filter(key => key in state).map(key => [key, state[key]]));
     const patched = publicRecord(Object.assign({}, kept, retry, {
       loginExpired: true,
@@ -672,6 +673,8 @@ export function createLive2Collector(deps = {}) {
     const saved = await sessionOf(shop.store) || await ensureSession(shop.store, shop.shopId || "");
     if (phase.closed || (saved && saved.enabled === false)) return null;
     phase.sessionVersion = sessionVersionOf(saved) || "g:0";
+    phase.identityRenewal = Object.fromEntries(["identityRenewalVersion", "identityRenewalAt"]
+      .filter(key => key in base).map(key => [key, base[key]]));
     if (inactive(shop, phase)) return null;
     // Recheck old, ambiguous holds after their cooldown. If the current page
     // confirms a challenge, recovery will persist it with a distinct reason.
@@ -760,6 +763,8 @@ export function createLive2Collector(deps = {}) {
           const recovered = await client.recoverBrowserSession(prior, phase.controller.signal, {
             store: shop.store, shopId: shop.shopId, merchantId: shop.merchantId,
             ambiguousMerchant: shop.ambiguousMerchant, requireIdentity: true,
+            allowIdentityRenewal: retryLimited && (base.identityRenewalVersion !== phase.sessionVersion ||
+              clock() - Number(base.identityRenewalAt || 0) >= 60 * 60 * 1000),
             preferSavedSession,
             canRecover: () => !inactive(shop, phase),
             takeReloginSlot: () => {
@@ -773,13 +778,17 @@ export function createLive2Collector(deps = {}) {
             // A previous attempt is an audit marker, not a permanent lock.
             // The durable cooldown/human/platform holds above govern retries.
             credentials: shop.login && shop.password ? { loginName: shop.login, password: shop.password } : undefined,
-            beforeRelogin: async () => {
+            beforeRelogin: async ({ identityRecovery = false } = {}) => {
               const current = await sessionOf(shop.store);
               if (inactive(shop, phase) || sessionVersionOf(current) !== phase.sessionVersion) {
                 phase.superseded = true;
                 throw Object.assign(new Error("登录已由人工接管或会话已更新"), { code: "timeout" });
               }
-              await markExpiredLogin(shop, "登录失效，正在自动重新登录", phase, { loginAttempted: true });
+              if (identityRecovery) {
+                phase.identityRenewal = { identityRenewalVersion: phase.sessionVersion, identityRenewalAt: clock() };
+                Object.assign(base, phase.identityRenewal);
+              }
+              await markExpiredLogin(shop, identityRecovery ? "身份核验受限，正在更新登录会话" : "登录失效，正在自动重新登录", phase, { loginAttempted: true });
               if (inactive(shop, phase)) throw Object.assign(new Error("采集已取消"), { code: "timeout" });
               phase.loginReserved = true;
               phase.loginState.loginPhase = "recovering";
@@ -880,6 +889,7 @@ export function createLive2Collector(deps = {}) {
           phase.dealMarked = true;
           if (!await persistMetrics(shop, deal, phase)) return;
           const partial = live2RecordFromMetrics(shop, Object.assign({}, deal), phase.capturedAt);
+          Object.assign(partial, phase.identityRenewal);
           if (phase.preferBrowser) partial.browserPreferredSessionVersion = phase.sessionVersion;
           partial.pendingCollect = false;
           draft.set(shop.store, publicRecord(partial));
@@ -1028,6 +1038,7 @@ export function createLive2Collector(deps = {}) {
         if (!row || phase.closed || phase.superseded) {
           return row;
         }
+        Object.assign(row, phase.identityRenewal);
         if (row && row.pendingCollect) {
           draft.set(shop.store, publicRecord(row));
           return row;

@@ -12,7 +12,9 @@ export function nativeAccountMerchant(payload) {
 
 export function nativeMerchantMatches(expected, page, merchantId) {
   return Boolean(merchantId && expected?.merchantId && !expected.ambiguousMerchant &&
-    !page?.shopId && !page?.ambiguousShopId && String(expected.merchantId).trim() === merchantId);
+    !page?.shopId && !page?.ambiguousShopId && !page?.ambiguousMerchantId &&
+    (!page?.merchantId || String(page.merchantId).trim() === merchantId) &&
+    String(expected.merchantId).trim() === merchantId);
 }
 
 export function watchNativeAccount(ws, send) {

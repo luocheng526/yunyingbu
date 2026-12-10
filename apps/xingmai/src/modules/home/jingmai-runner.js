@@ -704,7 +704,7 @@ function finishDeskSession(name, state, expected, epoch = loginEpoch) {
   completion.promise = (async function () {
     // Release the profile before collecting; concurrent UI polls must not close
     // the browser or save this session a second time while that work finishes.
-    if (deps.desk && deps.desk.close) await deps.desk.close();
+    if (deps.desk && deps.desk.close) await deps.desk.close({ commitProfile: state.pageMatch === true });
     if (epoch !== loginEpoch) return currentLoginState(name);
     const kept = await rememberLogin(name, state.cookies || [], {
       ...expected, store: name, pageMatch: state.pageMatch === true, manual: state.manual === true
