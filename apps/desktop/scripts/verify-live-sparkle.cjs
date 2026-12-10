@@ -52,12 +52,16 @@ async function main() {
   assert.equal(process.platform, 'darwin');
   const official = await read(FEED_URL);
   assert.ok(official.version === version || newerVersion(official.version, version));
-  const manifest = await read(macManifestUrl(version));
-  const release = validateManifest(manifest, { mac: true });
-  assert.equal(release.version, version);
-  const channel = await read(MAC_CHANNEL_URL + '?verification=' + Date.now());
-  assert.equal(channel.platforms['darwin-universal'].sha256, release.sha256);
-  assert.equal(channel.version, version);
+  const release = await waitFor('published Mac update and stable channel', async () => {
+    try {
+      const [manifest, channel] = await Promise.all([read(macManifestUrl(version)), read(MAC_CHANNEL_URL + '?verification=' + Date.now())]);
+      const approved = validateManifest(manifest, { mac: true });
+      if (approved.version === version && channel.version === version &&
+          channel.platforms['darwin-universal'].sha256 === approved.sha256 &&
+          channel.platforms['darwin-universal'].edSignature === approved.edSignature) return approved;
+    } catch { /* wait for release assets and channel propagation */ }
+    await delay(2500);
+  }, 240_000);
 
   const install = '/Applications/甄选未来.app';
   assert.ok(!fs.existsSync(install), 'A pre-existing installation is present on the runner');
