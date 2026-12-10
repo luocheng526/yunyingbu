@@ -12,19 +12,25 @@ async function main() {
   const dist = path.join(__dirname, '..', 'dist');
   const url = releaseAssetUrl(version, false, true);
   const archive = path.join(dist, new URL(url).pathname.split('/').at(-1));
-  const { size } = fs.statSync(archive);
-  const hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(archive)) hash.update(chunk);
+  async function describe(filename) {
+    const { size } = fs.statSync(filename);
+    const hash = createHash('sha256');
+    for await (const chunk of fs.createReadStream(filename)) hash.update(chunk);
+    return { size, sha256: hash.digest('hex') };
+  }
+  const zip = await describe(archive);
+  const dmg = await describe(archive.replace(/\.zip$/, '.dmg'));
 
   const installerTools = createRequire(require.resolve('electron-builder/package.json'));
   const builder = path.dirname(installerTools.resolve('app-builder-lib/package.json'));
   const { buildBlockMap } = require(path.join(builder, 'out/targets/blockmap/blockmap.js'));
   await buildBlockMap(archive, 'gzip', archive + '.blockmap');
   const map = fs.readFileSync(archive + '.blockmap');
-  parseBlockMap(map, size);
+  parseBlockMap(map, zip.size);
 
   const manifest = { schema: 1, version, notes, publishedAt: new Date().toISOString(), platforms: {
-    'darwin-universal': { url, size, sha256: hash.digest('hex'), blockMap: {
+    'darwin-universal-dmg': { url: url.replace(/\.zip$/, '.dmg'), ...dmg },
+    'darwin-universal': { url, ...zip, blockMap: {
       size: map.length, sha256: createHash('sha256').update(map).digest('hex'),
     } },
   } };

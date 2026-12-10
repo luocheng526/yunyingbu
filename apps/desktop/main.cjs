@@ -17,6 +17,7 @@ const partition = 'persist:zhenxuan-native';
 const portablePath = process.env.PORTABLE_EXECUTABLE_FILE;
 const installedWindows = windows && app.isPackaged && !portablePath;
 const installedMac = mac && app.isPackaged && app.isInApplicationsFolder();
+const macUpdates = installedMac && !require('./package.json').macPreview;
 const loginItemOptions = windows ? { args: ['--background'] } : {};
 
 const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
@@ -280,7 +281,7 @@ function setupUpdates() {
     ? path.join(process.env.LOCALAPPDATA, 'zhenxuan-future-desktop-updater', 'installer.exe')
     : portablePath;
   updater = new UpdateService({currentVersion:app.getVersion(),
-    supported:mac ? installedMac && !require('./package.json').macPreview : app.isPackaged && windows && process.arch === 'x64',
+    supported:mac ? macUpdates : app.isPackaged && windows && process.arch === 'x64',
     installer:installedWindows, mac, baseFile,
     cacheDir, fetch:createUpdateFetch(net),
     fetchFallback:(url, options)=>fetch(url, {...options, cache:'no-store'}),
@@ -371,7 +372,7 @@ function createWindow(initialUrl) {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       partition,
-      additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ origin, platform: process.platform, version: app.getVersion() }))],
+      additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ origin, platform: process.platform, version: app.getVersion(), nativeMacUpdates: macUpdates }))],
     },
   });
   const window = mainWindow;

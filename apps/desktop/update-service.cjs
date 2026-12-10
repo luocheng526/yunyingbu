@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { FEED_URL, newerVersion, releaseAssetUrl, macManifestUrl, validateManifest, allowedDownloadRedirect } = require('./update-policy.cjs');
+const { FEED_URL, MAC_CHANNEL_URL, newerVersion, releaseAssetUrl, macManifestUrl, validateManifest, allowedDownloadRedirect } = require('./update-policy.cjs');
 const { assembleUpdate } = require('./differential-update.cjs');
 const { downloadFull, InvalidTransfer, TransferInterrupted, UnexpectedAssetResponse } = require('./update-transfer.cjs');
 
@@ -105,19 +105,29 @@ class UpdateService {
       if (!response.ok) throw new Error(response.status === 404 ? '更新服务正在准备中，请稍后再试' : '暂时无法检查更新，请稍后重试');
       const manifest = JSON.parse(await limitedText(response, 65536));
       const release = validateManifest(manifest);
-      const available = newerVersion(release.version, this.state.currentVersion);
+      let available = newerVersion(release.version, this.state.currentVersion);
       let update = available && this.installer ? validateManifest(manifest, { installer: true }) : release;
+      let tag = response.headers.get('etag');
       if (available && this.mac) {
-        const asset = await createAssetFetcher(this.fetch)(macManifestUrl(release.version), { signal: AbortSignal.timeout(12000) });
+        const signal = AbortSignal.timeout(12000);
+        let asset = await createAssetFetcher(this.fetch)(macManifestUrl(release.version), { signal });
+        const waitingForBuild = asset.status === 404;
+        if (waitingForBuild) {
+          await asset.body?.cancel();
+          asset = await this.fetch(MAC_CHANNEL_URL, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
+          tag = null;
+        }
         if (!asset.ok) {
           await asset.body?.cancel();
           throw new Error('更新服务正在准备 Mac 版，请稍后再试');
         }
         update = validateManifest(JSON.parse(await limitedText(asset, 65536)), { mac: true });
-        if (update.version !== release.version) throw new Error('更新版本号不匹配');
+        if (waitingForBuild ? newerVersion(update.version, release.version) : update.version !== release.version) {
+          throw new Error('更新版本号不匹配');
+        }
+        available = newerVersion(update.version, this.state.currentVersion);
       }
       if (this.state.status === 'installing') return this.snapshot();
-      const tag = response.headers.get('etag');
       const previous = this.state.update;
       if ((available && previous?.version === update.version && previous.sha256 === update.sha256) ||
           (!available && this.state.status === 'current')) {
