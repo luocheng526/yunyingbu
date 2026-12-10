@@ -3411,8 +3411,8 @@
   workScripts.set(src, pending);
   return pending;
  }
- const centerScriptVersion = 'work-overview-team-plans';
- const planAssetsVersion = 'work-plan-status-options';
+ const centerScriptVersion = 'work-plan-incomplete-rollover';
+ const planAssetsVersion = 'work-plan-incomplete-rollover';
  function loadPlanner() {
   const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;
   let css = document.getElementById('work-plans-css');

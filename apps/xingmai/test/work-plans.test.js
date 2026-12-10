@@ -198,4 +198,27 @@ test('work plans persist through HTTP requests and are visible to authorized tea
     assert.equal(markedDone.data.item.prior, 'doing');
     assert.equal((await request(lead)).data.items.find(item => item.id === inProgressId).status, 'done');
   }
+
+  const postponedId = 'plan:' + randomUUID();
+  const initialRange = (await request(owner, postponedId, range)).data.item;
+  const incomplete = { action: 'status', status: 'incomplete', revision: initialRange.revision };
+  assert.equal((await request(owner, postponedId, { ...incomplete, incompleteReason: '   ' })).status, 400);
+  const reason = '供应商周五才能确认';
+  const kept = (await request(owner, postponedId, { ...incomplete, incompleteReason: reason })).data.item;
+  assert.deepEqual([kept.status, kept.incompleteReason, kept.period], ['incomplete', reason, range.period]);
+  const move = { ...incomplete, revision: kept.revision, incompleteReason: reason, postpone: true };
+  const moved = (await request(owner, postponedId, move)).data.item;
+  assert.deepEqual([moved.id, moved.period, moved.startDate, moved.endDate, moved.postponedFrom],
+    [postponedId, '2026-12-14', '2026-12-17', '2026-12-19', '2026-12-10']);
+  assert.equal((await request(owner, postponedId, move)).status, 409);
+  assert.deepEqual((await request(lead)).data.items.find(item => item.id === postponedId), moved);
+
+  const movedMonth = (await request(owner, 'plan:' + randomUUID(),
+    { ...monthly, date: '2026-12-29', status: 'incomplete', incompleteReason: reason, postpone: true })).data.item;
+  assert.deepEqual([movedMonth.period, movedMonth.date, movedMonth.status, movedMonth.incompleteReason],
+    ['2027-01', '2027-01-05', 'incomplete', reason]);
+  const movedWholeWeek = (await request(owner, 'plan:' + randomUUID(),
+    { ...whole, period: '2026-12-28', status: 'incomplete', incompleteReason: reason, postpone: true })).data.item;
+  assert.deepEqual([movedWholeWeek.period, movedWholeWeek.startDate, movedWholeWeek.endDate],
+    ['2027-01-04', '2027-01-04', '2027-01-10']);
 });

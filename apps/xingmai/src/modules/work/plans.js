@@ -2,7 +2,7 @@ import { access, canReadTaskDetails, isTaskAssignee, taskScope, taskVisible } fr
 import { day, fault, record, records, validDay, writeRecord } from './center-db.js';
 import { reminderTasks, visibleTasks } from './tasks.js';
 
-const statuses = new Set(['todo', 'doing', 'blocked', 'done']);
+const statuses = new Set(['todo', 'doing', 'blocked', 'incomplete', 'done']);
 const planId = /^plan:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
 async function planAccess(user) {
@@ -22,6 +22,8 @@ function canSeeLinkedTask(ctx, task) {
 function view(plan, task, ctx) {
   const { id, planKind, personId, period, date, schedule, startDate, endDate, title, note, status, prior, revision } = plan;
   const item = { id, kind: planKind, owner: personId, period, date, schedule, startDate, endDate, title, note, status, prior, revision };
+  if (plan.incompleteReason) item.incompleteReason = plan.incompleteReason;
+  if (plan.postponedFrom) item.postponedFrom = plan.postponedFrom;
   if (task?.status === '已完成') {
     item.status = 'done';
     item.completedByTask = true;
@@ -121,6 +123,20 @@ function readSchedule(input) {
   return { planKind: kind, period, date: schedule === 'day' ? date : '', schedule, startDate, endDate, title: input.title.trim(), note: input.note.trim() };
 }
 
+function postponePlan(plan, anchorDate) {
+  const nextWeek = date => new Date(Date.parse(date) + 7 * 86400000).toISOString().slice(0, 10);
+  const kind = plan.planKind;
+  const selectedDay = typeof anchorDate === 'string' && validDay(anchorDate) && anchorDate.slice(0, 7) === plan.period
+    ? anchorDate : plan.period + '-01';
+  const original = plan.startDate || plan.date || (kind === 'week' ? plan.period : selectedDay);
+  const start = nextWeek(original);
+  const options = kind === 'month'
+    ? { period: start.slice(0, 7), date: start }
+    : { period: nextWeek(plan.period), date: start, schedule: plan.schedule,
+        startDate: start, endDate: nextWeek(plan.endDate || original) };
+  Object.assign(plan, readSchedule({ ...plan, kind, ...options }), { postponedFrom: original });
+}
+
 export async function savePlan(user, id, input = {}) {
   const ctx = await planAccess(user);
   const { me, permissions } = ctx;
@@ -142,9 +158,19 @@ export async function savePlan(user, id, input = {}) {
   }
   const [linkedTask] = next.taskId ? await reminderTasks(next.taskId) : [];
   if (next.taskId && next.taskId !== previous?.taskId && !canSeeLinkedTask(ctx, linkedTask)) fault('关联任务不存在或你无权查看', 404);
+  if (input.postpone === true && input.status !== 'incomplete') fault('请先选择未完成');
   if (input.action === 'status' || Object.hasOwn(input, 'status')) {
     if (!statuses.has(input.status)) fault('计划状态无效');
     if (linkedTask?.status !== '已完成') {
+      if (input.status === 'incomplete') {
+        const reason = input.incompleteReason ?? next.incompleteReason;
+        if (typeof reason !== 'string' || !reason.trim() || reason.length > 350) fault('请填写 350 字以内的未完成原因');
+        next.incompleteReason = reason.trim();
+        if (input.postpone === true) {
+          if ((previous?.revision || 0) !== input.revision) fault('记录已更新，请刷新后重试', 409);
+          postponePlan(next, input.anchorDate);
+        }
+      }
       if (input.status === 'done' && next.status !== 'done') next.prior = next.status;
       next.status = input.status;
     }
@@ -153,7 +179,8 @@ export async function savePlan(user, id, input = {}) {
 
   function unchanged(current) {
     return current?.kind === 'plan' && current.personId === me.id &&
-      ['planKind', 'period', 'date', 'schedule', 'startDate', 'endDate', 'title', 'note', 'status', 'prior', 'taskId'].every(key => current[key] === next[key]);
+      ['planKind', 'period', 'date', 'schedule', 'startDate', 'endDate', 'title', 'note', 'status', 'prior', 'taskId',
+        'incompleteReason', 'postponedFrom'].every(key => current[key] === next[key]);
   }
   if (unchanged(previous)) return result(previous);
   try {

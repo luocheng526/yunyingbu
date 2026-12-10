@@ -4,7 +4,7 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const days = ['一', '二', '三', '四', '五', '六', '日'];
   const detailRanges = [['day', '当天'], ['week', '本周'], ['month', '本月']];
-  const statuses = { todo: '未开始', doing: '进行中', blocked: '有阻塞', done: '已完成' };
+  const statuses = { todo: '未开始', doing: '进行中', blocked: '有阻塞', incomplete: '未完成', done: '已完成' };
   const statusChoices = Object.entries(statuses);
   const statusOptions = selected => statusChoices.map(([id, label]) => `<option value="${id}" ${id === selected ? 'selected' : ''}>${label}</option>`).join('');
   const iso = date => date.toISOString().slice(0, 10);
@@ -28,7 +28,7 @@
   const completed = items => items.filter(item => item.status === 'done').length;
 
   window.XmWorkPlans = {
-    entryVersion: 'work-plan-status-options',
+    entryVersion: 'work-plan-incomplete-rollover',
     create(seed, savePlan, { searchTasks, openTask }) {
       const { today, viewer, people, canWrite, canLinkTasks } = seed;
       const users = new Map(people.map(person => [person.id, person]));
@@ -225,6 +225,11 @@
         return `<div class="wp-related-task"><span>关联任务</span>${button('open-task', escape(item.task.title), 'wp-link', `data-id="${escape(item.task.id)}" aria-label="查看关联任务 ${escape(item.task.title)}"`)}</div>`;
       }
 
+      function incompleteNote(item) {
+        if (!item.incompleteReason) return '';
+        return `<p class="wp-detail-note"><strong>未完成原因</strong> ${escape(item.incompleteReason)}${item.postponedFrom ? `<small class="wp-postponed-from">从 ${escape(item.postponedFrom.replaceAll('-', '/'))} 所在周顺延</small>` : ''}</p>`;
+      }
+
       function detailsSection(visible) {
         const daily = detailsRange === 'day';
         const filtered = detailsRange === 'range';
@@ -244,7 +249,7 @@
           const kind = item.kind === 'week' ? '周计划' : '月计划';
           const type = mixed ? `<span data-kind="${item.kind}"><span class="wp-kind">${kind}</span></span>` : '';
           const meta = `${type}${!daily || item.schedule === 'week' || item.schedule === 'range' ? `<span>${scheduleLabel(item)}</span>` : ''}`;
-          return `<article class="wp-detail-record" data-highlighted="${focusedPlan === item.id}"><div class="wp-detail-record-head"><div class="wp-detail-record-title">${!isTeam && canWrite ? checkbox(item) : ''}<${heading}>${itemLink(item)}</${heading}></div>${planStatus(item)}</div><div class="wp-detail-meta">${meta}${owner}</div>${taskLink(item)}${note}</article>`;
+          return `<article class="wp-detail-record" data-highlighted="${focusedPlan === item.id}"><div class="wp-detail-record-head"><div class="wp-detail-record-title">${!isTeam && canWrite ? checkbox(item) : ''}<${heading}>${itemLink(item)}</${heading}></div>${planStatus(item)}</div><div class="wp-detail-meta">${meta}${owner}</div>${taskLink(item)}${note}${incompleteNote(item)}</article>`;
         }
 
         const records = isTeam && !mixed ? [...groups].map(([id, name]) => {
@@ -473,6 +478,27 @@
         trigger.focus();
       }
 
+      function incompleteFields(item, visible) {
+        return `<fieldset class="wp-incomplete-fields" ${visible ? '' : 'hidden disabled'}>
+          <label>未完成原因<textarea name="incompleteReason" required maxlength="350" rows="3" placeholder="填写未完成的原因">${escape(item?.incompleteReason)}</textarea></label>
+          <label class="wp-postpone"><input type="checkbox" name="postpone">顺延到下一周</label>
+        </fieldset>`;
+      }
+
+      function openIncomplete(item) {
+        const dialog = host.querySelector('dialog');
+        selectedDetail = item.id;
+        dialog.className = '';
+        dialog.innerHTML = `<header class="wp-head"><h2 id="wp-dialog-title">标记为未完成</h2>${button('close', '×', '', 'aria-label="关闭详情"')}</header>
+          <form class="wp-dialog-body" data-plan-edit data-status-only data-id="${escape(item.id)}" data-revision="${item.revision}">
+            <p>${escape(item.title)} <small>${scheduleLabel(item)}</small></p>
+            <input type="hidden" name="status" value="incomplete">${incompleteFields(item, true)}
+            <p class="wp-error" role="alert" hidden></p><div class="wp-dialog-actions">${button('close', '取消')}<button type="submit" class="wp-primary">保存</button></div>
+          </form>`;
+        dialog.showModal();
+        dialog.querySelector('[name="incompleteReason"]').focus();
+      }
+
       function openDetails(item, kind, date) {
         const dialog = host.querySelector('dialog');
         const readOnly = scope === 'team' || !canWrite;
@@ -487,8 +513,8 @@
         const statusField = !readOnly ? `<div class="wp-detail-field">${item?.completedByTask ?
           '<span>状态</span><p class="wp-muted">已随关联任务完成</p>' :
           `<label for="wp-plan-status">状态</label><select id="wp-plan-status" name="status">${statusOptions(item?.status || 'todo')}</select>`}</div>` : '';
-        const fields = readOnly ? `<div class="wp-dialog-body"><p class="wp-muted">${escape(owner.name)} · ${escape(owner.group)} · ${scheduleLabel(item)}</p><div>${tag(item)}</div>${taskLink(item)}${item.note ? `<p>${escape(item.note)}</p>` : '<p class="wp-muted">暂无备注。</p>'}</div>` :
-          `<form class="wp-dialog-body" data-plan-edit data-id="${escape(item?.id || `plan:${crypto.randomUUID()}`)}" data-kind="${kind}" data-period="${key}" data-revision="${item?.revision ?? 0}"><label>计划名称<input name="title" required maxlength="90" value="${escape(item?.title)}"></label>${planTimeFields(item, kind, date, min, max)}${statusField}${taskFields(item)}<div class="wp-detail-field"><label for="wp-plan-note">详细内容</label><textarea id="wp-plan-note" name="note" maxlength="350" rows="5" placeholder="可填写执行要点、交付结果或备注">${escape(item?.note)}</textarea></div><p class="wp-error" role="alert" hidden></p><div class="wp-dialog-actions">${button('close', '取消')}<button type="submit" class="wp-primary">保存</button></div></form>`;
+        const fields = readOnly ? `<div class="wp-dialog-body"><p class="wp-muted">${escape(owner.name)} · ${escape(owner.group)} · ${scheduleLabel(item)}</p><div>${tag(item)}</div>${taskLink(item)}${item.note ? `<p>${escape(item.note)}</p>` : '<p class="wp-muted">暂无备注。</p>'}${incompleteNote(item)}</div>` :
+          `<form class="wp-dialog-body" data-plan-edit data-id="${escape(item?.id || `plan:${crypto.randomUUID()}`)}" data-kind="${kind}" data-period="${key}" data-revision="${item?.revision ?? 0}"><label>计划名称<input name="title" required maxlength="90" value="${escape(item?.title)}"></label>${planTimeFields(item, kind, date, min, max)}${statusField}${incompleteFields(item, item?.status === 'incomplete')}${taskFields(item)}<div class="wp-detail-field"><label for="wp-plan-note">详细内容</label><textarea id="wp-plan-note" name="note" maxlength="350" rows="5" placeholder="可填写执行要点、交付结果或备注">${escape(item?.note)}</textarea></div><p class="wp-error" role="alert" hidden></p><div class="wp-dialog-actions">${button('close', '取消')}<button type="submit" class="wp-primary">保存</button></div></form>`;
         dialog.innerHTML = `<header class="wp-head"><h2 id="wp-dialog-title">${heading}</h2>${button('close', '×', '', 'aria-label="关闭详情"')}</header>${fields}${readOnly ? reviewNavigation(item) : ''}`;
         if (!dialog.open) readOnly ? dialog.show() : dialog.showModal();
         dialog.querySelector('input[name=title]')?.focus();
@@ -600,8 +626,15 @@
           render(focus);
         };
         host.onchange = event => {
-          if (event.target.form?.hasAttribute('data-plan-edit')) return;
           const { name, value, dataset, checked } = event.target;
+          const form = event.target.form;
+          if (form?.hasAttribute('data-plan-edit')) {
+            if (name === 'status') {
+              const field = form.querySelector('.wp-incomplete-fields');
+              field.hidden = field.disabled = value !== 'incomplete';
+            }
+            return;
+          }
           if (name === 'group') { group = value; member = ''; }
           else if (name === 'member') member = value;
           else if (name === 'status') status = value;
@@ -610,6 +643,10 @@
             if (!item || saving.has(item.id) || item.completedByTask) return;
             const target = dataset.planStatus ? value : checked ? 'done' : item.prior || 'todo';
             if (!Object.hasOwn(statuses, target) || item.status === target) return;
+            if (dataset.planStatus && target === 'incomplete') {
+              event.target.value = item.status;
+              return openIncomplete(item);
+            }
             event.target.disabled = true;
             void changeStatus(item, target, `计划状态已更新为「${statuses[target]}」。`, {
               undo: target === 'done', field: dataset.planStatus ? 'plan-status' : 'complete'
@@ -692,17 +729,23 @@
           event.preventDefault();
           if (form.getAttribute('aria-busy') === 'true') return;
           const values = new FormData(form);
-          const title = values.get('title').trim();
-          if (!title) { form.elements.title.value = ''; form.elements.title.reportValidity(); return; }
+          for (const name of ['title', 'incompleteReason']) {
+            if (values.has(name) && !values.get(name).trim()) {
+              form.elements[name].value = '';
+              form.elements[name].reportValidity();
+              return;
+            }
+          }
           const { id, kind, period: key, revision } = form.dataset;
           const start = values.get('startDate'), end = values.get('endDate');
           const message = form.querySelector('[role="alert"]');
-          const controls = [...form.elements];
+          const controls = [...form.elements].filter(control => !control.disabled);
           form.setAttribute('aria-busy', 'true');
           message.hidden = true;
           controls.forEach(control => { control.disabled = true; });
           try {
-            const fields = { kind, period: key, revision: Number(revision), title, date: values.get('date') || '', note: values.get('note').trim() };
+            const fields = form.hasAttribute('data-status-only') ? { action: 'status', revision: Number(revision) } :
+              { kind, period: key, revision: Number(revision), title: values.get('title').trim(), date: values.get('date') || '', note: values.get('note').trim() };
             if (values.has('taskId') && !form.elements.taskId.hasAttribute('data-preserve')) fields.taskId = values.get('taskId');
             if (kind === 'week') {
               if (start === end) {
@@ -712,12 +755,18 @@
               else Object.assign(fields, { schedule: 'range', startDate: start, endDate: end });
             }
             if (values.has('status')) fields.status = values.get('status');
+            const postpone = fields.status === 'incomplete' && values.has('postpone');
+            if (fields.status === 'incomplete') {
+              fields.incompleteReason = values.get('incompleteReason').trim();
+              if (postpone) Object.assign(fields, { postpone: true, anchorDate: selectedDate });
+            }
             const item = await storePlan(id, fields);
             if (!host?.isConnected) return;
             if (startOf(item) && !overlaps(item, selectedDate, selectedDate)) selectedDate = startOf(item);
+            if (postpone && item.status === 'incomplete' && detailsRange === 'range') detailsRange = 'day';
             focusedPlan = item.id;
             lastCompleted = null;
-            announce('计划已保存。');
+            announce(postpone && item.status === 'incomplete' ? `已顺延到下一周（${scheduleLabel(item)}）。` : '计划已保存。');
             render(`[data-id="${CSS.escape(item.id)}"]`);
           } catch (error) {
             message.textContent = error.message;
