@@ -35,17 +35,33 @@ let workNavigation = 0;
 let workspaceAssets;
 const workReminder = {};
 const releaseReminder = {};
-const cssFiles = ['desktop.css', 'layout.css', 'update-entry.css'];
+const cssFiles = ['desktop.css', 'layout.css', 'update-entry.css', 'appearance.css', 'appearance-scene.css', 'appearance-pages.css', 'appearance-art.css'];
 const logo = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'logo-transparent.png')).toString('base64');
 function rendererSource() {
   return fs.readFileSync(path.join(__dirname, 'renderer', 'desktop.js'), 'utf8').replace('__XM_APP_ICON__', JSON.stringify(logo)) + '\n' +
+    fs.readFileSync(path.join(__dirname, 'renderer', 'appearance-scene.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(__dirname, 'renderer', 'appearance-click.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(__dirname, 'renderer', 'layout.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(__dirname, 'renderer', 'update-entry.js'), 'utf8');
 }
 
 function desktopWorkspaceAssets() {
-  workspaceAssets ??= {
-    css: cssFiles.map(file => fs.readFileSync(path.join(__dirname, 'renderer', file), 'utf8')).join('\n'),
+  if (workspaceAssets) return workspaceAssets;
+  const mascotStyles = ['one-piece', 'kuromi'].map(theme => {
+    const stickers = [
+      ['mascot', '--xd-mascot-image'],
+      ['card-sales', '--xd-pose-sales'],
+      ['card-spend', '--xd-pose-spend'],
+      ['card-fee', '--xd-pose-fee'],
+    ];
+    const declarations = stickers.map(([assetName, property]) => {
+      const asset = fs.readFileSync(path.join(__dirname, 'assets', 'theme-' + theme + '-' + assetName + '.png'));
+      return property + ': url("data:image/png;base64,' + asset.toString('base64') + '");';
+    });
+    return 'html.xm-native[data-xd-appearance="' + theme + '"] { ' + declarations.join(' ') + ' }';
+  });
+  workspaceAssets = {
+    css: [...cssFiles.map(file => fs.readFileSync(path.join(__dirname, 'renderer', file), 'utf8')), ...mascotStyles].join('\n'),
     script: rendererSource(),
   };
   return workspaceAssets;

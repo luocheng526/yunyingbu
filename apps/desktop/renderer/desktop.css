@@ -82,7 +82,7 @@ html.xm-native .xm-workspace {
   flex: 1;
 }
 
-html.xm-native :is(.xg-dock, .xm-phone-menu, .xm-phone-mask, .xg-login-install, [data-login-theme]) { display: none !important; }
+html.xm-native :is(.xg-dock, .xg-heading, .xm-phone-menu, .xm-phone-mask, .xg-login-install, [data-login-theme]) { display: none !important; }
 
 html.xm-native .xd-sidebar {
   --xd-sidebar: #151d32;

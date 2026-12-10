@@ -12,15 +12,16 @@
     center:'<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M1 12h2m18 0h2M12 1v2m0 18v2"/>',
     sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
     moon:'<path d="M20.5 14A8.5 8.5 0 0 1 10 3.5 8.5 8.5 0 1 0 20.5 14Z"/>',
+    palette:'<path d="M12 3a9 9 0 0 0 0 18h1.1a1.8 1.8 0 0 0 1.4-3 1.4 1.4 0 0 1 1.1-2.3H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><path d="M7.5 12h.01M10 7.8h.01M14.8 7.8h.01M18 11.3h.01" stroke-width="2.6"/>',
   };
   const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[name]+'</svg>';
   function button(name, symbol, callback) {
-    const b=document.createElement('button');b.type='button';b.title=name;b.setAttribute('aria-label',name);b.innerHTML=icon(symbol);b.addEventListener('click',callback);return b;
+    const b=document.createElement('button');b.type='button';b.title=name;b.setAttribute('aria-label',name);b.innerHTML=icon(symbol);if(callback)b.addEventListener('click',callback);return b;
   }
   const controls=document.createElement('div');controls.id='xd-controls';controls.className='xd-controls';
   controls.append(button('恢复居中大小','center',()=>window.XmDesktop.center()),button('最小化','minimize',()=>window.XmDesktop.minimize()),button('最大化或还原','maximize',()=>window.XmDesktop.maximize()),button('关闭 App','close',()=>window.XmDesktop.close()));
   const top=document.querySelector('.xm-topbar');
-  if (top || login) {
+  function mountAppearanceControls() {
     const themeKey = 'xm-desktop-theme';
     let theme;
     try { theme = localStorage.getItem(themeKey); } catch (_) {}
@@ -45,7 +46,93 @@
     }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
     applyTheme();
     controls.prepend(themeButton);
+
+    const appearanceKey = 'xm-desktop-appearance';
+    const motionKey = 'xm-desktop-appearance-motion';
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const appearances = [
+      { id: 'classic', name: '经典', description: '蓝白工作台' },
+      { id: 'one-piece', name: '海贼王', description: '路飞 · 航海冒险' },
+      { id: 'kuromi', name: '库洛米', description: '黑紫 · 卡通贴纸' },
+    ];
+    let appearance = 'classic';
+    let motion = true;
+    try {
+      const saved = localStorage.getItem(appearanceKey);
+      if (appearances.some(option => option.id === saved)) appearance = saved;
+      motion = localStorage.getItem(motionKey) !== 'off';
+    } catch (_) {}
+
+    const picker = document.createElement('div');
+    picker.id = 'xd-appearance-picker';
+    picker.setAttribute('popover', 'auto');
+    picker.setAttribute('role', 'group');
+    picker.setAttribute('aria-labelledby', 'xd-appearance-title');
+    picker.innerHTML = '<div id="xd-appearance-title" class="xd-appearance-title">外观主题</div>';
+
+    const appearanceButton = button('外观主题', 'palette');
+    appearanceButton.className = 'xd-appearance-toggle';
+    appearanceButton.setAttribute('popovertarget', picker.id);
+    const options = appearances.map(option => {
+      const choice = document.createElement('button');
+      choice.type = 'button';
+      choice.className = 'xd-appearance-option';
+      choice.innerHTML = `<span class="xd-appearance-swatch" data-swatch="${option.id}" aria-hidden="true"></span>
+        <span><strong>${option.name}</strong><small>${option.description}</small></span>
+        <span class="xd-appearance-check" aria-hidden="true">✓</span>`;
+      choice.addEventListener('click', () => {
+        appearance = option.id;
+        try { localStorage.setItem(appearanceKey, appearance); } catch (_) {}
+        applyAppearance();
+        picker.hidePopover();
+        appearanceButton.focus();
+      });
+      picker.appendChild(choice);
+      return choice;
+    });
+
+    const motionLabel = document.createElement('label');
+    motionLabel.className = 'xd-appearance-motion';
+    motionLabel.innerHTML = '<span>动态效果</span><input type="checkbox" aria-label="动态效果">';
+    const motionBox = motionLabel.querySelector('input');
+    motionBox.addEventListener('change', () => {
+      motion = motionBox.checked;
+      try { localStorage.setItem(motionKey, motion ? 'on' : 'off'); } catch (_) {}
+      applyMotion();
+    });
+    picker.appendChild(motionLabel);
+
+    function applyMotion() {
+      const reduced = reduceMotion.matches;
+      const enabled = motion && !reduced;
+      if (enabled) delete root.dataset.xdMotion;
+      else root.dataset.xdMotion = 'off';
+      motionBox.checked = enabled;
+      motionBox.disabled = reduced;
+      motionLabel.title = reduced ? '系统已开启减少动态效果' : '';
+    }
+
+    function applyAppearance() {
+      if (appearance === 'classic') delete root.dataset.xdAppearance;
+      else root.dataset.xdAppearance = appearance;
+      const current = appearances.find(option => option.id === appearance);
+      const label = `外观主题（${current.name}）`;
+      appearanceButton.title = label;
+      appearanceButton.setAttribute('aria-label', label);
+      options.forEach((choice, index) => {
+        choice.setAttribute('aria-pressed', String(appearances[index] === current));
+      });
+    }
+    picker.addEventListener('toggle', event => {
+      if (event.newState === 'open') picker.querySelector('[aria-pressed="true"]').focus();
+    });
+    applyAppearance();
+    applyMotion();
+    reduceMotion.addEventListener('change', applyMotion);
+    controls.prepend(appearanceButton);
+    document.body.appendChild(picker);
   }
+  mountAppearanceControls();
   if (top) {
     top.appendChild(controls);
   }
