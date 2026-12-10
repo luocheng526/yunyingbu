@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "version": "0.3.1758",
+  "notes": [
+    "支持 Mac App 右下角版本提醒、后台下载安装包和更新后重启。"
+  ],
+  "publishedAt": "2026-12-10T02:32:59.3310000Z",
+  "platforms": {
+    "darwin-universal-dmg": {
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-mac-v0.3.1758/ZhenxuanFuture-0.3.1758-mac-universal.dmg",
+      "size": 247933142,
+      "sha256": "dba440c1e9f76956c53ed0be46b142e4720c03a60e0bea6bc780bb5b75d11241"
+    },
+    "darwin-universal": {
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-mac-v0.3.1758/ZhenxuanFuture-0.3.1758-mac-universal.dmg",
+      "size": 247933142,
+      "sha256": "dba440c1e9f76956c53ed0be46b142e4720c03a60e0bea6bc780bb5b75d11241",
+      "edSignature": "O9qLpkpJj2Z4ca85DrttKgGS7tebs1V3yOdkNj0sPZXIHeYwgtzHUQMrvr/vXrOspC49yOcI4bS8O/rWor4MCg==",
+      "blockMap": {
+        "size": 258784,
+        "sha256": "3508ea82ba1a4e6374654fdd85f51d27b0b75c975ea141e7aca096efdc11d921"
+      }
+    }
+  }
+}
