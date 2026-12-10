@@ -1,6 +1,6 @@
 {
   "name": "zhenxuan-future-desktop",
-  "version": "0.3.1758",
+  "version": "0.3.1710",
   "private": true,
   "description": "甄选未来员工桌面应用",
   "author": "甄选未来",
@@ -9,7 +9,7 @@
     "dev": "electron .",
     "test": "node --test test/*.test.cjs && electron test/desktop-login-smoke.cjs",
     "pack:win": "node scripts/pack-win.cjs",
-    "pack:mac": "electron-builder --mac --universal --publish never"
+    "pack:mac": "node scripts/verify-sparkle-upgrade.cjs"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -56,6 +56,5 @@
     "portable": {
       "useZip": true
     }
-  },
-  "macPreview": true
+  }
 }

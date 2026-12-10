@@ -1,4 +1,4 @@
-const { app, autoUpdater, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { centeredBounds, allowedUrl, desktopOrigin, updateWindowChrome } = require('./window-policy.cjs');
@@ -6,7 +6,7 @@ const { UpdateService } = require('./update-service.cjs');
 const { startReplacement } = require('./portable-update.cjs');
 const { prepareMacUpdate } = require('./mac-update.cjs');
 const { createUpdateFetch } = require('./update-network.cjs');
-const { newerVersion } = require('./update-policy.cjs');
+const { FEED_URL, MAC_CHANNEL_URL, newerVersion } = require('./update-policy.cjs');
 const { subscribeToReleases } = require('./release-events.cjs');
 const { Reminders, reminderBounds, updateNotice } = require('./reminders.cjs');
 const windows = process.platform === 'win32';
@@ -16,11 +16,18 @@ const appIcon = path.join(__dirname, 'assets', mac ? 'logo-transparent.png' : 'i
 const partition = 'persist:zhenxuan-native';
 const portablePath = process.env.PORTABLE_EXECUTABLE_FILE;
 const installedWindows = windows && app.isPackaged && !portablePath;
-const installedMac = mac && app.isPackaged && app.isInApplicationsFolder();
-const macUpdates = installedMac && !require('./package.json').macPreview;
+const packageInfo = require('./package.json');
+const smokeConfig = packageInfo.sparkleSmoke;
+const smoke = mac && app.isPackaged && smokeConfig && fs.existsSync(smokeConfig.marker) ? smokeConfig : undefined;
+const installedMac = mac && app.isPackaged && !smoke && app.isInApplicationsFolder();
+const macUpdates = Boolean((installedMac || smoke) && packageInfo.sparkleUpdates);
 const loginItemOptions = windows ? { args: ['--background'] } : {};
 
-const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
+const origin = desktopOrigin(app.isPackaged && !smoke, smoke?.origin || process.env.XM_DESKTOP_PREVIEW);
+if (smoke) {
+  app.setPath('userData', smoke.userData);
+  app.commandLine.appendSwitch('remote-debugging-port', String(smoke.debugPort));
+}
 let mainWindow, updater, releaseEvents, macUpdateTimer, replacementJob, confirmingUpdate = false;
 let mainWindowIsLogin = false;
 let reminders, updateWindow, tray, quitting = false;
@@ -280,11 +287,16 @@ function setupUpdates() {
   const baseFile = mac ? path.join(cacheDir, 'installed-mac.zip') : installedWindows && process.env.LOCALAPPDATA
     ? path.join(process.env.LOCALAPPDATA, 'zhenxuan-future-desktop-updater', 'installer.exe')
     : portablePath;
+  const download = createUpdateFetch(net);
+  const fetchUpdate = smoke ? (url, options) => {
+    const route = url === FEED_URL ? '/site-manifest' : url === MAC_CHANNEL_URL ? '/mac-manifest' : new URL(url).pathname;
+    return download(new URL(route, origin).href, options);
+  } : download;
+  const fallback = smoke ? fetchUpdate : (url, options) => fetch(url, { ...options, cache: 'no-store' });
   updater = new UpdateService({currentVersion:app.getVersion(),
     supported:mac ? macUpdates : app.isPackaged && windows && process.arch === 'x64',
     installer:installedWindows, mac, baseFile,
-    cacheDir, fetch:createUpdateFetch(net),
-    fetchFallback:(url, options)=>fetch(url, {...options, cache:'no-store'}),
+    cacheDir, fetch:fetchUpdate, fetchFallback:fallback,
     onState:state=>{
       const notice = updateNotice(state);
       if (notice) reminders?.offer(notice);
@@ -308,7 +320,7 @@ function setupUpdates() {
   } catch {}
   if (updater.snapshot().supported) {
     releaseEvents = subscribeToReleases({
-      origin: app.isPackaged ? undefined : origin,
+      origin: app.isPackaged && !smoke ? undefined : origin,
       fetch: createUpdateFetch(net),
       onRelease: onReleasePublished,
     });
@@ -339,10 +351,9 @@ ipcMain.handle('xm:update',async(event,action)=>{
     const {file,update}=await updater.verifiedPackage();
     updater.emit({status:'installing',message:''});
     if (mac) {
-      await prepareMacUpdate({ autoUpdater, file, update });
       fs.writeFileSync(path.join(updater.cacheDir, 'last-result.json'),
         JSON.stringify({status: 'installed', version: update.version, sha256: update.sha256}));
-      autoUpdater.quitAndInstall();
+      await prepareMacUpdate({ file, update });
     } else {
       replacementJob=await startReplacement({target:portablePath || process.execPath,staged:file,update,cacheDir:updater.cacheDir,installer:installedWindows});
       app.quit();
@@ -350,7 +361,8 @@ ipcMain.handle('xm:update',async(event,action)=>{
     return updater.snapshot();
   } catch(error) {
     if (mac && updater.state.status === 'installing') {
-      console.error('Mac 更新准备失败', error.message);
+      fs.rmSync(path.join(updater.cacheDir, 'last-result.json'), { force: true });
+      console.error('Mac 更新准备失败', error.stderr || error.message);
       return updater.emit({status:'ready',message:'暂时无法安装更新，请重试。'});
     }
     return updater.emit({status:'error',phase:'download',message:error.message || '更新未完成，请重试'});
@@ -469,9 +481,5 @@ ipcMain.on('xm:window', (event, action) => {
 });
 app.on('activate', openMain);
 app.on('window-all-closed', () => { if (!supportsReminders) app.quit(); });
-if (mac) {
-  autoUpdater.on('error', error => console.error('Mac 更新失败', error.message));
-  autoUpdater.on('before-quit-for-update', () => { quitting = true; });
-}
 app.on('before-quit', () => { quitting = true; updater?.pause(); });
 app.on('will-quit', () => { clearInterval(macUpdateTimer); reminders?.stop(); releaseEvents?.stop(); });

@@ -1,4 +1,4 @@
-const { app, autoUpdater, BrowserWindow, screen } = require('electron');
+const { app, BrowserWindow, screen } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -66,6 +66,7 @@ require.cache[macUpdate].exports.prepareMacUpdate = async args => {
   assert.equal(path.basename(args.file), 'verified.zip');
   assert.equal(args.update.version, '0.2.11');
   replacementCount++;
+  app.quit();
 };
 
 const manifest = path.join(scratch, 'desktop-update.json.js');
@@ -236,11 +237,9 @@ server.listen(0, '127.0.0.1', async () => {
     update({ status:'ready', progress:100, resumable:false, message:'' });
     await waitFor(async () => (await versionUI()).title === '新版已就绪', 'verified package returns to details');
     const quit = app.quit.bind(app);
-    const quitAndInstall = autoUpdater.quitAndInstall.bind(autoUpdater);
     let restart = 0;
     try {
-      if (mac) autoUpdater.quitAndInstall = () => { restart++; };
-      else app.quit = () => { restart++; };
+      app.quit = () => { restart++; };
       await versionWindow.webContents.executeJavaScript("document.querySelector('#primary').click()");
       await waitFor(() => restart === 1, 'one-click confirmed restart');
       await waitFor(() => versionWindow.webContents.executeJavaScript(`document.querySelector('#step-install').getAttribute('aria-current') === 'step' &&
@@ -252,7 +251,6 @@ server.listen(0, '127.0.0.1', async () => {
       assert.equal(replacementCount, 1);
     } finally {
       app.quit = quit;
-      if (mac) autoUpdater.quitAndInstall = quitAndInstall;
     }
     console.log('Desktop smoke passed: task, daily, persistent popup, verified-update popup and the independent version window.');
     server.close();
