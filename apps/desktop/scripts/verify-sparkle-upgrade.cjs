@@ -148,19 +148,19 @@ async function main() {
     for (const client of clients) client.write('event: release\ndata: ' + JSON.stringify({ version: newVersion }) + '\n\n');
     const notice = await waitFor('right-corner notification shows 发现新版', async () => {
       const target = await find('/reminder.html');
-      if (target && await evaluate(target, 'document.querySelector("h1").textContent') === '发现新版') return target;
+      if (target && await evaluate(target, 'document.visibilityState === "visible" && document.querySelector("h1")?.textContent') === '发现新版') return target;
     });
     console.log('PASS: version push displayed the Windows-style 发现新版 notification');
     serveArchive = true;
     for (const send of hold.splice(0)) send();
     await waitFor('background download verified and popup shows 新版已就绪', async () =>
-      await evaluate(notice, 'document.querySelector("h1").textContent') === '新版已就绪');
+      await evaluate(notice, 'document.visibilityState === "visible" && document.querySelector("h1")?.textContent') === '新版已就绪');
     assert.ok(archiveRequests > 0);
     await evaluate(notice, 'document.querySelector("[data-action=open]").click()');
 
     const panel = await waitFor('version window shows 更新并重启', async () => {
       const target = await find('/update-window.html');
-      if (target && await evaluate(target, 'document.querySelector("#primary").textContent') === '更新并重启') return target;
+      if (target && await evaluate(target, 'document.visibilityState === "visible" && document.querySelector("#primary")?.textContent') === '更新并重启') return target;
     });
     console.log('PASS: archive downloaded and popup opened the shared version window');
     await evaluate(panel, 'setTimeout(() => document.querySelector("#primary").click(), 30)');
@@ -176,9 +176,9 @@ async function main() {
     const next = path.join(scratch, dmgVersion(newVersion));
     makeDmg(newApp, next);
     const report = path.join(scratch, 'Sparkle-QA.txt');
-    fs.writeFileSync(report, '0.3.1758 → 0.3.1759\\n' +
-      'Verified: notification, download, one click, replacement and app relaunch.\\n' +
-      'CI-only test key. No employee distribution.\\n');
+    fs.writeFileSync(report, '0.3.1758 → 0.3.1759\n' +
+      'Verified: notification, download, one click, replacement and app relaunch.\n' +
+      'CI-only test key. No employee distribution.\n');
     makeDmg(oldApp, path.join(dist, 'ZhenxuanFuture-Sparkle-QA-mac-universal.dmg'), [next, report]);
   } catch (error) {
     if (fs.existsSync(oldLog)) console.error(fs.readFileSync(oldLog, 'utf8').slice(-14000));
