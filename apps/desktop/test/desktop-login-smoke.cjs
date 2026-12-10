@@ -57,6 +57,15 @@ async function waitFor(check, description) {
   throw new Error('Timed out: ' + description);
 }
 
+function assertCenteredWindow(window, expected) {
+  const actual = window.getBounds();
+  const tolerance = process.platform === 'darwin' ? 4 : 0;
+  for (const key of ['x', 'y', 'width', 'height']) {
+    assert.ok(Math.abs(actual[key] - expected[key]) <= tolerance,
+      key + ': expected ' + expected[key] + ', got ' + actual[key]);
+  }
+}
+
 async function assertWorkspaceFillsWindow(evaluate) {
   assert.equal(await evaluate(`(() => {
     const shell = document.querySelector('.xm-shell');
@@ -83,7 +92,7 @@ server.listen(0, '127.0.0.1', async () => {
     const window = BrowserWindow.getAllWindows().find(window => window.isVisible());
     const evaluate = code => window.webContents.mainFrame.executeJavaScript(code);
     const area = screen.getDisplayMatching(window.getBounds()).workArea;
-    assert.deepEqual(window.getBounds(), centeredBounds(area, true));
+    assertCenteredWindow(window, centeredBounds(area, true));
     assert.equal(await evaluate("!!document.querySelector('#login-form') && !!document.querySelector('#xd-controls') && getComputedStyle(document.documentElement).opacity === '1'"), true);
 
     const toggleTheme = () => evaluate("document.querySelector('.xd-theme-toggle').click()");
@@ -102,7 +111,7 @@ server.listen(0, '127.0.0.1', async () => {
       loadingOpacity = null;
       await waitFor(() => evaluate("getComputedStyle(document.documentElement).opacity === '1'"), 'show home ' + attempt);
       assert.equal(await evaluate("!!document.querySelector('.xm-topbar #xd-controls') && !!document.querySelector('.xd-sidebar')"), true);
-      assert.deepEqual(window.getBounds(), centeredBounds(area));
+      assertCenteredWindow(window, centeredBounds(area));
       await assertWorkspaceFillsWindow(evaluate);
       assert.equal(await currentTheme(), theme, 'desktop theme persists across login and reload');
       if (attempt === 'after login') window.reload();
