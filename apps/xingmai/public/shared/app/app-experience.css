@@ -6,25 +6,196 @@
 .xg-login-note{display:none}
 .xg-offline{position:fixed;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);z-index:2147483100;background:#fff3d6;border:1px solid #d4b46b;border-radius:12px;padding:12px 18px;color:#634715;font-size:14px;max-width:calc(100% - 24px);box-shadow:0 8px 24px #0002}
 .xg-offline[hidden]{display:none}
-.xg-install-dialog{box-sizing:border-box;width:min(580px,calc(100vw - 32px));max-height:calc(100dvh - 36px);overflow:auto;border:1px solid #fff9;border-radius:28px;padding:36px;background:#f4f0e9f5;color:#293731;box-shadow:0 30px 100px #1f2b3240;font-family:"PingFang SC","Microsoft YaHei",sans-serif;backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px)}
-.xg-install-dialog::backdrop{background:#202b3755;backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
-.xg-dialog-close{position:absolute;right:16px;top:12px;width:40px;height:40px;border:0;border-radius:50%;background:#fff7;font-size:25px;color:#56625b;cursor:pointer}
-.xg-app-mark img{display:block;border-radius:15px;box-shadow:0 5px 18px #51443518}
+.xg-install-dialog {
+  --xg-install-ink: #eff4fc;
+  --xg-install-muted: #afbed4;
+  --xg-install-line: #afbcdf36;
+  --xg-install-primary: #e5e4f4;
+  box-sizing: border-box;
+  width: min(580px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 0;
+  border: 1px solid #a8b8e64f;
+  border-radius: 16px;
+  background: linear-gradient(155deg, #17213a, #151a2b);
+  color: var(--xg-install-ink);
+  color-scheme: dark;
+  box-shadow: 0 24px 80px #070d20a6, inset 0 1px #e0e6ff18;
+  font: 14px/1.55 "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  scrollbar-width: thin;
+  scrollbar-color: #7185aa transparent;
+}
+.xg-install-dialog::backdrop {
+  background: #101a2c80;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.xg-install-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  min-height: 138px;
+  padding: 28px 66px 28px 25px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--xg-install-line);
+  background:
+    linear-gradient(90deg, #101a2cfa 0%, #101a2ce6 35%, #101a2c53 83%),
+    url("install-material.jpg") center 53% / cover no-repeat #101a2c;
+}
+.xg-dialog-close {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #c0cceb3d;
+  border-radius: 7px;
+  background: #131b2e9e;
+  color: #dbe7ff;
+  font: 22px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.xg-dialog-close:hover { background: #334368; }
+.xg-app-mark img {
+  display: block;
+  width: 47px;
+  height: 47px;
+  border-radius: 11px;
+  box-shadow: 0 5px 16px #07102166;
+}
 .xg-eyebrow{font-size:11px;letter-spacing:.17em;font-weight:600;color:#68756b;margin:20px 0 10px}
-.xg-install-dialog h2{font-size:27px;line-height:1.35;letter-spacing:-.04em;margin:0;font-weight:600}
-.xg-install-lead{font-size:15px;line-height:1.7;color:#687269;margin:10px 0 24px}
-.xg-device-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px;border:1px solid #fff9;border-radius:13px;background:#dbd7cb75}
-.xg-device-tab{min-height:42px;border:0;border-radius:9px;background:transparent;color:#59665e;font:inherit;font-size:13px;cursor:pointer}
-.xg-device-tab[aria-pressed=true]{background:#fff;color:#1d4d3d;box-shadow:0 2px 9px #5e5a4a12}
-.xg-install-steps{padding-left:23px;font-size:15px;line-height:1.8;margin:23px 0}
-.xg-install-steps li{padding-left:5px;margin:11px 0}
+.xg-install-hero h2 {
+  margin: 0;
+  color: var(--xg-install-ink);
+  font-size: clamp(22px, 5vw, 29px);
+  font-weight: 650;
+  line-height: 1.25;
+}
+.xg-install-body { padding: 18px 24px 0; }
+.xg-device-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--xg-install-line);
+  border-radius: 9px;
+  background: #101829;
+}
+.xg-device-tab {
+  min-height: 38px;
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #c5d0e6;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.xg-device-tab:hover { background: #8fa7ef21; }
+.xg-device-tab[aria-pressed="true"] {
+  border-color: #b5c4f14f;
+  background: #334466;
+  color: #f3f6ff;
+  box-shadow: inset 0 1px #e0e6ff13;
+  font-weight: 650;
+}
+.xg-install-details {
+  margin: 12px 0 16px;
+  padding: 15px 16px 12px;
+  border: 1px solid #b0bdea39;
+  border-radius: 10px;
+  background: linear-gradient(149deg, #2b3551, #20283e 72%);
+  box-shadow: inset 0 1px #e0e6ff18, 0 4px 13px #060b192f;
+}
+.xg-install-details h3 {
+  margin: 0 0 6px;
+  color: var(--xg-install-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.xg-install-steps {
+  margin: 0;
+  padding-left: 21px;
+  color: #d7e1ef;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.xg-install-steps li { padding: 6px 0 6px 3px; }
+.xg-install-steps li::marker { color: #b1c4ef; font-variant-numeric: tabular-nums; }
 .xg-install-status{min-height:2.8em;color:#646e67;font-size:13px;line-height:1.7}
-.xg-install-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.xg-install-details .xg-install-status {
+  min-height: 0;
+  margin: 8px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--xg-install-line);
+  color: var(--xg-install-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.xg-install-footer {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 0 -24px;
+  padding: 13px 24px;
+  border-top: 1px solid var(--xg-install-line);
+  background: #161c2d;
+}
+.xg-install-actions, .xg-install-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .xg-button{min-height:44px;border:1px solid #b8c3b6;border-radius:12px;padding:11px 17px;background:#fff9;color:#314b3d;font:inherit;font-size:14px;cursor:pointer}
 .xg-button-primary{background:#275e4b;color:#fff;border-color:#275e4b;box-shadow:0 5px 15px #275e4b20}
 .xg-button:disabled{opacity:.6;cursor:wait}
 .xg-copy-link{border:0;background:transparent;padding:16px 0 0;color:#456553;font:inherit;font-size:13px;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
-:where(.xg-install-dialog,.xg-dock,.xg-install-entry) :focus-visible,.xg-install-entry:focus-visible{outline:2px solid #397d65;outline-offset:3px}
+.xg-install-dialog .xg-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 7px 13px;
+  border: 1px solid #adbfde46;
+  border-radius: 6px;
+  background: transparent;
+  color: #dee8f5;
+  font-size: 13px;
+  text-decoration: none;
+}
+.xg-install-dialog .xg-button svg { flex: 0 0 16px; width: 16px; height: 16px; }
+.xg-install-dialog .xg-button:hover:not(:disabled) { background: #8cb4f51b; }
+.xg-install-dialog .xg-button-primary {
+  border-color: transparent;
+  background: var(--xg-install-primary);
+  color: #2a2d46;
+  box-shadow: none;
+  font-weight: 650;
+}
+.xg-install-dialog .xg-button-primary:hover:not(:disabled) { background: #f4f1ff; }
+.xg-install-dialog .xg-copy-link {
+  min-height: 36px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: #c7d9fa;
+  font-size: 13px;
+  text-decoration: none;
+}
+.xg-install-dialog .xg-copy-link:hover { background: #b3caff21; }
+.xg-install-dialog :focus-visible { outline: 2px solid #98b4f5; outline-offset: 3px; }
+:where(.xg-dock,.xg-install-entry) :focus-visible,.xg-install-entry:focus-visible{outline:2px solid #397d65;outline-offset:3px}
 
 html.xm-glass,html.xm-glass[data-theme]{
   --xm-bg:transparent;--xm-sider:rgba(239,233,223,.65);--xm-top:transparent;
@@ -227,8 +398,6 @@ html.xm-glass-login .login-foot small{display:block;margin-top:5px;font-size:9px
   html.xm-glass .xg-dock-item{min-width:0;min-height:51px;flex:1;flex-direction:column;gap:4px;padding:6px 8px;font-size:11px;border-radius:16px}
   html.xm-glass .xg-dock-item svg{width:20px;height:20px}
   html.xm-glass.xm-phone-cal .xg-dock{visibility:hidden}
-  .xg-install-dialog{padding:28px 23px;border-radius:24px}
-  .xg-install-dialog h2{font-size:24px}
   .xg-device-tab{font-size:12px}
   html.xm-glass-login .LoginPage{display:flex;flex-direction:column;width:min(480px,calc(100% - 28px));margin:24px auto 85px;min-height:0;border-radius:27px}
   html.xm-glass-login .login-hero{display:flex!important;padding:28px 28px 10px;border:0}
@@ -240,6 +409,15 @@ html.xm-glass-login .login-foot small{display:block;margin-top:5px;font-size:9px
   html.xm-glass-login .login-pane{padding:10px 28px 30px;background:transparent}
   html.xm-glass-login .login-pane h1{font-size:24px}
   .xg-login-install{bottom:max(15px,env(safe-area-inset-bottom));right:16px;min-height:40px}
+}
+@media (max-width: 480px) {
+  .xg-install-dialog { width: calc(100vw - 24px); border-radius: 13px; }
+  .xg-install-hero { min-height: 112px; padding: 20px 49px 20px 16px; gap: 11px; }
+  .xg-app-mark img { width: 38px; height: 38px; }
+  .xg-dialog-close { top: 9px; right: 9px; width: 32px; height: 32px; }
+  .xg-install-body { padding: 14px 14px 0; }
+  .xg-install-details { margin-bottom: 12px; padding: 12px; }
+  .xg-install-footer { flex-direction: row; margin: 0 -14px; padding: 11px 14px; }
 }
 @media (prefers-reduced-motion:reduce){html.xm-glass *,html.xm-glass *::before,html.xm-glass *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @supports not (backdrop-filter:blur(1px)){html.xm-glass .xm-shell{background:#ede8df}html.xm-glass .xg-dock{background:#efede6}}

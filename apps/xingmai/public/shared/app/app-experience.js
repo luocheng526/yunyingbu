@@ -3,7 +3,7 @@
   "use strict";
   if (window.__xmAppExperience) return;
   window.__xmAppExperience = true;
-  var ASSET = "glass-20261123-1";
+  var ASSET = "install-panel-20261210-1";
   var WINDOWS_FEED = "/shared/app/desktop-update.json.js";
   var DESKTOP_RELEASES = "https://github.com/luocheng526/yunyingbu/releases/download/";
   var MAC_FEED = "https://raw.githubusercontent.com/luocheng526/yunyingbu/desktop-mac-channel/desktop-update-mac.json";
@@ -128,7 +128,7 @@
   var platforms = {
     ios: { label: "iPhone / iPad", steps: ["使用 Safari 打开本网站并登录。", "点分享按钮，选择“添加到主屏幕”。", "如有“作为网页 App 打开”，将它开启，再点“添加”。"] },
     android: { label: "安卓", steps: ["使用手机浏览器打开 HTTPS 安装链接；若在微信、钉钉或 QQ 内，请先用右上角菜单选择“在浏览器中打开”。", "点击“安装到手机桌面”；若浏览器未提供安装弹窗，请打开浏览器菜单，找“安装应用”“添加到主屏幕”或“添加到桌面”。", "确认添加后，从手机桌面打开星脉甄选，使用原网站账号登录。若菜单没有添加入口，可换用 Chrome 或 Edge。"] },
-    mac: { label: "Mac", steps: ["下载下面标有版本号的 Mac 安装包（DMG）。", "打开 DMG，把「甄选未来」拖进「应用程序」。", "从「应用程序」打开「甄选未来」，使用原网站账号登录。"] },
+    mac: { label: "Mac", steps: ["下载并双击打开 DMG 安装包。", "把「甄选未来」拖进「应用程序」。", "从「应用程序」打开「甄选未来」，使用原网站账号登录。"] },
     windows: { label: "Windows", steps: ["下载下面标有版本号的 Windows 安装包（Setup）。", "保存工作并完全退出正在运行的旧版，再双击安装包。", "安装完成后，从开始菜单打开「甄选未来」，使用原网站账号登录。"] }
   };
   var selectedPlatform = platform();
@@ -189,7 +189,6 @@
     download.className = "xg-button xg-button-primary";
     download.target = "_blank";
     download.rel = "noopener noreferrer";
-    download.style.textDecoration = "none";
     var retry = makeButton("重试", "xg-button");
 
     async function load() {
@@ -198,7 +197,8 @@
       try {
         var release = await latest();
         download.href = release.url;
-        download.textContent = "下载 " + label + " App " + release.version;
+        download.innerHTML = icon("install");
+        download.append("下载 " + label + " App " + release.version);
         actions.prepend(download);
         status.textContent = mac ? "适用于 macOS 13 或更新版本，Apple 芯片和 Intel 通用" : "Windows x64 安装版";
       } catch (_) {
@@ -262,16 +262,27 @@
     Object.keys(platforms).forEach(function (key) {
       var b = makeButton(platforms[key].label, "xg-device-tab");
       b.setAttribute("aria-pressed", String(selectedPlatform === key));
-      b.addEventListener("click", function () { selectedPlatform = key; renderInstall(); });
+      b.addEventListener("click", function () {
+        if (selectedPlatform === key) return;
+        var restoreFocus = document.activeElement === b;
+        selectedPlatform = key;
+        renderInstall();
+        if (restoreFocus) body.querySelector('.xg-device-tab[aria-pressed="true"]')?.focus();
+      });
       tabs.appendChild(b);
     });
     body.appendChild(tabs);
+    var details = document.createElement("section");
+    details.className = "xg-install-details";
+    details.setAttribute("aria-labelledby", "xg-install-steps-title");
+    var stepsTitle = document.createElement("h3");
+    stepsTitle.id = "xg-install-steps-title";
+    stepsTitle.textContent = "安装步骤";
     var list = document.createElement("ol");
     list.className = "xg-install-steps";
     platforms[selectedPlatform].steps.forEach(function (text) {
       var li = document.createElement("li"); li.textContent = text; list.appendChild(li);
     });
-    body.appendChild(list);
     var status = document.createElement("p");
     status.className = "xg-install-status";
     status.setAttribute("role", "status");
@@ -283,7 +294,8 @@
       else if (!window.isSecureContext) status.textContent += " 当前网页不是安全连接，请先打开下方 HTTPS 安装页。";
       else if (!installPrompt) status.textContent += " 浏览器尚未提供安装弹窗，请按上方第 2 步从浏览器菜单添加。";
     }
-    body.appendChild(status);
+    details.append(stepsTitle, list, status);
+    body.appendChild(details);
     var actions = document.createElement("div");
     actions.className = "xg-install-actions";
     var macSelected = selectedPlatform === "mac";
@@ -323,7 +335,6 @@
       restore.addEventListener("click", function () { setMode(false); dialog.close(); });
       actions.appendChild(restore);
     }
-    body.appendChild(actions);
     var desktopLabel = macSelected ? "Mac" : "Windows";
     var copy = makeButton(nativeInstallerSelected ? "复制 " + desktopLabel + " 安装包链接" : "复制安装链接", "xg-copy-link");
     copy.addEventListener("click", async function () {
@@ -337,8 +348,14 @@
         else status.textContent = "暂时无法获取 " + desktopLabel + " 安装包链接，请重试。";
       }
     });
-    body.appendChild(copy);
-    if (nativeInstallerSelected && !solidDesktopApp) body.appendChild(preview);
+    var links = document.createElement("div");
+    links.className = "xg-install-links";
+    links.appendChild(copy);
+    if (nativeInstallerSelected && !solidDesktopApp) links.appendChild(preview);
+    var footer = document.createElement("footer");
+    footer.className = "xg-install-footer";
+    footer.append(actions, links);
+    body.appendChild(footer);
   }
   function openInstall() {
     lastFocus = document.activeElement;
@@ -346,7 +363,7 @@
       dialog = document.createElement("dialog");
       dialog.className = "xg-install-dialog";
       dialog.setAttribute("aria-labelledby", "xg-install-title");
-      dialog.innerHTML = '<button class="xg-dialog-close" type="button" aria-label="关闭安装说明">×</button><div class="xg-app-mark"><img src="/apple-touch-icon.png" alt="" width="56" height="56"></div><p class="xg-eyebrow">YOUR WORKSPACE, EVERYWHERE</p><h2 id="xg-install-title">把星脉甄选，放到桌面。</h2><p class="xg-install-lead">熟悉的工作，一个更轻盈的入口。</p><div class="xg-install-body"></div>';
+      dialog.innerHTML = '<header class="xg-install-hero"><div class="xg-app-mark"><img src="/apple-touch-icon.png" alt="" width="47" height="47"></div><h2 id="xg-install-title">安装星脉甄选 App</h2><button class="xg-dialog-close" type="button" aria-label="关闭安装说明">×</button></header><div class="xg-install-body"></div>';
       document.body.appendChild(dialog);
       dialog.querySelector(".xg-dialog-close").addEventListener("click", function () { dialog.close(); });
       dialog.addEventListener("close", function () { if (lastFocus?.isConnected) lastFocus.focus(); });
