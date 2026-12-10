@@ -47,13 +47,42 @@ export async function listPlanTasks(user, value = '') {
   return { ok: true, tasks: matches.slice(0, 30).map(taskSummary), hasMore: matches.length > 30 };
 }
 
+function planReportingGroups(ctx) {
+  const groups = new Map();
+  const groupByPerson = new Map();
+  const { me, visiblePeople } = ctx;
+  if (!ctx.management && me.orgRole !== '储备') return { groups, groupByPerson };
+
+  for (const person of visiblePeople) {
+    if (person.parentId === me.id && (['经理', '主管'].includes(person.role) || person.orgRole === '储备')) {
+      groups.set(person.id, person.name + '组');
+    }
+  }
+  for (const person of visiblePeople) {
+    if (person.id === me.id) continue;
+    const level = person.ancestorIds.indexOf(me.id);
+    if (level < 0) {
+      if (ctx.director) groupByPerson.set(person.id, 'other');
+      continue;
+    }
+    const branch = level === 0 ? person.id : person.ancestorIds[level - 1];
+    groupByPerson.set(person.id, groups.has(branch) ? branch : me.id);
+  }
+  const assignedGroups = new Set(groupByPerson.values());
+  if (assignedGroups.has(me.id)) groups.set(me.id, '直属人员');
+  if (assignedGroups.has('other')) groups.set('other', '其他人员');
+  return { groups, groupByPerson };
+}
+
 export async function listPlans(user) {
   const ctx = await planAccess(user);
+  const { groups, groupByPerson } = planReportingGroups(ctx);
   const people = ctx.visiblePeople.map(person => ({
     id: person.id,
     name: person.name,
     groupId: person.teamId || 'administration',
     group: person.teamName || '未分组',
+    reportingGroupId: groupByPerson.get(person.id) || '',
   }));
   const visible = new Set(people.map(person => person.id));
   const plans = (await records('plan')).filter(plan => visible.has(plan.personId));
@@ -61,7 +90,8 @@ export async function listPlans(user) {
   const tasks = taskIds.size ? (await reminderTasks()).filter(task => taskIds.has(task.id)) : [];
   const byId = new Map(tasks.map(task => [task.id, task]));
   return { ok: true, today: day(), viewer: ctx.me.id, canWrite: ctx.permissions.any('edit'), canLinkTasks: canLinkTasks(ctx.permissions),
-    people, items: plans.map(plan => view(plan, byId.get(plan.taskId), ctx)) };
+    people, reportingGroups: [...groups].map(([id, name]) => ({ id, name })),
+    items: plans.map(plan => view(plan, byId.get(plan.taskId), ctx)) };
 }
 
 function readSchedule(input) {

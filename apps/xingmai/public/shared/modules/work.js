@@ -3411,7 +3411,7 @@
   workScripts.set(src, pending);
   return pending;
  }
- const centerScriptVersion = 'work-plan-task-completion';
+ const centerScriptVersion = 'work-overview-team-plans';
  const planAssetsVersion = 'work-plan-status-options';
  function loadPlanner() {
   const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;
@@ -3433,7 +3433,7 @@
   mount: function (root) {
    let stopped = false;
    let cleanup;
-   const cssPath = '/shared/modules/work-center.css?v=work-overview-panels';
+   const cssPath = '/shared/modules/work-center.css?v=' + centerScriptVersion;
    let css = document.getElementById('work-center-css');
    if (!css) {
     css = document.createElement('link');

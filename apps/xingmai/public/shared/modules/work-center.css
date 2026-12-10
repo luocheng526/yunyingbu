@@ -2170,6 +2170,15 @@ html[data-theme=dark] .wc.wc-overview-analysis { --wc-dash-chart-new:#94a9ff; --
 .wc-panel-plan-metrics [data-status=doing] dd { color:var(--wc-blue); }
 .wc-panel-plan-metrics [data-status=blocked] dd { color:var(--wc-dash-red); }
 .wc-panel-plan-metrics [data-status=done] dd { color:var(--wc-dash-chart-done); }
+.wc-panel-plans .wc-panel-plan-teams { max-height:183px; margin-top:8px; }
+.wc-panel-plan-teams table { min-width:335px; }
+.wc-panel-plan-teams :is(th,td) { padding:5px 7px; white-space:nowrap; }
+.wc-panel-plan-teams th:last-child { width:34%; }
+.wc-panel-plan-teams .wc-plan-blocked { color:var(--wc-dash-red); font-weight:700; }
+.wc-plan-group-progress { display:grid; grid-template-columns:3.1em minmax(22px,1fr) 3em; align-items:center; gap:6px; }
+.wc-plan-group-progress strong { color:var(--wc-dash-heading); }
+.wc-plan-group-progress i { background:var(--wc-dash-chart-done); }
+.wc-plan-group-progress > span:last-child { color:var(--wc-muted); text-align:end; }
 .wc-panel-plan-list,.wc-panel-roster-list { list-style:none; margin:0; padding:0; min-width:0; }
 .wc-panel-plan-list { padding-inline:var(--wc-mgmt-pad); }
 .wc-panel-plan-list li {

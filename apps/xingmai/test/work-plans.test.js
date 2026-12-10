@@ -6,7 +6,46 @@ import { resetPeopleStore, patchPerson } from '../src/modules/people/store.js';
 import { resetCenterRecords } from '../src/modules/work/center-db.js';
 import { resetOrgMemo } from '../src/modules/work/diary.js';
 import { workRouter } from '../src/modules/work/router.js';
+import { listPlans, savePlan } from '../src/modules/work/plans.js';
 import { importTasks, resetTaskStore } from '../src/modules/work/tasks.js';
+
+test('plan reporting groups follow the viewer’s direct branches and retain groups without plans', async () => {
+  resetPeopleStore();
+  resetCenterRecords();
+  resetTaskStore();
+  await patchPerson(3, { name: '罗成', username: '罗成', role: '总监' });
+  await patchPerson(4, { role: '储备', lineManager: '沈子晗' });
+  await patchPerson(9, { role: '储备', supervisor: '杨润泽' });
+  await patchPerson(11, { role: '主管', lineManager: '沈子晗' });
+  await patchPerson(14, { role: '主管', lineManager: '沈子晗' });
+  await patchPerson(5, { role: '助理', supervisor: '杨润泽', reserve: '崔安琪' });
+  resetOrgMemo();
+
+  const owner = { username: '陈明婧' };
+  const itemId = 'plan:' + randomUUID();
+  await savePlan(owner, itemId, { kind: 'week', period: '2026-12-07', date: '2026-12-09',
+    revision: 0, title: '小组周计划', note: '' });
+
+  const director = await listPlans({ username: '罗成' });
+  const manager = await listPlans({ username: '沈子晗' });
+  const supervisor = await listPlans({ username: '杨润泽' });
+  const peer = await listPlans({ username: '韩梦凯' });
+  const employee = await listPlans(owner);
+  const ownerGroup = data => data.people.find(person => person.name === owner.username)?.reportingGroupId;
+
+  assert.ok(director.reportingGroups.some(group => group.id === '1' && group.name === '沈子晗组'));
+  assert.equal(ownerGroup(director), '1');
+  for (const name of ['张文静组', '张鹏组', '杨润泽组', '高丽男组']) {
+    assert.ok(manager.reportingGroups.some(group => group.name === name), name);
+  }
+  assert.equal(ownerGroup(manager), '8');
+  assert.deepEqual(manager.items.map(item => item.id), [itemId]);
+  assert.ok(supervisor.reportingGroups.some(group => group.id === '9' && group.name === '崔安琪组'));
+  assert.equal(ownerGroup(supervisor), '9');
+  assert.equal(ownerGroup(peer), undefined);
+  assert.deepEqual(peer.items, []);
+  assert.deepEqual(employee.reportingGroups, []);
+});
 
 test('work plans persist through HTTP requests and are visible to authorized teammates only', async t => {
   resetPeopleStore();

@@ -127,7 +127,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-plan-task-completion',mount(root,loadPlanner){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-overview-team-plans',mount(root,loadPlanner){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let plans,planRequest,planSeed,planError=false,planDestination;
     let planPeriod='week';
@@ -674,32 +674,85 @@
       return overviewPanel('日报情况','daily',progress+groupTable,tools,'wc-panel-reports');
     }
 
-    function planPanelContent(){
-      const chooser=dashboardSwitch('overview-plan','计划周期',[['week','周计划'],['month','月计划']],planPeriod);
+    const planStates=[['todo','未开始',''],['doing','进行中','blue'],['blocked','有阻塞','red'],['done','已完成','green']];
+    const planBadges=new Map(planStates.map(([value,label,tone])=>[value,badge(label,tone)]));
+    const shortPlanDate=date=>date.slice(5).replace('-','/');
+    function overviewPlanPeriod(){
       const date=data.to;
       const week=daysBefore(date,(new Date(date).getUTCDay()+6)%7);
       const key=planPeriod==='week'?week:date.slice(0,7);
-      const range=planPeriod==='week'?`${week.slice(5).replace('-','/')} 至 ${daysBefore(week,-6).slice(5).replace('-','/')}`
+      const range=planPeriod==='week'?`${shortPlanDate(week)} 至 ${shortPlanDate(daysBefore(week,-6))}`
         :`${key.slice(0,4)} 年 ${Number(key.slice(5))} 月`;
+      return {key,range};
+    }
+    function overviewPlanData(key){
+      const visible=new Set(data.people.map(person=>person.id));
+      const people=new Map(planSeed.people.filter(person=>visible.has(person.id)).map(person=>[person.id,person]));
+      const visibleGroups=new Set([...people.values()].map(person=>person.reportingGroupId));
+      const groups=new Map((planSeed.reportingGroups||[]).filter(group=>visibleGroups.has(group.id))
+        .map(group=>[group.id,{...group,items:[]}]));
+      const items=planSeed.items.filter(item=>item.kind===planPeriod&&item.period===key&&people.has(item.owner));
+      for(const item of items)groups.get(people.get(item.owner).reportingGroupId)?.items.push(item);
+      return {people,items,groups};
+    }
+    function planTotals(items){
+      const totals={todo:0,doing:0,blocked:0,done:0};
+      for(const item of items)totals[item.status]++;
+      return totals;
+    }
+    function planOrder(items){
+      const order={blocked:0,doing:1,todo:2,done:3};
+      const start=item=>item.startDate||item.date||'9999';
+      return [...items].sort((a,b)=>order[a.status]-order[b.status]||start(a).localeCompare(start(b)));
+    }
+    function planTiming(item){
+      const start=item.startDate||item.date;
+      if(!start)return '待排期';
+      return item.endDate&&item.endDate!==start?shortPlanDate(start)+' 至 '+shortPlanDate(item.endDate):shortPlanDate(start);
+    }
+    function overviewPlanTeams(groups){
+      const rows=[...groups.values()].map(group=>{
+        const totals=planTotals(group.items);
+        const count=group.items.length;
+        const rate=count?Math.round(totals.done*100/count):0;
+        const completion=count?`<div class="wc-plan-group-progress"><strong>${totals.done} / ${count}</strong>${overviewMeter(totals.done,count)}<span>${rate}%</span></div>`
+          :'<span class="wc-muted">暂无计划</span>';
+        return `<tr><th scope="row">${link(group.name,'overviewPlanGroup',group.id)}</th>
+          <td>${totals.todo}</td><td>${totals.doing}</td><td class="${totals.blocked?'wc-plan-blocked':''}">${totals.blocked}</td><td>${completion}</td></tr>`;
+      }).join('');
+      return `<div class="wc-mgmt-table-wrap wc-panel-plan-teams"><table aria-label="直属小组计划进度"><thead><tr>
+        <th scope="col">小组</th><th scope="col">未开始</th><th scope="col">进行中</th><th scope="col">有阻塞</th><th scope="col">已完成 / 总数</th>
+        </tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
+    function openOverviewPlanGroup(id){
+      if(!planSeed||tab!=='overview')return;
+      const {key,range}=overviewPlanPeriod();
+      const {groups,people}=overviewPlanData(key);
+      const group=groups.get(id);
+      if(!group)return;
+      const period=planPeriod==='week'?'周计划':'月计划';
+      const tot=planTotals(group.items);
+      const header=`<p class="wc-muted">${range} · 已完成 ${tot.done} / ${group.items.length} 项</p>`;
+      const rows=planOrder(group.items).map(item=>[esc(item.title),esc(people.get(item.owner).name),esc(planTiming(item)),planBadges.get(item.status)]);
+      modal(group.name+' · '+period,header+(rows.length?table(['计划事项','负责人','计划时间','状态'],rows):empty('该小组本周期暂无计划')));
+    }
+    function planPanelContent(){
+      const chooser=dashboardSwitch('overview-plan','计划周期',[['week','周计划'],['month','月计划']],planPeriod);
+      const {key,range}=overviewPlanPeriod();
       const toolbar=`<div class="wc-panel-plan-period">${chooser}<span>${range}</span></div>`;
       if(!planSeed)return toolbar+(planError
         ?`<div class="wc-panel-plan-state" role="status">计划暂时无法读取 ${link('重试','retryOverviewPlans','')}</div>`
         :'<div class="wc-panel-plan-state" role="status">正在读取计划…</div>');
-      const people=new Set(data.people.map(person=>person.id));
-      const items=planSeed.items.filter(item=>item.kind===planPeriod&&item.period===key&&people.has(item.owner));
-      const states=[['todo','未开始'],['doing','进行中'],['blocked','有阻塞'],['done','已完成']];
-      const labels=new Map(states);
-      const totals=Object.fromEntries(states.map(([status])=>[status,0]));
-      for(const item of items)totals[item.status]++;
-      const metrics=`<dl class="wc-panel-plan-metrics">${states.map(([status,label])=>
+      const {people,items,groups}=overviewPlanData(key);
+      const totals=planTotals(groups.size?[...groups.values()].flatMap(group=>group.items):items);
+      const metrics=`<dl class="wc-panel-plan-metrics">${planStates.map(([status,label])=>
         `<div data-status="${status}"><dt>${label}</dt><dd>${totals[status]}</dd></div>`).join('')}</dl>`;
-      const names=new Map(planSeed.people.map(person=>[person.id,person.name]));
-      const order={blocked:0,doing:1,todo:2,done:3};
-      const rows=items.sort((a,b)=>order[a.status]-order[b.status]||(a.date||'9999').localeCompare(b.date||'9999')).slice(0,2);
+      if(groups.size)return toolbar+metrics+overviewPlanTeams(groups);
+      const rows=planOrder(items).slice(0,2);
       const list=rows.length?`<ul class="wc-panel-plan-list">${rows.map(item=>`<li>
-        ${badge(labels.get(item.status),item.status==='blocked'?'red':item.status==='done'?'green':item.status==='doing'?'blue':'')}
+        ${planBadges.get(item.status)||''}
         <strong title="${esc(item.title)}">${esc(item.title)}</strong>
-        <small>${esc(names.get(item.owner)||'')} · ${item.date?esc(item.date.slice(5).replace('-','/')):'待排期'}</small></li>`).join('')}</ul>`
+        <small>${esc(people.get(item.owner).name)} · ${esc(planTiming(item))}</small></li>`).join('')}</ul>`
         :empty('该周期暂无计划');
       return toolbar+metrics+list;
     }
@@ -2310,6 +2363,7 @@
         root.querySelector('.wc-nav [aria-current="page"]')?.focus({preventScroll:true});
         return;
       }
+      if(action==='overviewPlanGroup'){openOverviewPlanGroup(id);return;}
       if(action==='chartMode'){
         if(!can('statistics'))return;
         chartMode=el.dataset.mode==='line'?'line':'bar';
