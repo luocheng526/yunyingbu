@@ -3,11 +3,11 @@
 .wc.wc-plan-page .wc-overview-intro { min-height: 76px; padding-block: 8px; }
 .wc.wc-plan-page .wc-overview-intro h1 { font-size: 28px; }
 @media (min-width: 1600px) {
-  html.xm-native .wc.wc-plan-page {
+  .wc.wc-plan-page {
     --wp-content-max: none;
     max-width: none;
-    padding-inline: 0;
   }
+  html.xm-native .wc.wc-plan-page { padding-inline: 0; }
 }
 @media (min-width: 900px) {
   .xm-workspace > .xm-pane.is-active:has(> .wc-plan-page) { block-size: 100%; }

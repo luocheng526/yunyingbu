@@ -3413,7 +3413,7 @@
  }
  const planAssetsVersion = 'work-plan-task-completion';
  function loadPlanner() {
-  const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;
+  const cssPath = '/shared/modules/work-plans.css?v=work-plan-web-width';
   let css = document.getElementById('work-plans-css');
   if (!css) {
    css = document.createElement('link');
