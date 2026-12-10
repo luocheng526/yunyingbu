@@ -3,7 +3,10 @@ const byId = id => document.getElementById(id);
 const primary = byId('primary'), later = byId('later'), secondary = byId('secondary');
 const notesToggle = byId('notes-toggle'), notesScroll = byId('notes-scroll');
 const sweep = byId('update-sweep');
-byId('window-bar').hidden = new URLSearchParams(location.search).get('chrome') !== 'overlay';
+const chrome = new URLSearchParams(location.search).get('chrome');
+const windowClose = byId('window-close');
+byId('window-bar').hidden = !['overlay', 'mac'].includes(chrome);
+windowClose.hidden = chrome !== 'mac';
 
 const headings = {
   idle: '版本更新', checking: '正在检查版本', current: '已是最新版本', available: '发现新版本',
@@ -88,7 +91,7 @@ function render(state) {
   byId('status').toggleAttribute('data-verified', status === 'ready' && !message);
   byId('save-hint').hidden = status !== 'ready';
   later.textContent = update ? '稍后' : '关闭';
-  later.hidden = later.disabled = installing;
+  later.hidden = later.disabled = windowClose.disabled = installing;
   secondary.hidden = !downloading;
   action = status === 'ready' ? 'install' : update && ['available','error'].includes(status) ? 'download' : 'check';
   primary.hidden = !supported || ['checking','downloading','installing'].includes(status);
@@ -111,6 +114,7 @@ async function send(command) {
 
 primary.addEventListener('click', () => send(action));
 later.addEventListener('click', () => send('close'));
+windowClose.addEventListener('click', () => send('close'));
 secondary.addEventListener('click', () => send('cancel'));
 notesToggle.addEventListener('click', () => showNotes(notesScroll.hidden));
 document.addEventListener('keydown', event => {

@@ -32,9 +32,8 @@
   }
 
   function start() {
-    // Every production release now has a Windows installer. Its existing
-    // native updater shows the notification, including when the window is hidden.
-    if (window.XmDesktop?.platform === "win32") return;
+    // Native clients have their own update notification, even with the window hidden.
+    if (window.XmDesktop?.platform === "win32" || window.XmDesktop?.nativeMacUpdates) return;
     const toolbar = document.querySelector(".xm-user");
     if (!toolbar || !document.documentElement.classList.contains("xm-installed-app")) return;
 

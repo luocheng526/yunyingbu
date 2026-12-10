@@ -31,13 +31,19 @@ pnpm pack:win
 ```
 
 Windows x64 安装版为 `dist/ZhenxuanFuture-Setup-<版本>-win-x64.exe`，免安装版为 `dist/ZhenxuanFuture-<版本>-win-x64.exe`。
-开发环境可运行 `node_modules/.bin/electron test/windows-reminders-smoke.cjs`，用本地模拟站点检查置顶、任务、日报与更新弹窗。
+开发环境可运行 `node_modules/.bin/electron test/desktop-reminders-smoke.cjs`，用本地模拟站点检查置顶、任务、日报与更新弹窗。
 Mac 包须在 macOS 上执行 `pnpm pack:mac`，正式分发需要公司的 Apple 签名和公证配置；未在 Mac 真机上验证。
 此目录不生成 Android 或 iOS 原生包。
 
 开发可设置 `XM_DESKTOP_PREVIEW=http://127.0.0.1:端口` 使用本地服务；预览使用独立用户目录，不干扰员工正在使用的 App。`XM_DESKTOP_LOGIN_PREVIEW=1` 打开登录页。打包后的应用忽略这些环境变量，固定连接正式公司站点。不要在客户端中加入管理员密码或会话。
 
 发布中心批准正式版本后，GitHub Actions 从 `codex/app-bottom-right-updates` 构建 Windows 安装版和免安装版。网站 `0.1.N` 对应 Windows `0.3.N`。发布单在构建期间保持发布中，只有制品上传并通过 SHA256 校验后才部署网站内容及更新清单。官网和已安装客户端使用同一份清单。
+
+### macOS 构建和更新
+
+Mac 和 Windows 使用相同的工作台、提醒和版本窗口。安装时将通用 DMG 中的 App 拖进「应用程序」，要求 macOS 13 或更新。菜单栏可重新打开窗口和设置登录启动。
+
+在 macOS 上运行 `pnpm pack:mac` 生成 DMG 与更新 ZIP。正式构建通过 Developer ID 签名及 Apple 公证。GitHub Actions 在站点正式发布后按相同版本构建并发布 `desktop-mac-v<版本>`。客户端用已验证的 Mac ZIP 完成后台下载，用户点「更新并重启」后由系统更新机制安装。
 
 ## 手动恢复 App 制品
 

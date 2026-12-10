@@ -5,8 +5,10 @@
   window.__xmAppExperience = true;
   var ASSET = "glass-20261123-1";
   var WINDOWS_FEED = "/shared/app/desktop-update.json.js";
-  var WINDOWS_RELEASES = "https://github.com/luocheng526/yunyingbu/releases/download/";
+  var DESKTOP_RELEASES = "https://github.com/luocheng526/yunyingbu/releases/download/";
+  var MAC_FEED = "https://raw.githubusercontent.com/luocheng526/yunyingbu/desktop-mac-channel/desktop-update-mac.json";
   var windowsReleaseRequest = null;
+  var macReleaseRequest = null;
   var root = document.documentElement;
   var query = new URLSearchParams(location.search);
   var standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -20,13 +22,13 @@
   var previousThemeColor = document.querySelector('meta[name="theme-color"]')?.content || "#1677ff";
   var isLogin = !!document.querySelector("#login-form");
   var nativeClient = window.XmDesktop;
-  var solidWindowsApp = nativeClient?.platform === "win32" && !Object.hasOwn(nativeClient, "material");
-  var enabled = !solidWindowsApp && (standalone || query.get("app") === "glass");
+  var solidDesktopApp = ["win32", "darwin"].includes(nativeClient?.platform) && !Object.hasOwn(nativeClient, "material");
+  var enabled = !solidDesktopApp && (standalone || query.get("app") === "glass");
   // A normal website visit never inherits an App appearance preference.
   try {
     if (!isLogin && sessionStorage.getItem("xm-app-login") === "1") {
       var referrer = document.referrer ? new URL(document.referrer) : null;
-      enabled = !solidWindowsApp && (enabled || !!(referrer && referrer.origin === location.origin && referrer.searchParams.get("app") === "glass"));
+      enabled = !solidDesktopApp && (enabled || !!(referrer && referrer.origin === location.origin && referrer.searchParams.get("app") === "glass"));
       sessionStorage.removeItem("xm-app-login");
     }
   } catch (_) {}
@@ -64,7 +66,7 @@
     return button;
   }
   function setMode(on) {
-    if (solidWindowsApp) on = false;
+    if (solidDesktopApp) on = false;
     var wasEnabled = root.classList.contains("xm-glass");
     if (on && !wasEnabled) {
       previousTheme = root.getAttribute("data-theme");
@@ -126,7 +128,7 @@
   var platforms = {
     ios: { label: "iPhone / iPad", steps: ["使用 Safari 打开本网站并登录。", "点分享按钮，选择“添加到主屏幕”。", "如有“作为网页 App 打开”，将它开启，再点“添加”。"] },
     android: { label: "安卓", steps: ["使用手机浏览器打开 HTTPS 安装链接；若在微信、钉钉或 QQ 内，请先用右上角菜单选择“在浏览器中打开”。", "点击“安装到手机桌面”；若浏览器未提供安装弹窗，请打开浏览器菜单，找“安装应用”“添加到主屏幕”或“添加到桌面”。", "确认添加后，从手机桌面打开星脉甄选，使用原网站账号登录。若菜单没有添加入口，可换用 Chrome 或 Edge。"] },
-    mac: { label: "Mac", steps: ["在 macOS Sonoma 14 或更新版本中，用 Safari 打开本网站并登录。", "打开 Safari 的“文件”菜单或分享菜单，选择“添加到程序坞”。", "也可使用 Chrome / Edge 的安装应用功能。"] },
+    mac: { label: "Mac", steps: ["下载下面标有版本号的 Mac 安装包（DMG）。", "打开 DMG，把「甄选未来」拖进「应用程序」。", "从「应用程序」打开「甄选未来」，使用原网站账号登录。"] },
     windows: { label: "Windows", steps: ["下载下面标有版本号的 Windows 安装包（Setup）。", "保存工作并完全退出正在运行的旧版，再双击安装包。", "安装完成后，从开始菜单打开「甄选未来」，使用原网站账号登录。"] }
   };
   var selectedPlatform = platform();
@@ -150,7 +152,7 @@
           throw new Error("版本清单有误");
         }
         var installer = release.platforms?.["win32-x64-setup"];
-        var expected = WINDOWS_RELEASES + "desktop-v" + version + "/ZhenxuanFuture-Setup-" + version + "-win-x64.exe";
+        var expected = DESKTOP_RELEASES + "desktop-v" + version + "/ZhenxuanFuture-Setup-" + version + "-win-x64.exe";
         if (installer?.url !== expected || !/^[a-f0-9]{64}$/.test(installer.sha256) || !Number.isSafeInteger(installer.size) || installer.size <= 0) {
           throw new Error("Windows 安装包暂不可用");
         }
@@ -160,7 +162,29 @@
     return windowsReleaseRequest;
   }
 
-  function addWindowsDownload(actions, status) {
+  function latestMacRelease() {
+    if (!macReleaseRequest) {
+      macReleaseRequest = fetch(MAC_FEED, { cache: "no-store", credentials: "omit", redirect: "error" }).then(async function (response) {
+        if (!response.ok) throw new Error("版本清单暂不可用");
+        var release = await response.json();
+        var version = release?.version;
+        if (release?.schema !== 1 || typeof version !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+          throw new Error("版本清单有误");
+        }
+        var installer = release.platforms?.["darwin-universal-dmg"];
+        var expected = DESKTOP_RELEASES + "desktop-mac-v" + version + "/ZhenxuanFuture-" + version + "-mac-universal.dmg";
+        if (installer?.url !== expected || !/^[a-f0-9]{64}$/.test(installer.sha256) || !Number.isSafeInteger(installer.size) || installer.size <= 0) {
+          throw new Error("Mac 安装包暂不可用");
+        }
+        return { version: version, url: expected };
+      }).finally(function () { macReleaseRequest = null; });
+    }
+    return macReleaseRequest;
+  }
+
+  function addDesktopDownload(actions, status, mac) {
+    var label = mac ? "Mac" : "Windows";
+    var latest = mac ? latestMacRelease : latestWindowsRelease;
     var download = document.createElement("a");
     download.className = "xg-button xg-button-primary";
     download.target = "_blank";
@@ -170,15 +194,17 @@
 
     async function load() {
       retry.remove();
-      status.textContent = "正在查看 Windows App 最新版本…";
+      status.textContent = "正在查看 " + label + " App 最新版本…";
       try {
-        var release = await latestWindowsRelease();
+        var release = await latest();
         download.href = release.url;
-        download.textContent = "下载 Windows App " + release.version;
+        download.textContent = "下载 " + label + " App " + release.version;
         actions.prepend(download);
-        status.textContent = "Windows x64 安装版";
+        status.textContent = mac ? "适用于 macOS 13 或更新版本，Apple 芯片和 Intel 通用" : "Windows x64 安装版";
       } catch (_) {
-        status.textContent = "暂时无法获取 Windows 安装包，请重试。";
+        status.textContent = mac
+          ? "暂时无法获取 Mac 安装包。也可在 Safari 的「文件」菜单中选择「添加到程序坞」。"
+          : "暂时无法获取 Windows 安装包，请重试。";
         actions.prepend(retry);
       }
     }
@@ -260,7 +286,9 @@
     body.appendChild(status);
     var actions = document.createElement("div");
     actions.className = "xg-install-actions";
-    if (selectedPlatform === "windows") addWindowsDownload(actions, status);
+    var macSelected = selectedPlatform === "mac";
+    var nativeInstallerSelected = macSelected || selectedPlatform === "windows";
+    if (nativeInstallerSelected) addDesktopDownload(actions, status, macSelected);
     if (selectedPlatform === "android" && !installed && !window.isSecureContext) {
       var secure = document.createElement("a");
       secure.className = "xg-button xg-button-primary";
@@ -268,7 +296,7 @@
       secure.textContent = "打开 HTTPS 安装页";
       actions.appendChild(secure);
     }
-    if (installPrompt && !installed && !installBusy && window.isSecureContext && selectedPlatform === platform() && selectedPlatform !== "windows") {
+    if (installPrompt && !installed && !installBusy && window.isSecureContext && selectedPlatform === platform() && !nativeInstallerSelected) {
       var install = makeButton(selectedPlatform === "android" ? "安装到手机桌面" : "立即安装", "xg-button xg-button-primary");
       install.dataset.installNative = "1";
       install.addEventListener("click", async function () {
@@ -287,30 +315,30 @@
       });
       actions.appendChild(install);
     }
-    var preview = makeButton(selectedPlatform === "windows" ? "仅预览网页版" : selectedPlatform === "android" ? "预览网页版（不安装）" : (enabled ? "进入 App 界面" : "体验 App 界面"), selectedPlatform === "windows" ? "xg-copy-link" : selectedPlatform === "android" ? "xg-button" : "xg-button xg-button-primary");
+    var preview = makeButton(nativeInstallerSelected ? "仅预览网页版" : selectedPlatform === "android" ? "预览网页版（不安装）" : (enabled ? "进入 App 界面" : "体验 App 界面"), nativeInstallerSelected ? "xg-copy-link" : selectedPlatform === "android" ? "xg-button" : "xg-button xg-button-primary");
     preview.addEventListener("click", function () { setMode(true); dialog.close(); if (isLogin) document.querySelector("#username")?.focus(); });
-    if (selectedPlatform !== "windows") actions.appendChild(preview);
+    if (!nativeInstallerSelected) actions.appendChild(preview);
     if (enabled && !standalone) {
       var restore = makeButton("返回原网页外观", "xg-button");
       restore.addEventListener("click", function () { setMode(false); dialog.close(); });
       actions.appendChild(restore);
     }
     body.appendChild(actions);
-    var windowsSelected = selectedPlatform === "windows";
-    var copy = makeButton(windowsSelected ? "复制 Windows 安装包链接" : "复制安装链接", "xg-copy-link");
+    var desktopLabel = macSelected ? "Mac" : "Windows";
+    var copy = makeButton(nativeInstallerSelected ? "复制 " + desktopLabel + " 安装包链接" : "复制安装链接", "xg-copy-link");
     copy.addEventListener("click", async function () {
       var url;
       try {
-        url = windowsSelected ? (await latestWindowsRelease()).url : installUrl();
+        url = nativeInstallerSelected ? (await (macSelected ? latestMacRelease() : latestWindowsRelease())).url : installUrl();
         await navigator.clipboard.writeText(url);
         copy.textContent = "安装链接已复制";
       } catch (_) {
         if (url) status.textContent = "安装链接：" + url;
-        else status.textContent = "暂时无法获取 Windows 安装包链接，请重试。";
+        else status.textContent = "暂时无法获取 " + desktopLabel + " 安装包链接，请重试。";
       }
     });
     body.appendChild(copy);
-    if (windowsSelected && !solidWindowsApp) body.appendChild(preview);
+    if (nativeInstallerSelected && !solidDesktopApp) body.appendChild(preview);
   }
   function openInstall() {
     lastFocus = document.activeElement;
