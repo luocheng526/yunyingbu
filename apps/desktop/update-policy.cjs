@@ -2,6 +2,7 @@ const FEED_URL = 'https://zx.xingmaierp.cc/shared/app/desktop-update.json.js';
 const MAC_CHANNEL_URL = 'https://raw.githubusercontent.com/luocheng526/yunyingbu/desktop-mac-channel/desktop-update-mac.json';
 const DOWNLOAD_ROOT = 'https://github.com/luocheng526/yunyingbu/releases/download/';
 const MAX_DOWNLOAD = 350 * 1024 * 1024;
+const { edSignature } = require('./mac-update.cjs');
 const MAX_BLOCKMAP = 2 * 1024 * 1024;
 
 function versionParts(value) {
@@ -34,6 +35,10 @@ function validateManifest(manifest, { installer = false, mac = false } = {}) {
   if (!Number.isSafeInteger(artifact.size) || artifact.size < 1024 || artifact.size > MAX_DOWNLOAD) throw new Error('更新包大小无效');
   if (!Array.isArray(manifest.notes) || manifest.notes.length > 20 || manifest.notes.some(n => typeof n !== 'string' || n.length > 500)) throw new Error('更新说明格式无效');
   const result = { version: manifest.version, notes: manifest.notes, publishedAt: String(manifest.publishedAt || '').slice(0,40), url:artifact.url, sha256:artifact.sha256, size:artifact.size };
+  if (mac) {
+    if (!edSignature.test(artifact.edSignature || '')) throw new Error('Mac 更新包签名信息无效');
+    result.edSignature = artifact.edSignature;
+  }
   const map = artifact.blockMap;
   if (map && typeof map.sha256 === 'string' && /^[a-f0-9]{64}$/.test(map.sha256) &&
       Number.isSafeInteger(map.size) && map.size > 0 && map.size <= MAX_BLOCKMAP) {

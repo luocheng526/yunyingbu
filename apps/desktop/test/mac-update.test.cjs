@@ -10,12 +10,13 @@ const { FEED_URL, MAC_CHANNEL_URL, macManifestUrl, releaseAssetUrl } = require('
 const { UpdateService } = require('../update-service.cjs');
 
 const bytes = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.alloc(2048)]);
+const edSignature = Buffer.alloc(64, 7).toString('base64');
 const sha256 = createHash('sha256').update(bytes).digest('hex');
 function release(version, mac) {
   const key = mac ? 'darwin-universal' : 'win32-x64';
   return {
     schema: 1, version, notes: ['版本说明'],
-    platforms: { [key]: { url: releaseAssetUrl(version, false, mac), size: bytes.length, sha256 } },
+    platforms: { [key]: { url: releaseAssetUrl(version, false, mac), size: bytes.length, sha256, ...(mac ? { edSignature } : {}) } },
   };
 }
 
@@ -66,31 +67,28 @@ test('Mac never accepts a channel build ahead of the approved site version', asy
   assert.match(state.message, /版本号不匹配/);
 });
 
-test('Mac installer hands only the checked ZIP to the native updater and closes its loopback feed', async t => {
+
+test('Mac installer passes the verified archive and Ed25519 signature to Sparkle', async t => {
   const file = path.join(await scratch(t), 'update.zip');
   await fs.writeFile(file, bytes);
   const version = '0.3.1758';
-  class NativeUpdater extends EventEmitter {
-    setFeedURL(options) { this.feed = options; }
-    async checkForUpdates() {
-      try {
-        assert.equal(this.feed.serverType, 'json');
-        const response = await fetch(this.feed.url);
-        assert.equal(response.status, 200);
-        assert.equal(new URL(this.feed.url).hostname, '127.0.0.1');
-        const { currentRelease, releases } = await response.json();
-        assert.equal(currentRelease, version);
-        const payload = releases[0].updateTo;
-        assert.equal(payload.sha256, sha256);
-        assert.equal(payload.size, bytes.length);
-        assert.equal((await fetch(new URL('/update.zip', this.feed.url))).status, 404);
-        assert.deepEqual(Buffer.from(await (await fetch(payload.url)).arrayBuffer()), bytes);
-        this.emit('update-downloaded');
-      } catch (error) { this.emit('error', error); }
-    }
-  }
-  const native = new NativeUpdater();
-  await prepareMacUpdate({ autoUpdater: native, file, update: { version, size: bytes.length, sha256 } });
-  assert.equal(native.listenerCount('update-downloaded'), 0);
-  await assert.rejects(fetch(native.feed.url));
+  let appcast;
+  await prepareMacUpdate({ file, update: { version, size: bytes.length, sha256, edSignature },
+    executable: '/Applications/甄选未来.app/Contents/MacOS/甄选未来',
+    launch: async (helper, [bundle, url, installedVersion]) => {
+      assert.equal(helper, path.join(bundle, 'Contents', 'MacOS', 'zhenxuan-sparkle'));
+      assert.equal(installedVersion, version);
+      appcast = url;
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      const xml = await response.text();
+      assert.ok(xml.includes('<sparkle:version>' + version + '</sparkle:version>'));
+      assert.ok(xml.includes('sparkle:edSignature="' + edSignature + '"'));
+      const zip = xml.match(/enclosure url="([^"]+)"/)[1];
+      assert.equal(new URL(zip).hostname, '127.0.0.1');
+      assert.equal((await fetch(new URL('/update.zip', url))).status, 404);
+      assert.deepEqual(Buffer.from(await (await fetch(zip)).arrayBuffer()), bytes);
+    },
+  });
+  await assert.rejects(fetch(appcast));
 });
