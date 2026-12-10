@@ -14,6 +14,7 @@ const siteFeed = "https://zx.xingmaierp.cc/shared/app/desktop-update.json.js";
 const channelBranch = "desktop-mac-channel";
 const manifestName = "desktop-update-mac.json";
 const versionPattern = /^0\.3\.(0|[1-9][0-9]{0,4})$/;
+const commitPattern = /^[a-f0-9]{40}$/;
 const shaPattern = /^[a-f0-9]{64}$/;
 const keyPattern = /^[A-Za-z0-9+/]{43}=$/;
 const signaturePattern = /^[A-Za-z0-9+/]{86}==$/;
@@ -152,7 +153,7 @@ async function findReleasesSince(api, from, through) {
 async function approvedWindows(api, fetchImpl, version) {
   assert.ok(number(version) <= number(await activeSite(fetchImpl)), "Site has not published that version");
   const release = await api.request("/releases/tags/" + windowsTag(version));
-  assert.ok(!release.draft);
+  assert.ok(!release.draft && !release.prerelease);
   const asset = releaseAsset(release, "desktop-update.json");
   assert.ok(asset);
   const { data } = await publicJSON(fetchImpl, releaseRoot + windowsTag(version) + "/desktop-update.json",
@@ -161,6 +162,16 @@ async function approvedWindows(api, fetchImpl, version) {
   assert.equal(data.version, version);
   assert.ok(Number.isFinite(Date.parse(data.publishedAt)));
   return data;
+}
+
+async function macBuildSource(api, version) {
+  const tag = await api.request("/git/ref/tags/" + windowsTag(version));
+  assert.equal(tag.object?.type, "commit", "Windows release tag must point directly to its source commit");
+  const source = tag.object.sha;
+  assert.match(source, commitPattern, "Windows release tag returned an invalid source commit");
+  // Accept the exact pre-cutover Windows source if it was published during the migration.
+  if (source === "89308614a179bd8891df87bac353686d6c46275f") return "8d4225c8a50296392f45b03b157cceaeccb3c039";
+  return source;
 }
 
 export async function planMacRelease({ token, fetchImpl = fetch }) {
@@ -173,7 +184,8 @@ export async function planMacRelease({ token, fetchImpl = fetch }) {
   assert.ok(windows.has(site), "Active Windows release was not found in published GitHub releases");
   const version = [...windows].sort((left, right) => number(left) - number(right))[0];
   const release = mac.get(version);
-  return { version, mode: release && !release.draft ? "repair" : "build" };
+  if (release && !release.draft) return { version, mode: "repair" };
+  return { version, mode: "build", source: await macBuildSource(api, version) };
 }
 
 async function signFiles(directory, version, privateKeyBase64, pinnedPublicKey, approval) {
@@ -243,7 +255,6 @@ export async function publishMacRelease({
   fetchImpl = fetch, pause = wait
 }) {
   number(version);
-  assert.match(source, /^[a-f0-9]{40}$/);
   assert.ok(["build", "repair"].includes(mode));
   const api = githubClient(token, fetchImpl);
   const approval = await approvedWindows(api, fetchImpl, version);
@@ -260,6 +271,7 @@ export async function publishMacRelease({
     return;
   }
   assert.equal(mode, "build", "Expected Mac release still needs a build");
+  assert.equal(source, await macBuildSource(api, version), "Mac artifact source must match the approved Windows release");
   const { manifest, files } = await signFiles(directory, version, privateKeyBase64, pinnedPublicKey, approval);
   const manifestData = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
   const manifestFile = path.join(directory, manifestName);
@@ -288,6 +300,7 @@ export async function publishMacRelease({
     assert.ok(assetMatches({ assets: [asset] }, file.name, file.size, file.sha256));
   }
   await approvedWindows(api, fetchImpl, version);
+  assert.equal(source, await macBuildSource(api, version), "Windows release source changed while staging the Mac release");
   release = await api.request("/releases/" + release.id, {
     method: "PATCH", body: { draft: false, prerelease: true, make_latest: "false" }
   });
@@ -309,8 +322,10 @@ async function main() {
   const token = process.env.GH_TOKEN;
   if (mode === "plan") {
     const plan = await planMacRelease({ token });
-    if (plan) appendFileSync(process.env.GITHUB_OUTPUT, "version=" + plan.version + "\nmode=" + plan.mode + "\n");
-    else console.log("Mac channel is current for the approved site version");
+    if (plan) {
+      const outputs = Object.entries(plan).map(([key, value]) => key + "=" + value);
+      appendFileSync(process.env.GITHUB_OUTPUT, outputs.join("\n") + "\n");
+    } else console.log("Mac channel is current for the approved site version");
   } else if (mode === "publish") {
     await publishMacRelease({ token, version: process.env.MAC_RELEASE_VERSION, mode: process.env.MAC_RELEASE_MODE,
       source: process.env.MAC_DESKTOP_SOURCE, directory: process.env.MAC_ARTIFACT_DIR,

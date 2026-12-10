@@ -12,7 +12,6 @@ on:
     branches: [main]
     paths:
       - .github/workflows/build-site-mac-release.yml
-      - .github/mac-desktop-source
       - .github/scripts/mac-site-release.mjs
       - .github/scripts/mac-site-release.test.mjs
 
@@ -44,9 +43,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          source=$(cat .github/mac-desktop-source)
-          [[ "$source" =~ ^[a-f0-9]{40}$ ]]
-          printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"
           node --test .github/scripts/mac-site-release.test.mjs
           node .github/scripts/mac-site-release.mjs plan
 
@@ -57,6 +53,7 @@ jobs:
     timeout-minutes: 25
     env:
       MAC_RELEASE_VERSION: ${{ needs.check.outputs.version }}
+      MAC_DESKTOP_SOURCE: ${{ needs.check.outputs.source }}
     defaults:
       run:
         working-directory: apps/desktop
@@ -70,6 +67,7 @@ jobs:
           node-version: '24'
       - name: Install and test desktop sources
         run: |
+          test "$(git rev-parse HEAD)" = "$MAC_DESKTOP_SOURCE"
           npm install --global pnpm@10
           pnpm install --frozen-lockfile --ignore-scripts
           node node_modules/electron/install.js

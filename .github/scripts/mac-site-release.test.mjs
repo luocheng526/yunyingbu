@@ -13,6 +13,7 @@ const current = "0.3.1758";
 const next = "0.3.1759";
 const nextAfter = "0.3.1761";
 const source = "a".repeat(40);
+const updatedSource = "b".repeat(40);
 const image = version => "ZhenxuanFuture-" + version + "-mac-universal.dmg";
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const encode = object => Buffer.from(JSON.stringify(object));
@@ -38,6 +39,7 @@ function simulate({ active = nextAfter, windows = [current, next, nextAfter], ex
       digest: "sha256:" + digest(encode(windowsData(version))) }]
   }]));
   for (const release of existing) versionReleases.set(release.tag_name, release);
+  const windowsSources = new Map(windows.map(version => [version, version === nextAfter ? updatedSource : source]));
   const bytesByName = new Map();
   const releases = () => [...versionReleases.values()];
   const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
@@ -86,6 +88,10 @@ function simulate({ active = nextAfter, windows = [current, next, nextAfter], ex
       const found = versionReleases.get(endpoint.split("/").at(-1));
       return found ? response(found) : response({}, 404);
     }
+    if (endpoint.startsWith("/git/ref/tags/desktop-v")) {
+      const commit = windowsSources.get(endpoint.split("desktop-v").at(-1));
+      return commit ? response({ object: { type: "commit", sha: commit } }) : response({}, 404);
+    }
     if (endpoint === "/releases" && method === "GET") return response(releases());
     if (endpoint === "/releases" && method === "POST") {
       assert.equal(body.draft, true);
@@ -114,7 +120,8 @@ function simulate({ active = nextAfter, windows = [current, next, nextAfter], ex
     }
     throw new Error(method + " " + url);
   };
-  return { fetchImpl, posted, controls, bytesByName, versionReleases, channelVersion: () => JSON.parse(channel).version };
+  return { fetchImpl, posted, controls, bytesByName, versionReleases, windowsSources,
+    channelVersion: () => JSON.parse(channel).version };
 }
 
 function options(simulation, overrides = {}) {
@@ -127,7 +134,7 @@ test("selects the oldest pending approved version and skips draft or future Wind
   sim.versionReleases.set("desktop-v0.3.1760", {
     tag_name: "desktop-v0.3.1760", draft: true, assets: [{ name: "desktop-update.json", state: "uploaded" }]
   });
-  assert.deepEqual(await planMacRelease(options(sim)), { version: next, mode: "build" });
+  assert.deepEqual(await planMacRelease(options(sim)), { version: next, mode: "build", source });
 });
 
 test("returns no build when the Mac channel matches the approved site", async () => {
@@ -157,7 +164,7 @@ test("signs only the checked installer, stages all assets, then publishes and ad
   const result = JSON.parse(sim.bytesByName.get("desktop-update-mac.json")).platforms["darwin-universal"];
   assert.ok(verify(null, dmg, createPublicKey(pair.privateKey), Buffer.from(result.edSignature, "base64")));
   assert.equal(sim.channelVersion(), next);
-  assert.deepEqual(await planMacRelease(options(sim)), { version: nextAfter, mode: "build" });
+  assert.deepEqual(await planMacRelease(options(sim)), { version: nextAfter, mode: "build", source: updatedSource });
   await publishMacRelease(options(sim, { mode: "repair" }));
   assert.deepEqual(sim.controls, ["delete draft asset", "publish", "channel"]);
 });
@@ -179,5 +186,13 @@ test("repairs the channel after the Mac assets were already published, without c
 test("rejects any Mac publication ahead of the active site", async () => {
   const sim = simulate({ active: current });
   await assert.rejects(() => publishMacRelease(options(sim)), /Site has not published that version/);
+  assert.deepEqual(sim.controls, []);
+});
+
+test("rejects a Mac build after the Windows release tag moves to a different source", async () => {
+  const sim = simulate();
+  const plan = await planMacRelease(options(sim));
+  sim.windowsSources.set(next, updatedSource);
+  await assert.rejects(() => publishMacRelease(options(sim, plan)), /source must match the approved Windows release/);
   assert.deepEqual(sim.controls, []);
 });
