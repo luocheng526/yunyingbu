@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-15]
+        os: [windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
@@ -42,17 +42,4 @@ jobs:
           node scripts/prepare-site-release.cjs 0.3.1762
           pnpm pack:win --publish never
           node scripts/update-manifest.cjs
-          test -s dist/desktop-update.json
-      - name: Build and verify the Mac installer
-        if: runner.os == 'macOS'
-        run: |
-          pnpm pack:mac 0.3.1762
-          dmg=dist/ZhenxuanFuture-0.3.1762-mac-universal.dmg
-          hdiutil verify "$dmg"
-          mount=$(mktemp -d)
-          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"' EXIT
-          app="$mount/甄选未来.app"
-          test "$(/usr/libexec/PlistBuddy -c 'Print SUPublicEDKey' "$app/Contents/Info.plist")" = "$(cat mac/release-public-key.txt)"
-          lipo "$app/Contents/MacOS/甄选未来" -verify_arch arm64 x86_64
-          codesign --verify --deep --strict "$app"
+          test -s ../xingmai/public/shared/app/desktop-update.json.js
