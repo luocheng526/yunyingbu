@@ -1,7 +1,14 @@
-.wc.wc-plan-page { max-width: 1600px; }
-.wc.wc-plan-page .wc-work-stack > :is(.wc-overview-intro, .wc-navigation-row), .wc.wc-plan-page .wc-foot { width: 100%; max-width: 1480px; margin-inline: auto; }
+.wc.wc-plan-page { --wp-content-max: 1480px; max-width: 1600px; }
+.wc.wc-plan-page .wc-work-stack > :is(.wc-overview-intro, .wc-navigation-row), .wc.wc-plan-page .wc-foot { width: 100%; max-width: var(--wp-content-max); margin-inline: auto; }
 .wc.wc-plan-page .wc-overview-intro { min-height: 76px; padding-block: 8px; }
 .wc.wc-plan-page .wc-overview-intro h1 { font-size: 28px; }
+@media (min-width: 1600px) {
+  html.xm-native .wc.wc-plan-page {
+    --wp-content-max: none;
+    max-width: none;
+    padding-inline: 0;
+  }
+}
 @media (min-width: 900px) {
   .xm-workspace > .xm-pane.is-active:has(> .wc-plan-page) { block-size: 100%; }
   .wc.wc-plan-page { min-block-size: 100%; }
@@ -21,7 +28,8 @@
   --wp-blue: var(--xm-primary, #1163dc);
   --wp-soft-panel: color-mix(in srgb, var(--wp-soft) 50%, var(--wp-bg));
   --wp-calendar-hover: color-mix(in srgb, var(--wp-line) 32%, var(--wp-bg));
-  width: min(100%, 1480px);
+  width: 100%;
+  max-width: var(--wp-content-max, 1480px);
   margin-inline: auto;
   container-type: inline-size;
   color: var(--wp-text);

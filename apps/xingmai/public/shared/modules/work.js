@@ -3414,7 +3414,7 @@
  const centerScriptVersion = 'work-navigation-cleanup';
  const planAssetsVersion = 'work-plan-calendar';
  function loadPlanner() {
-  const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;
+  const cssPath = '/shared/modules/work-plans.css?v=work-plan-full-width';
   let css = document.getElementById('work-plans-css');
   if (!css) {
    css = document.createElement('link');
