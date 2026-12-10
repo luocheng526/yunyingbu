@@ -110,9 +110,9 @@ if ($live.version -cne $Version -or $live.platforms.'darwin-universal'.edSignatu
   throw 'Public Mac release manifest verification failed'
 }
 
-$blob = (git hash-object -w -- $manifestFile).Trim()
+$blob = (git hash-object -w --no-filters -- $manifestFile).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Could not stage the Mac channel manifest' }
-$tree = ("100644 blob $blob" + [char]9 + 'desktop-update-mac.json') | git mktree
+$tree = node -e "const {execFileSync}=require('node:child_process'); const input=Buffer.from('100644 blob '+process.argv[1]+'\x09desktop-update-mac.json\x00'); process.stdout.write(execFileSync('git',['mktree','-z'],{input}).toString().trim())" $blob
 if ($LASTEXITCODE -ne 0) { throw 'Could not stage the Mac channel tree' }
 if ($parent) {
   $commit = git commit-tree $tree -p $parent -m "Publish Sparkle Mac version $Version"
@@ -124,7 +124,14 @@ git push origin ("${commit}:refs/heads/$branch")
 if ($LASTEXITCODE -ne 0) { throw 'Could not publish the Mac update pointer' }
 
 $raw = "https://raw.githubusercontent.com/$project/$branch/desktop-update-mac.json"
-$channel = Invoke-RestMethod ("${raw}?rev=$commit") -TimeoutSec 20
+$channel = $null
+for ($i = 0; $i -lt 12; $i++) {
+  try {
+    $channel = Invoke-RestMethod ("${raw}?rev=$commit&attempt=$i") -TimeoutSec 20
+    if ($channel.version -ceq $Version -and $channel.platforms.'darwin-universal'.sha256 -ceq $manifest.platforms.'darwin-universal'.sha256) { break }
+  } catch { if ($i -eq 11) { throw } }
+  Start-Sleep -Seconds 4
+}
 if ($channel.version -cne $Version -or $channel.platforms.'darwin-universal'.sha256 -cne $manifest.platforms.'darwin-universal'.sha256) {
   throw 'Mac update pointer is awaiting CDN refresh'
 }
