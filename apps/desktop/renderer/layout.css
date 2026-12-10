@@ -1,12 +1,5 @@
 /* Native-only containment and responsive layout. Wide data stays reachable. */
 html.xm-native {
-  /* The web home module uses :has(#xm-hm) to force a full-screen shell,
-     including when its pane is cached behind another page. Keep the native dock clear. */
-  &:has(#xm-content) .xm-shell {
-    height: calc(100dvh - 65px) !important;
-    max-height: calc(100dvh - 65px) !important;
-    min-height: 0 !important;
-  }
   & :is(.xm-main, .xm-workspace, .xm-pane, .xm-content) { min-width: 0 !important; box-sizing: border-box; }
   & .xm-workspace { overflow: hidden !important; }
   & :is(#xm-content, .xm-pane) { max-width: 100% !important; min-height: 0 !important; overflow: auto !important; }

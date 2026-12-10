@@ -1,9 +1,9 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
-const { FEED_URL, newerVersion, releaseAssetUrl, validateManifest, allowedDownloadRedirect } = require('./update-policy.cjs');
+const { createHash, randomUUID } = require('node:crypto');
+const { FEED_URL, newerVersion, releaseAssetUrl, macManifestUrl, validateManifest, allowedDownloadRedirect } = require('./update-policy.cjs');
 const { assembleUpdate } = require('./differential-update.cjs');
-const { downloadFull, InvalidTransfer, TransferInterrupted } = require('./update-transfer.cjs');
+const { downloadFull, InvalidTransfer, TransferInterrupted, UnexpectedAssetResponse } = require('./update-transfer.cjs');
 
 async function limitedText(response, maxBytes) {
   const chunks = []; let bytes = 0;
@@ -14,33 +14,39 @@ async function limitedText(response, maxBytes) {
   }
   return Buffer.concat(chunks).toString('utf8');
 }
-async function verifyFile(filename, update) {
+async function verifyFile(filename, update, mac = false) {
   const handle = await fs.open(filename, 'r');
+  const magic = mac ? '504b0304' : '4d5a';
   try {
     if ((await handle.stat()).size !== update.size) throw new InvalidTransfer('更新包大小校验失败，请重新下载');
     const hash = createHash('sha256'); let first = true;
     for await (const chunk of handle.createReadStream({autoClose:false})) {
-      if (first && chunk.subarray(0,2).toString() !== 'MZ') throw new InvalidTransfer('更新包格式无效');
+      if (first && chunk.toString('hex', 0, magic.length / 2) !== magic) throw new InvalidTransfer('更新包格式无效');
       first = false; hash.update(chunk);
     }
     if (hash.digest('hex') !== update.sha256) throw new InvalidTransfer('更新包校验失败，请重新下载');
   } finally { await handle.close(); }
 }
 
-function createAssetFetcher(fetch) {
+function createAssetFetcher(fetch, fresh = false) {
   const resolved = new Map();
   return async (initialUrl, options) => {
-    let cached = resolved.get(initialUrl);
-    let url = cached || initialUrl;
+    if (!allowedDownloadRedirect(initialUrl)) throw new InvalidTransfer('更新包跳转来源不正确');
+    const source = new URL(initialUrl);
+    if (fresh) source.searchParams.set('zx_retry', randomUUID());
+    let url = resolved.get(initialUrl) || source.href;
+    let refreshed = false;
     for (let hops = 0; hops <= 5; hops++) {
       if (!allowedDownloadRedirect(url)) throw new InvalidTransfer('更新包跳转来源不正确');
-      const response = await fetch(url, { ...options, credentials:'omit', redirect:'manual' });
-      if (cached === url && url !== initialUrl && [401, 403, 404, 410].includes(response.status)) {
+      const headers = fresh ? { 'Cache-Control':'no-cache', 'Accept-Encoding':'identity', ...options.headers } : options.headers;
+      const response = await fetch(url, { ...options, headers, credentials:'omit', redirect:'manual' });
+      if (!refreshed && url !== source.href && [401, 403, 404, 410].includes(response.status)) {
         // Download URLs issued by the release CDN have a limited lifetime.
         resolved.delete(initialUrl);
-        cached = undefined;
+        refreshed = true;
         await response.body?.cancel();
-        url = initialUrl;
+        if (fresh) source.searchParams.set('zx_retry', randomUUID());
+        url = source.href;
         continue;
       }
       if (![301,302,303,307,308].includes(response.status)) {
@@ -66,9 +72,11 @@ async function partialSize(filename) {
 }
 
 class UpdateService {
-  constructor({ currentVersion, supported, installer = false, baseFile, cacheDir, fetch, onState = () => {}, onError = () => {} }) {
+  constructor({ currentVersion, supported, installer = false, mac = false, baseFile, cacheDir, fetch, fetchFallback, onState = () => {}, onError = () => {} }) {
     this.cacheDir = cacheDir; this.fetch = fetch; this.onState = onState; this.onError = onError;
+    this.fetchFallback = fetchFallback;
     this.installer = installer;
+    this.mac = mac;
     this.baseFile = baseFile;
     this.state = { status: supported ? 'idle' : 'unsupported', currentVersion, supported, update: null, progress: 0, message: '', checkedAt: null };
     this.pending = null; this.file = null; this.controller = null; this.lastCheck = 0;
@@ -98,7 +106,16 @@ class UpdateService {
       const manifest = JSON.parse(await limitedText(response, 65536));
       const release = validateManifest(manifest);
       const available = newerVersion(release.version, this.state.currentVersion);
-      const update = available && this.installer ? validateManifest(manifest, { installer: true }) : release;
+      let update = available && this.installer ? validateManifest(manifest, { installer: true }) : release;
+      if (available && this.mac) {
+        const asset = await createAssetFetcher(this.fetch)(macManifestUrl(release.version), { signal: AbortSignal.timeout(12000) });
+        if (!asset.ok) {
+          await asset.body?.cancel();
+          throw new Error('更新服务正在准备 Mac 版，请稍后再试');
+        }
+        update = validateManifest(JSON.parse(await limitedText(asset, 65536)), { mac: true });
+        if (update.version !== release.version) throw new Error('更新版本号不匹配');
+      }
       if (this.state.status === 'installing') return this.snapshot();
       const tag = response.headers.get('etag');
       const previous = this.state.update;
@@ -120,7 +137,7 @@ class UpdateService {
       if (available) {
         const cached = this.cachedPath(update);
         try {
-          await verifyFile(cached, update);
+          await verifyFile(cached, update, this.mac);
           this.file = cached;
           this.feedTag = tag;
           return this.emit({status:'ready',update,checkedAt:Date.now(),message:'',progress:100});
@@ -144,7 +161,7 @@ class UpdateService {
     return this.pending;
   }
   cachedPath(update) {
-    return path.join(this.cacheDir, 'ready-' + update.sha256 + '.exe');
+    return path.join(this.cacheDir, 'ready-' + update.sha256 + (this.mac ? '.zip' : '.exe'));
   }
   async downloadNow() {
     const update = this.state.update;
@@ -155,7 +172,7 @@ class UpdateService {
     const delta = path.join(this.cacheDir, 'package-' + update.sha256 + '-delta-' + this.state.currentVersion + '.partial');
     let partial = full;
     const remove = filename => fs.rm(filename, {force:true}).catch(() => {});
-    this.emit({status:'downloading',phase:'download',message:'',retrying:false});
+    this.emit({status:'downloading',phase:'download',message:'',retrying:false,recovering:false});
     let lastEmit = 0;
     const progress = bytes => {
       const percent = Math.min(99, Math.floor(bytes / update.size * 100));
@@ -165,6 +182,13 @@ class UpdateService {
       }
     };
     const onRetry = () => { if (!this.state.retrying) this.emit({retrying:true}); };
+    const prepareFull = async fetchAsset => {
+      await remove(delta);
+      partial = full;
+      this.emit({downloadMode:'full',retrying:false});
+      await downloadFull({fetchAsset,update,destination:full,signal,onProgress:progress,onRetry});
+      await verifyFile(full, update, this.mac);
+    };
     try {
       await fs.mkdir(this.cacheDir,{recursive:true});
       // Keep only the current release's files. Installed packages and updater
@@ -174,51 +198,63 @@ class UpdateService {
         .filter(name => name !== path.basename(delta) && name !== path.basename(full))
         .map(name => remove(path.join(this.cacheDir, name))));
       signal.throwIfAborted();
-      let verified = false;
-      if (this.baseFile && update.blockMap && !(await partialSize(full))) {
-        partial = delta;
-        this.emit({downloadMode:'differential'});
-        try {
-          const assembled = await assembleUpdate({
-            baseFile:this.baseFile, baseUrl:releaseAssetUrl(this.state.currentVersion,this.installer),
-            update, destination:partial, fetchAsset, signal, onProgress:progress, onRetry,
-          });
-          if (assembled) {
-            await verifyFile(partial,update);
-            verified = true;
+      try {
+        let verified = false;
+        if (this.baseFile && update.blockMap && !(await partialSize(full))) {
+          partial = delta;
+          this.emit({downloadMode:'differential'});
+          try {
+            const assembled = await assembleUpdate({
+              baseFile:this.baseFile, baseUrl:releaseAssetUrl(this.state.currentVersion, this.installer, this.mac),
+              update, destination:partial, fetchAsset, signal, onProgress:progress, onRetry,
+            });
+            if (assembled) {
+              await verifyFile(partial, update, this.mac);
+              verified = true;
+            }
+          } catch (error) {
+            signal.throwIfAborted();
+            if (error instanceof TransferInterrupted || error instanceof UnexpectedAssetResponse) throw error;
+            if (error.code !== 'ENOENT') this.onError(error);
           }
-        } catch (error) {
-          signal.throwIfAborted();
-          if (error instanceof TransferInterrupted) throw error;
-          if (error.code !== 'ENOENT') this.onError(error);
         }
-      }
-      if (!verified) {
-        await remove(delta);
-        partial = full;
-        this.emit({downloadMode:'full',retrying:false});
-        await downloadFull({fetchAsset,update,destination:partial,signal,onProgress:progress,onRetry});
-        await verifyFile(partial,update);
+        if (!verified) await prepareFull(fetchAsset);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!this.fetchFallback || !(error instanceof InvalidTransfer || error instanceof TransferInterrupted)) throw error;
+        this.onError(error);
+        if (error instanceof InvalidTransfer && !(error instanceof UnexpectedAssetResponse)) await remove(full);
+        this.emit({recovering:true});
+        const hadPartial = (await partialSize(full)) > 0;
+        try {
+          await prepareFull(createAssetFetcher(this.fetchFallback, true));
+        } catch (fallbackError) {
+          signal.throwIfAborted();
+          if (!hadPartial || !(fallbackError instanceof InvalidTransfer) || fallbackError instanceof UnexpectedAssetResponse) throw fallbackError;
+          await remove(full);
+          await prepareFull(createAssetFetcher(this.fetchFallback, true));
+        }
       }
       signal.throwIfAborted();
       const readyFile = this.cachedPath(update);
       await fs.rename(partial,readyFile);
       this.file = readyFile;
       await remove(partial === full ? delta : full);
-      return this.emit({status:'ready',progress:100,message:'',resumable:false,retrying:false});
+      return this.emit({status:'ready',progress:100,message:'',resumable:false,retrying:false,recovering:false});
     } catch (error) {
       this.file = null;
       if (signal.reason === 'cancelled') {
         await Promise.all([remove(full), remove(delta)]);
-        return this.emit({status:'available',progress:0,message:'已取消下载',resumable:false,retrying:false});
+        return this.emit({status:'available',progress:0,message:'已取消下载',resumable:false,retrying:false,recovering:false});
       }
       if (!signal.aborted) this.onError(error);
-      const canResume = signal.aborted || error instanceof TransferInterrupted;
+      const canResume = signal.aborted || error instanceof TransferInterrupted ||
+        (this.state.recovering && error instanceof UnexpectedAssetResponse);
       const saved = canResume ? await partialSize(partial).catch(() => 0) : 0;
       if (!saved) await remove(partial);
       const resumable = saved > 0;
       return this.emit({status:'error',phase:'download',progress:resumable ? Math.min(99, Math.floor(saved/update.size*100)) : 0,
-        resumable,retrying:false,message:resumable ? '连接中断，已保留下载进度。网络恢复后可继续下载。' :
+        resumable,retrying:false,recovering:false,message:resumable ? '连接中断，已保留下载进度。网络恢复后可继续下载。' :
           (/^更新/.test(error.message) ? error.message : '下载未完成，请检查网络后重试')});
     }
   }
@@ -227,7 +263,7 @@ class UpdateService {
   async verifiedPackage() {
     const file = this.file, update = this.state.update;
     if (this.state.status !== 'ready' || !file) throw new Error('请先下载更新');
-    await verifyFile(file,update);
+    await verifyFile(file, update, this.mac);
     if (this.state.status !== 'ready' || this.file !== file || this.state.update !== update) {
       throw new Error('更新版本已变化，请稍后重试');
     }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, screen } = require('electron');
+const { app, autoUpdater, BrowserWindow, screen } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -6,17 +6,19 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const windows = process.platform === 'win32';
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'zx-desktop-reminders-'));
 app.setPath('userData', scratch);
 app.on('browser-window-created', (_event, window) => {
   window.setOpacity(0);
   window.setIgnoreMouseEvents(true);
 });
-const task = { id: 'event:smoke', title: '新的工作任务', taskId: 'sample', url: '/work?tab=taskMine&task=sample' };
+const task = { id: 'event:smoke', title: '新的工作任务', taskId: 'sample', priority: '紧急', url: '/work?tab=taskMine&task=sample' };
 const daily = { id: 'reminder:smoke', title: '请提交日报', workDate: '2026-12-05', url: '/work?tab=reports' };
-const unread = windows ? [task, daily] : [];
+const unread = [task, daily];
 const acknowledged = new Set();
+const mac = process.platform === 'darwin';
+const fallbackNavigation = process.argv.includes('--full-navigation');
+let workspaceRequests = 0;
 let enabled = false;
 let update;
 let updateState = {status:'idle',currentVersion:'0.2.10',supported:true};
@@ -24,40 +26,47 @@ let publishedRelease;
 let downloads = 0;
 let replacementCount = 0;
 
-if (windows) mockWindowsUpdater();
+const api = require.resolve('../update-service.cjs');
+require(api);
+require.cache[api].exports.UpdateService = class {
+  constructor({onState, cacheDir}) {
+    this.cacheDir = cacheDir;
+    update = patch => {
+      updateState = { ...updateState, ...patch };
+      onState(updateState);
+    };
+  }
+  check() {
+    if (publishedRelease && !updateState.update) update({status:'available',update:publishedRelease});
+    return this.snapshot();
+  }
+  async download() { downloads++; return this.emit({status:'downloading'}); }
+  snapshot() { return updateState; }
+  get state() { return this.snapshot(); }
+  emit(state) { update(state); return this.snapshot(); }
+  async verifiedPackage() {
+    fs.mkdirSync(this.cacheDir, {recursive: true});
+    return { file: path.join(this.cacheDir, mac ? 'verified.zip' : 'verified.exe'), update: updateState.update };
+  }
+  cancel() {}
+  pause() {}
+};
+const replacement = require.resolve('../portable-update.cjs');
+require(replacement);
+require.cache[replacement].exports.startReplacement = async args => {
+  assert.equal(path.basename(args.staged), 'verified.exe');
+  assert.equal(args.update.version, '0.2.11');
+  replacementCount++;
+  return {cancel() {}};
+};
 
-function mockWindowsUpdater() {
-  const api = require.resolve('../update-service.cjs');
-  require(api);
-  require.cache[api].exports.UpdateService = class {
-    constructor({onState, cacheDir}) {
-      this.cacheDir = cacheDir;
-      update = patch => {
-        updateState = { ...updateState, ...patch };
-        onState(updateState);
-      };
-    }
-    check() {
-      if (publishedRelease && !updateState.update) update({status:'available',update:publishedRelease});
-      return this.snapshot();
-    }
-    async download() { downloads++; return this.emit({status:'downloading'}); }
-    snapshot() { return updateState; }
-    get state() { return this.snapshot(); }
-    emit(state) { update(state); return this.snapshot(); }
-    async verifiedPackage() { return { file: path.join(this.cacheDir, 'verified.exe'), update: updateState.update }; }
-    cancel() {}
-    pause() {}
-  };
-  const replacement = require.resolve('../portable-update.cjs');
-  require(replacement);
-  require.cache[replacement].exports.startReplacement = async args => {
-    assert.equal(path.basename(args.staged), 'verified.exe');
-    assert.equal(args.update.version, '0.2.11');
-    replacementCount++;
-    return {cancel() {}};
-  };
-}
+const macUpdate = require.resolve('../mac-update.cjs');
+require(macUpdate);
+require.cache[macUpdate].exports.prepareMacUpdate = async args => {
+  assert.equal(path.basename(args.file), 'verified.zip');
+  assert.equal(args.update.version, '0.2.11');
+  replacementCount++;
+};
 
 const manifest = path.join(scratch, 'desktop-update.json.js');
 const writeManifest = (file, version) => fs.writeFileSync(file, JSON.stringify({ schema: 1, version }));
@@ -97,7 +106,14 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   res.setHeader('Set-Cookie','mk_sid=desktop-smoke; Path=/; HttpOnly; SameSite=Lax');
-  res.end('<!doctype html><meta charset="utf-8"><title>Desktop smoke</title><div id="xm-content"></div>');
+  workspaceRequests++;
+  const bridge = fallbackNavigation ? '' : `<script>
+    window.__xmOpenWorkFromDesktop = url => {
+      history.pushState({}, '', url);
+      return true;
+    };
+  </script>`;
+  res.end('<!doctype html><meta charset="utf-8"><title>Desktop smoke</title><div id="xm-content"></div>' + bridge);
 });
 
 async function waitFor(check, explanation) {
@@ -119,34 +135,33 @@ server.listen(0, '127.0.0.1', async () => {
     process.env.XM_DESKTOP_PREVIEW = 'http://127.0.0.1:' + server.address().port;
     require('../main.cjs');
     await app.whenReady();
-    const main = await waitFor(() => BrowserWindow.getAllWindows().find(w =>
-      w.webContents.getURL() === process.env.XM_DESKTOP_PREVIEW + '/home' && w.isVisible()), 'signed-in window');
-    if (!windows) {
-      await waitFor(() => enabled, 'desktop reminders enabled');
-      main.close();
-      assert.equal(main.isVisible(), false);
-      unread.push(task, daily);
-    }
     const popup = await waitFor(() => BrowserWindow.getAllWindows().find(w => w.getTitle() === '甄选未来提醒' && w.isVisible()), 'native popup');
+    const main = await waitFor(() => BrowserWindow.getAllWindows().find(window =>
+      window.webContents.getURL() === process.env.XM_DESKTOP_PREVIEW + '/home'), 'desktop workspace');
     const title = () => popup.webContents.executeJavaScript("document.querySelector('h1').textContent");
-    await waitFor(async () => await title() === task.title &&
-      await popup.webContents.executeJavaScript("!document.querySelector('[data-action=confirm]').disabled"), 'task reminder rendered');
+    await waitFor(async () => await title() === task.title, 'task reminder rendered');
+    await waitFor(() => popup.webContents.executeJavaScript(`document.body.dataset.kind === 'task' &&
+      document.querySelector('.notice-brand img').naturalWidth > 0`), 'task popup shows the company logo');
+    assert.deepEqual(await popup.webContents.executeJavaScript(`[
+      document.body.dataset.priority,
+      document.querySelector('#priority').textContent,
+      getComputedStyle(document.querySelector('main')).borderTopColor,
+    ]`), ['紧急', '紧急', 'rgb(198, 92, 112)']);
+    const motion = await popup.webContents.executeJavaScript(`({
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      name: getComputedStyle(document.querySelector('.heading')).animationName,
+      scrollbarFree: document.documentElement.clientWidth === innerWidth &&
+        document.documentElement.clientHeight === innerHeight,
+    })`);
+    assert.equal(motion.name, motion.reduced ? 'none' : 'notice-enter');
+    assert.equal(motion.scrollbarFree, true);
     assert.equal(popup.isAlwaysOnTop(), true);
     const area = screen.getPrimaryDisplay().workArea;
     const bounds = popup.getBounds();
     assert.equal(bounds.x + bounds.width, area.x + area.width - 16);
     assert.equal(bounds.y + bounds.height, area.y + area.height - 16);
-    if (!windows) {
-      assert.equal(popup.isVisibleOnAllWorkspaces(), true);
-      assert.equal(main.isVisible(), false);
-      await verifyWorkActions(main, popup, title);
-      console.log('Mac smoke passed: closing the main window keeps task and daily reminders active.');
-      server.close();
-      app.quit();
-      return;
-    }
     main.close();
-    assert.equal(main.isVisible(), false);
+    await waitFor(() => !main.isVisible(), 'workspace closes to background');
     await waitFor(() => releaseConnected, 'release stream connected');
     assert.equal(downloads, 0);
     publishedRelease = {version:'0.2.11',notes:['版本说明']};
@@ -158,7 +173,7 @@ server.listen(0, '127.0.0.1', async () => {
       w !== main && w !== popup && w.isVisible()), 'separate update alert');
     const releaseTitle = () => releasePopup.webContents.executeJavaScript("document.querySelector('h1').textContent");
     await waitFor(async () => await releaseTitle() === '发现新版', 'immediate publication alert');
-    assert.ok(Date.now() - publishedAt < 5000, 'Windows shows the push without waiting for a polling interval');
+    assert.ok(Date.now() - publishedAt < 5000, 'Release alert arrives before a polling interval');
     assert.equal(downloads,1);
     assert.equal(updateState.status,'downloading');
     const alertBounds = releasePopup.getBounds();
@@ -167,9 +182,19 @@ server.listen(0, '127.0.0.1', async () => {
     assert.equal(acknowledged.size, 0);
     assert.equal(await title(), task.title);
     assert.equal(enabled, true);
-    await verifyWorkActions(main, popup, title);
+    await popup.webContents.executeJavaScript("document.querySelector('[data-action=confirm]').click()");
+    await waitFor(async () => await title() === daily.title &&
+      await popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'second queued notification');
+    assert.equal(await popup.webContents.executeJavaScript("document.body.dataset.kind"), 'daily');
+    const requestsBeforeOpening = workspaceRequests;
+    await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
+    await waitFor(() => main.webContents.getURL().includes('/work?tab=reports'), 'report deep link');
+    assert.equal(workspaceRequests - requestsBeforeOpening, fallbackNavigation ? 1 : 0);
+    await waitFor(() => acknowledged.size === 2, 'server acknowledgment');
+    assert.equal(popup.isVisible(),false);
     update({ status:'ready', progress:100 });
     await waitFor(async () => releasePopup.isVisible() && (await releaseTitle()) === '新版已就绪', 'verified desktop update notification');
+    await waitFor(() => releasePopup.webContents.executeJavaScript("document.querySelector('.notice-brand img').naturalWidth > 0"), 'update popup shows the company logo');
     assert.equal(releasePopup.isAlwaysOnTop(), true);
     assert.equal(releasePopup.getBounds().height,116);
     assert.equal(await releasePopup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.11');
@@ -179,23 +204,57 @@ server.listen(0, '127.0.0.1', async () => {
     const versionUI = () => versionWindow.webContents.executeJavaScript(`({
       title:document.querySelector('h1').textContent, version:document.querySelector('#next-version').textContent,
       status:document.querySelector('#status').textContent, notes:document.querySelector('#notes').textContent,
-      button:document.querySelector('#primary').textContent, fits:document.body.scrollHeight <= innerHeight
+      button:document.querySelector('#primary').textContent, fits:document.body.scrollHeight <= innerHeight,
+      chrome:!document.querySelector('#window-bar').hidden,
     })`);
     await waitFor(async () => (await versionUI()).title === '新版已就绪', 'version window reads ready state');
-    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.11',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true});
+    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.11',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true,chrome:true});
+    const activityUI = () => versionWindow.webContents.executeJavaScript(`({
+      visible: !document.querySelector('#update-sweep').hidden,
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      names: document.getAnimations().map(animation => animation.animationName).sort(),
+    })`);
+    const readyActivity = await activityUI();
+    assert.equal(readyActivity.visible, false);
+    assert.deepEqual(readyActivity.names, readyActivity.reduced ? [] : ['detail-light']);
     assert.equal(releasePopup.isVisible(),false);
     assert.deepEqual([...acknowledged], [task.id, daily.id]);
+    update({ status:'downloading', progress:64 });
+    await waitFor(() => versionWindow.webContents.executeJavaScript(`document.querySelector('#percent').textContent === '64%' &&
+      document.querySelector('#step-package').getAttribute('aria-current') === 'step'`), 'download progress uses the update state');
+    const downloadingActivity = await activityUI();
+    assert.equal(downloadingActivity.visible, true);
+    assert.deepEqual(downloadingActivity.names, downloadingActivity.reduced
+      ? [] : ['detail-light', 'step-spin', 'update-sweep']);
+    await versionWindow.webContents.executeJavaScript("document.querySelector('#notes-toggle').click()");
+    assert.equal(await versionWindow.webContents.executeJavaScript("document.querySelector('#notes-scroll').hidden"), false);
+    update({ status:'error', progress:64, resumable:true, message:'连接中断' });
+    await waitFor(async () => (await versionUI()).button === '继续下载', 'paused download can be resumed');
+    const pausedActivity = await activityUI();
+    assert.equal(pausedActivity.visible, false);
+    assert.deepEqual(pausedActivity.names, []);
+    update({ status:'ready', progress:100, resumable:false, message:'' });
+    await waitFor(async () => (await versionUI()).title === '新版已就绪', 'verified package returns to details');
     const quit = app.quit.bind(app);
+    const quitAndInstall = autoUpdater.quitAndInstall.bind(autoUpdater);
     let restart = 0;
     try {
-      app.quit = () => { restart++; };
+      if (mac) autoUpdater.quitAndInstall = () => { restart++; };
+      else app.quit = () => { restart++; };
       await versionWindow.webContents.executeJavaScript("document.querySelector('#primary').click()");
       await waitFor(() => restart === 1, 'one-click confirmed restart');
+      await waitFor(() => versionWindow.webContents.executeJavaScript(`document.querySelector('#step-install').getAttribute('aria-current') === 'step' &&
+        document.querySelector('#step-package').dataset.step === 'done'`), 'installation progress uses the update state');
+      const installingActivity = await activityUI();
+      assert.equal(installingActivity.visible, true);
+      assert.deepEqual(installingActivity.names, installingActivity.reduced
+        ? [] : ['detail-light', 'step-spin', 'update-sweep']);
       assert.equal(replacementCount, 1);
     } finally {
       app.quit = quit;
+      if (mac) autoUpdater.quitAndInstall = quitAndInstall;
     }
-    console.log('Windows smoke passed: task, daily, persistent popup, verified-update popup and the independent version window.');
+    console.log('Desktop smoke passed: task, daily, persistent popup, verified-update popup and the independent version window.');
     server.close();
     app.quit();
   } catch (error) {
@@ -204,13 +263,3 @@ server.listen(0, '127.0.0.1', async () => {
     app.exit(1);
   }
 });
-
-async function verifyWorkActions(main, popup, title) {
-  await popup.webContents.executeJavaScript("document.querySelector('[data-action=confirm]').click()");
-  await waitFor(async () => await title() === daily.title &&
-    await popup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'second queued notification');
-  await popup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
-  await waitFor(() => main.isVisible() && main.webContents.getURL().includes('/work?tab=reports'), 'report deep link');
-  await waitFor(() => acknowledged.size === 2, 'server acknowledgment');
-  assert.equal(popup.isVisible(), false);
-}

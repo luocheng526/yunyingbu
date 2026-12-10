@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 const arg = process.argv.find(value => value.startsWith('--xm-window='));
 const environment = arg ? JSON.parse(decodeURIComponent(arg.slice('--xm-window='.length))) : {};
 contextBridge.exposeInMainWorld('XmDesktop', Object.freeze({
@@ -19,6 +19,22 @@ contextBridge.exposeInMainWorld('XmDesktop', Object.freeze({
     },
   }),
 }));
-window.addEventListener('DOMContentLoaded', () => {
-  document.documentElement.classList.add('xm-native');
-});
+if (process.isMainFrame && location.origin === environment.origin) {
+  // Mask each new document before it can paint in an already visible window.
+  const mask = webFrame.insertCSS(':root { opacity: 0 !important; }', { cssOrigin: 'user' });
+  window.addEventListener('DOMContentLoaded', async () => {
+    document.documentElement.classList.add('xm-native');
+    try {
+      const page = document.getElementById('login-form') ? 'login' :
+        document.querySelector('.xm-shell') ? 'workspace' : null;
+      const { css, script } = await ipcRenderer.invoke('xm:desktop:prepare-layout', page);
+      webFrame.insertCSS(css);
+      await webFrame.executeJavaScript(script);
+    } catch (error) {
+      console.error('Could not apply desktop layout:', error);
+    } finally {
+      webFrame.removeInsertedCSS(mask);
+      ipcRenderer.send('xm:desktop:layout-ready');
+    }
+  }, { once: true });
+}

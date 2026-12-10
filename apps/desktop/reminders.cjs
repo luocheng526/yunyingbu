@@ -4,6 +4,8 @@ const path = require('node:path');
 const BASE = '/api/work/center';
 const POLL_MS = 15000;
 const SNOOZE_MS = 30 * 60000;
+const taskPriorityRanks = new Map([['紧急', 4], ['高', 3], ['普通', 2], ['低', 1]]);
+const priorityRank = item => taskPriorityRanks.get(item.priority) ?? taskPriorityRanks.get('普通');
 
 function cleanText(value, length) {
   return typeof value === 'string' ? value.trim().slice(0, length) : '';
@@ -21,9 +23,15 @@ function workNotice(raw, origin) {
     if (link.origin === origin && link.pathname === '/work' && !link.username && !link.password) url = link;
   } catch {}
   const daily = String(raw.reminderKind || raw.eventKind || '').startsWith('daily') || !!raw.workDate;
+  const category = daily ? '日报' : raw.taskId ? '任务' : '工作提醒';
+  // Older feeds include the priority as a structured field on new-task cards.
+  const previousPriority = Array.isArray(raw.card?.fields)
+    ? raw.card.fields.find(field => field?.label === '优先级')?.value : undefined;
+  const priority = raw.priority ?? previousPriority;
   return {
     key: 'work:' + id, id, title, url: url.href,
-    category: daily ? '日报' : raw.taskId ? '任务' : '工作提醒',
+    category,
+    priority: category === '任务' && taskPriorityRanks.has(priority) ? priority : undefined,
     text: cleanText(raw.card?.summary, 300) || cleanText(raw.text, 300),
     button: cleanText(raw.button, 16) || '查看详情',
   };
@@ -38,6 +46,8 @@ class Reminders {
     this.updateCurrent = null;
     this.pending = null;
     this.timer = null;
+    this.running = false;
+    this.failedPolls = 0;
     this.registered = false;
     this.hasDesktopFeed = true;
     this.dispositions = {};
@@ -48,12 +58,20 @@ class Reminders {
   }
 
   start() {
-    this.timer = setInterval(() => this.poll(), POLL_MS);
-    this.poll();
+    if (this.running) return;
+    this.running = true;
+    this.poll().then(() => this.scheduleNext());
+  }
+
+  scheduleNext() {
+    if (!this.running) return;
+    const delay = POLL_MS * 2 ** Math.min(this.failedPolls, 2) + Math.round(Math.random() * 4000);
+    this.timer = setTimeout(() => this.poll().then(() => this.scheduleNext()), delay);
   }
 
   stop() {
-    clearInterval(this.timer);
+    this.running = false;
+    clearTimeout(this.timer);
     this.scope = { session: null, account: null };
   }
 
@@ -81,7 +99,12 @@ class Reminders {
 
   poll() {
     if (this.pending) return this.pending;
-    this.pending = this.refresh().catch(() => this.render()).finally(() => {
+    this.pending = this.refresh().then(() => {
+      this.failedPolls = 0;
+    }, () => {
+      this.failedPolls++;
+      this.render();
+    }).finally(() => {
       this.pending = null;
     });
     return this.pending;
@@ -116,6 +139,7 @@ class Reminders {
       if (scope.account) this.resetAccount(session, null);
       return;
     }
+    if (response.status === 429 || response.status >= 500) throw new Error('Reminder service unavailable');
     if (!response.ok || !response.headers.get('content-type')?.includes('json')) return;
     const payload = await response.json();
     if (this.scope !== scope || !payload.ok || !Array.isArray(payload.notices)) return;
@@ -193,7 +217,13 @@ class Reminders {
       return !choice?.dismissed && !(choice?.until > this.now());
     });
     const work = available.filter(item => !item.update);
-    this.current = work.find(item => item.key === this.current?.key) || work[0] || null;
+    const shown = work.find(item => item.key === this.current?.key);
+    const first = work[0];
+    // Choose the highest-priority pending task only when opening a new card.
+    this.current = shown || (first?.category === '任务'
+      ? work.reduce((best, item) =>
+        item.category === '任务' && priorityRank(item) > priorityRank(best) ? item : best, first)
+      : first || null);
     this.updateCurrent = available.find(item => item.update) || null;
     this.onChange(this.current, work.length, this.updateCurrent);
   }
@@ -235,7 +265,7 @@ function updateNotice(state) {
 
 function reminderBounds(area, compact = false, bottomOffset = 0) {
   const width = Math.min(380, area.width);
-  const height = Math.min(compact ? 116 : 184, area.height);
+  const height = Math.min(compact ? 116 : 166, area.height);
   return { width, height, x: Math.max(area.x, area.x + area.width - width - 16),
     y: Math.max(area.y, area.y + area.height - height - 16 - bottomOffset) };
 }

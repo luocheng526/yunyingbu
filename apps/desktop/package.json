@@ -1,6 +1,6 @@
 {
   "name": "zhenxuan-future-desktop",
-  "version": "0.2.13",
+  "version": "0.3.1710",
   "private": true,
   "description": "甄选未来员工桌面应用",
   "author": "甄选未来",
@@ -9,7 +9,7 @@
     "dev": "electron .",
     "test": "node --test test/*.test.cjs",
     "pack:win": "node scripts/pack-win.cjs",
-    "pack:mac": "electron-builder --mac dmg --universal --publish never"
+    "pack:mac": "electron-builder --mac --universal --publish never"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -34,7 +34,9 @@
       "icon": "assets/icon.ico"
     },
     "mac": {
-      "target": "dmg",
+      "target": ["dmg", "zip"],
+      "minimumSystemVersion": "13.0",
+      "extendInfo": { "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true } },
       "icon": "assets/icon.icns",
       "category": "public.app-category.business",
       "hardenedRuntime": true

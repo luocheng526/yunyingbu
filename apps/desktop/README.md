@@ -4,12 +4,11 @@
 
 - 主窗口使用网站主题的实色背景。可从标题栏切换浅色和深色，选择保存在本机。
 - 默认窗口按当前屏幕工作区居中，最大 1380 × 880 逻辑像素，支持最小化、最大化、关闭和恢复居中。
-- 左侧导航独立保留宽度；有模块标题时隐藏外层重复标题；底部导航保持单行并预留空间。
-- 底部是个人快捷栏：从左侧图标或全部菜单拖入添加，横向拖动排序，右键或编辑模式中的 × 移除；按账号保存在本设备。已失去权限的入口不会显示或跳转。
-- 左侧和底部共用实色选中胶囊，保留切换动效并尊重系统减少动态效果设置。
-- 业务内容沿用网站的模块主题；客户端窗口控件、快捷栏和首页提示浮层使用同一套主题颜色。
+- 左侧导航收起时只显示图标，悬停或键盘聚焦时展开。账号有权限的入口都显示在左侧，当前项保持高亮。
+- 有子菜单的入口在悬停时从右侧弹出，点选后收起。键盘可用右方向键进入子菜单，按 Esc 收起。导航动效尊重系统的减少动态效果设置。
+- 业务内容沿用网站的模块主题。客户端窗口控件和首页提示浮层使用同一套主题颜色。
 - 表格不会撑出页面：实时表格默认按字段合理分配列宽；较窄窗口或更多字段使用可横向滚动的容器。表格出现在屏幕内时，内容区底部显示横向滑块及最左/最右按钮，不必先滚到长表格最底部。保留用户手动调整的列宽。
-- 筛选栏可换行，多列面板按窄窗口重排；统一约束 App 内容高度，避免网站模块的全屏样式将底部内容推到快捷栏后方。
+- 筛选栏可换行，多列面板按窄窗口重排。侧栏浮在内容上方，展开时页面宽度保持稳定，内容区延伸至窗口底部。
 - `assets/logo-transparent.png` 为透明 PNG，`icon.ico` 和 `icon.icns` 使用同一素材转换。
 - Windows 安装版首次启动后默认随 Windows 登录运行，可在托盘菜单里切换。关闭主窗口后保留托盘和桌面提醒。选择托盘中的「退出甄选未来」会结束后台接收。
 - 登录后，客户端使用现有网站会话每 15 秒读取该账号的工作重心消息。右下角置顶弹窗依次展示任务、日报及更新提醒，点击查看、确认收到或稍后提醒后关闭。稍后提醒在 30 分钟后再次出现。任务状态、日报状态与消息确认分别保存。
@@ -32,17 +31,21 @@ pnpm pack:win
 ```
 
 Windows x64 安装版为 `dist/ZhenxuanFuture-Setup-<版本>-win-x64.exe`，免安装版为 `dist/ZhenxuanFuture-<版本>-win-x64.exe`。
-Windows 和 macOS 可运行 `pnpm exec electron test/desktop-reminders-smoke.cjs`，用本地模拟站点检查任务和日报置顶弹窗、确认和跳转。Windows 额外检查更新弹窗。
-在 macOS 上运行 `pnpm pack:mac`，生成 `dist/ZhenxuanFuture-<版本>-mac-universal.dmg`，Apple 芯片和 Intel 芯片的 Mac 共用。Mac 版登录后会接收任务和日报提醒。关闭主窗口后可从菜单栏重新打开，退出应用后停止接收。用户可在菜单栏设置随 macOS 登录启动。
-
-GitHub Actions 在 `codex/macos-desktop-reminders` 构建并验证 DMG。配置 `MAC_CSC_LINK`、`MAC_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID` 后生成 Developer ID 签名和 Apple 公证的安装包。缺少公司签名或公证配置时生成临时签名预览包，供内部测试。
+开发环境可运行 `node_modules/.bin/electron test/desktop-reminders-smoke.cjs`，用本地模拟站点检查置顶、任务、日报与更新弹窗。
+Mac 包须在 macOS 上执行 `pnpm pack:mac`，正式分发需要公司的 Apple 签名和公证配置；未在 Mac 真机上验证。
 此目录不生成 Android 或 iOS 原生包。
 
 开发可设置 `XM_DESKTOP_PREVIEW=http://127.0.0.1:端口` 使用本地服务；预览使用独立用户目录，不干扰员工正在使用的 App。`XM_DESKTOP_LOGIN_PREVIEW=1` 打开登录页。打包后的应用忽略这些环境变量，固定连接正式公司站点。不要在客户端中加入管理员密码或会话。
 
-桌面二进制与网站的 `0.1.N` 发版单独管理。若修改原网站下载入口或任何 `apps/xingmai` 文件，仍须按仓库发布闸门交单；构建本地客户端本身不覆盖服务器文件。
+发布中心批准正式版本后，GitHub Actions 从 `codex/app-bottom-right-updates` 构建 Windows 安装版和免安装版。网站 `0.1.N` 对应 Windows `0.3.N`。发布单在构建期间保持发布中，只有制品上传并通过 SHA256 校验后才部署网站内容及更新清单。官网和已安装客户端使用同一份清单。
 
-## 发布 App 更新
+### macOS 构建和更新
+
+Mac 和 Windows 使用相同的工作台、提醒和版本窗口。安装时将通用 DMG 中的 App 拖进「应用程序」，要求 macOS 13 或更新。菜单栏可重新打开窗口和设置登录启动。
+
+在 macOS 上运行 `pnpm pack:mac` 生成 DMG 与更新 ZIP。正式构建通过 Developer ID 签名及 Apple 公证。GitHub Actions 在站点正式发布后按相同版本构建并发布 `desktop-mac-v<版本>`。客户端用已验证的 Mac ZIP 完成后台下载，用户点「更新并重启」后由系统更新机制安装。
+
+## 手动恢复 App 制品
 
 1. 同步修改 `package.json` 与 `release-notes.json` 的版本号和面向员工的更新说明，执行 `pnpm test`、`pnpm pack:win`。
 2. 执行 `node scripts/update-manifest.cjs`，根据刚生成的 EXE 生成 `apps/xingmai/public/shared/app/desktop-update.json.js`；不要手填哈希或混用不同构建的文件。
