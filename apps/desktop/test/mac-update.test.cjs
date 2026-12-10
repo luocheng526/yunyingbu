@@ -9,7 +9,8 @@ const { prepareMacUpdate } = require('../mac-update.cjs');
 const { FEED_URL, MAC_CHANNEL_URL, macManifestUrl, releaseAssetUrl } = require('../update-policy.cjs');
 const { UpdateService } = require('../update-service.cjs');
 
-const bytes = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.alloc(2048)]);
+const bytes = Buffer.alloc(2048);
+bytes.write('koly', bytes.length - 512);
 const edSignature = Buffer.alloc(64, 7).toString('base64');
 const sha256 = createHash('sha256').update(bytes).digest('hex');
 function release(version, mac) {
@@ -44,7 +45,7 @@ test('Mac offers the last completed Mac build while the approved site version is
   assert.equal(updater.feedTag, null);
   assert.equal((await updater.download()).status, 'ready');
   const { file } = await updater.verifiedPackage();
-  assert.equal(path.extname(file), '.zip');
+  assert.equal(path.extname(file), '.dmg');
   assert.deepEqual(await fs.readFile(file), bytes);
   await fs.writeFile(file, Buffer.alloc(bytes.length));
   await assert.rejects(updater.verifiedPackage(), /格式无效/);
@@ -69,7 +70,7 @@ test('Mac never accepts a channel build ahead of the approved site version', asy
 
 
 test('Mac installer passes the verified archive and Ed25519 signature to Sparkle', async t => {
-  const file = path.join(await scratch(t), 'update.zip');
+  const file = path.join(await scratch(t), 'update.dmg');
   await fs.writeFile(file, bytes);
   const version = '0.3.1758';
   let appcast;
@@ -86,7 +87,7 @@ test('Mac installer passes the verified archive and Ed25519 signature to Sparkle
       assert.ok(xml.includes('sparkle:edSignature="' + edSignature + '"'));
       const zip = xml.match(/enclosure url="([^"]+)"/)[1];
       assert.equal(new URL(zip).hostname, '127.0.0.1');
-      assert.equal((await fetch(new URL('/update.zip', url))).status, 404);
+      assert.equal((await fetch(new URL('/update.dmg', url))).status, 404);
       assert.deepEqual(Buffer.from(await (await fetch(zip)).arrayBuffer()), bytes);
     },
   });

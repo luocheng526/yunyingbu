@@ -96,7 +96,6 @@ function main() {
     const dist = path.join(root, 'dist');
     fs.mkdirSync(dist, { recursive: true });
     makeDmg(app, path.join(dist, dmgVersion(version)));
-    makeZip(app, path.join(dist, zipVersion(version)));
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 if (require.main === module) main();

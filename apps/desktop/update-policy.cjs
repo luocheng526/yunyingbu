@@ -18,7 +18,7 @@ function newerVersion(next, current) {
 }
 function releaseAssetUrl(version, installer, mac = false) {
   versionParts(version);
-  if (mac) return DOWNLOAD_ROOT + `desktop-mac-v${version}/ZhenxuanFuture-${version}-mac-universal.zip`;
+  if (mac) return DOWNLOAD_ROOT + `desktop-mac-v${version}/ZhenxuanFuture-${version}-mac-universal.dmg`;
   return DOWNLOAD_ROOT + `desktop-v${version}/ZhenxuanFuture-${installer ? 'Setup-' : ''}${version}-win-x64.exe`;
 }
 function macManifestUrl(version) {

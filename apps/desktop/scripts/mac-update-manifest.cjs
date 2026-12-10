@@ -19,25 +19,25 @@ async function main() {
     return { size, sha256: hash.digest('hex') };
   }
   const keyFile = process.env.ZX_SPARKLE_PRIVATE_KEY_FILE;
-  if (!keyFile) throw new Error('Set ZX_SPARKLE_PRIVATE_KEY_FILE to the Ed25519 signing key file');
-  const key = createPrivateKey(fs.readFileSync(keyFile));
+  const key = keyFile ? createPrivateKey(fs.readFileSync(keyFile)) : createPrivateKey({
+    key: Buffer.from(fs.readFileSync(0, 'utf8').trim(), 'base64'), format: 'der', type: 'pkcs8',
+  });
   if (key.asymmetricKeyType !== 'ed25519') throw new Error('The Sparkle signing key must use Ed25519');
   const publicKey = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
   if (publicKey !== process.env.ZX_SPARKLE_PUBLIC_KEY) throw new Error('The signing key does not match the packaged public key');
   const edSignature = sign(null, fs.readFileSync(archive), key).toString('base64');
-  const zip = await describe(archive);
-  const dmg = await describe(archive.replace(/\.zip$/, '.dmg'));
+  const dmg = await describe(archive);
 
   const installerTools = createRequire(require.resolve('electron-builder/package.json'));
   const builder = path.dirname(installerTools.resolve('app-builder-lib/package.json'));
   const { buildBlockMap } = require(path.join(builder, 'out/targets/blockmap/blockmap.js'));
   await buildBlockMap(archive, 'gzip', archive + '.blockmap');
   const map = fs.readFileSync(archive + '.blockmap');
-  parseBlockMap(map, zip.size);
+  parseBlockMap(map, dmg.size);
 
   const manifest = { schema: 1, version, notes, publishedAt: new Date().toISOString(), platforms: {
-    'darwin-universal-dmg': { url: url.replace(/\.zip$/, '.dmg'), ...dmg },
-    'darwin-universal': { url, ...zip, edSignature, blockMap: {
+    'darwin-universal-dmg': { url, ...dmg },
+    'darwin-universal': { url, ...dmg, edSignature, blockMap: {
       size: map.length, sha256: createHash('sha256').update(map).digest('hex'),
     } },
   } };

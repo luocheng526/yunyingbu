@@ -9,7 +9,7 @@
     "dev": "electron .",
     "test": "node --test test/*.test.cjs && electron test/desktop-login-smoke.cjs",
     "pack:win": "node scripts/pack-win.cjs",
-    "pack:mac": "node scripts/verify-sparkle-upgrade.cjs"
+    "pack:mac": "ZX_SPARKLE_PUBLIC_KEY=XEhD+qXIDcA24uIxVXXSqCYaLgr0yOH5Xngd1b98uOk= node scripts/pack-sparkle.cjs 0.3.1758"
   },
   "devDependencies": {
     "electron": "45.4.1",

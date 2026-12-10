@@ -46,7 +46,7 @@ require.cache[api].exports.UpdateService = class {
   emit(state) { update(state); return this.snapshot(); }
   async verifiedPackage() {
     fs.mkdirSync(this.cacheDir, {recursive: true});
-    return { file: path.join(this.cacheDir, mac ? 'verified.zip' : 'verified.exe'), update: updateState.update };
+    return { file: path.join(this.cacheDir, mac ? 'verified.dmg' : 'verified.exe'), update: updateState.update };
   }
   cancel() {}
   pause() {}
@@ -63,7 +63,7 @@ require.cache[replacement].exports.startReplacement = async args => {
 const macUpdate = require.resolve('../mac-update.cjs');
 require(macUpdate);
 require.cache[macUpdate].exports.prepareMacUpdate = async args => {
-  assert.equal(path.basename(args.file), 'verified.zip');
+  assert.equal(path.basename(args.file), 'verified.dmg');
   assert.equal(args.update.version, '0.2.11');
   replacementCount++;
   app.quit();

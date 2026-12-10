@@ -284,7 +284,7 @@ async function onReleasePublished(version) {
 function setupUpdates() {
   const cacheDir = path.join(app.getPath('userData'),'app-updates');
   // electron-builder saves the last NSIS installer here after each successful install.
-  const baseFile = mac ? path.join(cacheDir, 'installed-mac.zip') : installedWindows && process.env.LOCALAPPDATA
+  const baseFile = mac ? path.join(cacheDir, 'installed-mac.dmg') : installedWindows && process.env.LOCALAPPDATA
     ? path.join(process.env.LOCALAPPDATA, 'zhenxuan-future-desktop-updater', 'installer.exe')
     : portablePath;
   const download = createUpdateFetch(net);

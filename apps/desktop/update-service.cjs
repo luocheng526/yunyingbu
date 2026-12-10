@@ -16,12 +16,17 @@ async function limitedText(response, maxBytes) {
 }
 async function verifyFile(filename, update, mac = false) {
   const handle = await fs.open(filename, 'r');
-  const magic = mac ? '504b0304' : '4d5a';
+  const windowsMagic = '4d5a';
   try {
     if ((await handle.stat()).size !== update.size) throw new InvalidTransfer('更新包大小校验失败，请重新下载');
+    if (mac) {
+      const trailer = Buffer.alloc(4);
+      const { bytesRead } = await handle.read(trailer, 0, trailer.length, update.size - 512);
+      if (bytesRead !== trailer.length || trailer.toString('ascii') !== 'koly') throw new InvalidTransfer('更新包格式无效');
+    }
     const hash = createHash('sha256'); let first = true;
     for await (const chunk of handle.createReadStream({autoClose:false})) {
-      if (first && chunk.toString('hex', 0, magic.length / 2) !== magic) throw new InvalidTransfer('更新包格式无效');
+      if (!mac && first && chunk.toString('hex', 0, 2) !== windowsMagic) throw new InvalidTransfer('更新包格式无效');
       first = false; hash.update(chunk);
     }
     if (hash.digest('hex') !== update.sha256) throw new InvalidTransfer('更新包校验失败，请重新下载');
@@ -171,7 +176,7 @@ class UpdateService {
     return this.pending;
   }
   cachedPath(update) {
-    return path.join(this.cacheDir, 'ready-' + update.sha256 + (this.mac ? '.zip' : '.exe'));
+    return path.join(this.cacheDir, 'ready-' + update.sha256 + (this.mac ? '.dmg' : '.exe'));
   }
   async downloadNow() {
     const update = this.state.update;
