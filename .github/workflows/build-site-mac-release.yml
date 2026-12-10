@@ -145,3 +145,27 @@ jobs:
           ZX_SPARKLE_PUBLIC_KEY: XEhD+qXIDcA24uIxVXXSqCYaLgr0yOH5Xngd1b98uOk=
           ZX_SPARKLE_PRIVATE_KEY_B64: ${{ secrets.ZX_SPARKLE_PRIVATE_KEY_B64 }}
         run: node .github/scripts/mac-site-release.mjs publish
+
+  next:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Queue the next approved Mac release if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pending=$(mktemp)
+          GITHUB_OUTPUT="$pending" node .github/scripts/mac-site-release.mjs plan
+          if [[ -s "$pending" ]]; then
+            gh workflow run build-site-mac-release.yml --ref main
+          fi
