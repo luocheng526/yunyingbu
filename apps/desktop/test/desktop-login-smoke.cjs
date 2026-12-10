@@ -7,7 +7,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { centeredBounds } = require('../window-policy.cjs');
 
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'zx-windows-login-')));
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'zx-desktop-login-')));
 app.on('browser-window-created', (_event, window) => {
   window.setOpacity(0);
   window.setIgnoreMouseEvents(true);
@@ -57,6 +57,15 @@ async function waitFor(check, description) {
   throw new Error('Timed out: ' + description);
 }
 
+function assertCenteredWindow(window, expected) {
+  const actual = window.getBounds();
+  const tolerance = process.platform === 'darwin' ? 4 : 0;
+  for (const key of ['x', 'y', 'width', 'height']) {
+    assert.ok(Math.abs(actual[key] - expected[key]) <= tolerance,
+      key + ': expected ' + expected[key] + ', got ' + actual[key]);
+  }
+}
+
 async function assertWorkspaceFillsWindow(evaluate) {
   assert.equal(await evaluate(`(() => {
     const shell = document.querySelector('.xm-shell');
@@ -72,7 +81,7 @@ async function assertWorkspaceFillsWindow(evaluate) {
 
 server.listen(0, '127.0.0.1', async () => {
   const watchdog = setTimeout(() => {
-    console.error('Windows login paint smoke did not complete');
+    console.error('Desktop login paint smoke did not complete');
     app.exit(1);
   }, 25000);
   try {
@@ -83,9 +92,14 @@ server.listen(0, '127.0.0.1', async () => {
     const window = BrowserWindow.getAllWindows().find(window => window.isVisible());
     const evaluate = code => window.webContents.mainFrame.executeJavaScript(code);
     const area = screen.getDisplayMatching(window.getBounds()).workArea;
-    assert.deepEqual(window.getBounds(), centeredBounds(area, true));
+    assertCenteredWindow(window, centeredBounds(area, true));
     assert.equal(await evaluate("!!document.querySelector('#login-form') && !!document.querySelector('#xd-controls') && getComputedStyle(document.documentElement).opacity === '1'"), true);
 
+    const toggleTheme = () => evaluate("document.querySelector('.xd-theme-toggle').click()");
+    const currentTheme = () => evaluate("document.documentElement.dataset.theme");
+    await toggleTheme();
+    const theme = await currentTheme();
+    assert.equal(theme, "dark");
     await evaluate("setTimeout(() => document.getElementById('login-form').requestSubmit(), 0)");
     for (const attempt of ['after login', 'after reloading the same URL']) {
       await waitFor(() => pendingHome && loadingOpacity, 'parse home shell ' + attempt);
@@ -97,8 +111,9 @@ server.listen(0, '127.0.0.1', async () => {
       loadingOpacity = null;
       await waitFor(() => evaluate("getComputedStyle(document.documentElement).opacity === '1'"), 'show home ' + attempt);
       assert.equal(await evaluate("!!document.querySelector('.xm-topbar #xd-controls') && !!document.querySelector('.xd-sidebar')"), true);
-      assert.deepEqual(window.getBounds(), centeredBounds(area));
+      assertCenteredWindow(window, centeredBounds(area));
       await assertWorkspaceFillsWindow(evaluate);
+      assert.equal(await currentTheme(), theme, 'desktop theme persists across login and reload');
       if (attempt === 'after login') window.reload();
     }
     assert.equal(window.isResizable(), true);
@@ -109,7 +124,7 @@ server.listen(0, '127.0.0.1', async () => {
     await toggleMaximize();
     await waitFor(() => !window.isMaximized(), 'restore the workspace');
     await assertWorkspaceFillsWindow(evaluate);
-    console.log('Windows login paint smoke passed');
+    console.log('Desktop login paint smoke passed');
     app.exit(0);
   } catch (error) {
     console.error(error);

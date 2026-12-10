@@ -36,6 +36,19 @@ main {
   user-select: none;
   -webkit-app-region: drag;
 }
+#window-close {
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: 46px;
+  height: 32px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #dbe7ff;
+  font-size: 20px;
+  -webkit-app-region: no-drag;
+}
+#window-close:hover:not(:disabled) { background: #c42b34; color: #fff; }
 .window-bar img { object-fit: contain; }
 .window-label { padding-left: 8px; border-left: 1px solid #adc0e343; color: #aebdd4; white-space: nowrap; }
 

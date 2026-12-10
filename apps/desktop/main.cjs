@@ -1,20 +1,34 @@
-const { app, BrowserWindow, ipcMain, Menu, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, dialog, net, session, Tray, powerMonitor } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { centeredBounds, allowedUrl, desktopOrigin, updateWindowChrome } = require('./window-policy.cjs');
 const { UpdateService } = require('./update-service.cjs');
 const { startReplacement } = require('./portable-update.cjs');
+const { prepareMacUpdate } = require('./mac-update.cjs');
 const { createUpdateFetch } = require('./update-network.cjs');
-const { newerVersion } = require('./update-policy.cjs');
+const { FEED_URL, MAC_CHANNEL_URL, newerVersion } = require('./update-policy.cjs');
 const { subscribeToReleases } = require('./release-events.cjs');
 const { Reminders, reminderBounds, updateNotice } = require('./reminders.cjs');
 const windows = process.platform === 'win32';
+const mac = process.platform === 'darwin';
+const supportsReminders = windows || mac;
+const appIcon = path.join(__dirname, 'assets', mac ? 'logo-transparent.png' : 'icon.ico');
 const partition = 'persist:zhenxuan-native';
 const portablePath = process.env.PORTABLE_EXECUTABLE_FILE;
 const installedWindows = windows && app.isPackaged && !portablePath;
+const packageInfo = require('./package.json');
+const smokeConfig = packageInfo.sparkleSmoke;
+const smoke = mac && app.isPackaged && smokeConfig && fs.existsSync(smokeConfig.marker) ? smokeConfig : undefined;
+const installedMac = mac && app.isPackaged && !smoke && app.isInApplicationsFolder();
+const macUpdates = Boolean((installedMac || smoke) && packageInfo.sparkleUpdates);
+const loginItemOptions = windows ? { args: ['--background'] } : {};
 
-const origin = desktopOrigin(app.isPackaged, process.env.XM_DESKTOP_PREVIEW);
-let mainWindow, updater, releaseEvents, replacementJob, confirmingUpdate = false;
+const origin = desktopOrigin(app.isPackaged && !smoke, smoke?.origin || process.env.XM_DESKTOP_PREVIEW);
+if (smoke) {
+  app.setPath('userData', smoke.userData);
+  app.commandLine.appendSwitch('remote-debugging-port', String(smoke.debugPort));
+}
+let mainWindow, updater, releaseEvents, macUpdateTimer, replacementJob, confirmingUpdate = false;
 let mainWindowIsLogin = false;
 let reminders, updateWindow, tray, quitting = false;
 let workNavigation = 0;
@@ -38,7 +52,7 @@ function desktopWorkspaceAssets() {
 }
 
 app.setName('甄选未来');
-app.setAppUserModelId('cn.xingmai.zhenxuan.desktop');
+if (windows) app.setAppUserModelId('cn.xingmai.zhenxuan.desktop');
 // Keep a read-only development preview separate from employees' running App.
 if (!app.isPackaged && (process.env.XM_DESKTOP_PREVIEW || process.env.XM_DESKTOP_LOGIN_PREVIEW === '1')) {
   const previewName = process.env.XM_DESKTOP_PREVIEW ? new URL(origin).port || '80' : 'site';
@@ -48,9 +62,10 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => openMain());
   app.whenReady().then(() => {
-    if (windows) setupReminders();
+    const backgroundLogin = installedMac && app.getLoginItemSettings().wasOpenedAtLogin;
+    if (supportsReminders) setupReminders();
     setupUpdates();
-    if (!process.argv.includes('--background')) createWindow();
+    if (!mainWindow && !backgroundLogin && !process.argv.includes('--background')) createWindow();
   });
 }
 
@@ -84,23 +99,32 @@ async function openWorkNotice(url) {
 }
 
 function setupReminders() {
-  const icon = path.join(__dirname, 'assets', 'icon.ico');
+  const icon = mac ? nativeImage.createFromPath(appIcon).resize({height: 18}) : appIcon;
   tray = new Tray(icon);
   tray.setToolTip('甄选未来 · 桌面提醒');
-  tray.on('double-click', openMain);
+  if (windows) tray.on('double-click', openMain);
+  const canSetLoginItem = installedWindows || installedMac;
+  function setLoginItem(openAtLogin) {
+    try {
+      app.setLoginItemSettings({ ...loginItemOptions, openAtLogin });
+      return true;
+    } catch (error) {
+      console.error('无法更改登录启动设置', error.message);
+      return false;
+    }
+  }
   const refreshMenu = () => tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开甄选未来', click: openMain },
     { label: 'App 版本更新', click: openUpdates },
-    { label: '随 Windows 登录启动', type: 'checkbox', enabled: installedWindows,
-      checked: installedWindows && app.getLoginItemSettings({ args: ['--background'] }).openAtLogin,
-      click: ({ checked }) => { app.setLoginItemSettings({ openAtLogin: checked, args: ['--background'] }); refreshMenu(); } },
+    { label: mac ? '随 macOS 登录启动' : '随 Windows 登录启动', type: 'checkbox', enabled: canSetLoginItem,
+      checked: canSetLoginItem && app.getLoginItemSettings(loginItemOptions).openAtLogin,
+      click: ({ checked }) => { setLoginItem(checked); refreshMenu(); } },
     { type: 'separator' },
     { label: '退出甄选未来', click: () => app.quit() },
   ]));
-  if (installedWindows) {
-    const marker = path.join(app.getPath('userData'), 'windows-startup-configured');
-    if (!fs.existsSync(marker)) {
-      app.setLoginItemSettings({ openAtLogin: true, args: ['--background'] });
+  if (canSetLoginItem) {
+    const marker = path.join(app.getPath('userData'), mac ? 'mac-startup-configured' : 'windows-startup-configured');
+    if (!fs.existsSync(marker) && setLoginItem(true)) {
       fs.mkdirSync(path.dirname(marker), { recursive: true });
       fs.writeFileSync(marker, '');
     }
@@ -120,6 +144,7 @@ function setupReminders() {
   powerMonitor.on('resume', () => {
     reminders.poll();
     releaseEvents?.reconnect();
+    if (mac) void checkAndPrepareUpdate(true);
   });
   screen.on('display-metrics-changed', repositionReminder);
   screen.on('display-added', repositionReminder);
@@ -162,6 +187,7 @@ function syncReminderWindow(slot, item, count, windowTitle) {
         preload: path.join(__dirname, 'reminder-preload.cjs') },
     });
     slot.window = popup;
+    if (mac) popup.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     popup.on('close', event => { if (!quitting) event.preventDefault(); });
     popup.on('page-title-updated', event => event.preventDefault());
     popup.once('closed', () => { slot.window = null; slot.ready = false; slot.payload = slot.key = null; });
@@ -215,7 +241,7 @@ function openUpdates() {
     y: area.y + Math.floor((area.height - height) / 2),
     width, height, title: '甄选未来 · 版本更新', show: false, autoHideMenuBar: true,
     maximizable: false, minimizable: false, resizable: false, fullscreenable: false,
-    ...updateWindowChrome(process.platform), icon: path.join(__dirname, 'assets', 'icon.ico'),
+    ...updateWindowChrome(process.platform), icon: appIcon,
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false,
       preload: path.join(__dirname, 'update-window-preload.cjs'),
@@ -233,7 +259,7 @@ function openUpdates() {
       catch (error) { console.error('无法保留更新提醒', error.message); }
     }
   });
-  const options = windows ? { query: { chrome: 'overlay' } } : undefined;
+  const options = supportsReminders ? { query: { chrome: mac ? 'mac' : 'overlay' } } : undefined;
   panel.loadFile(path.join(__dirname, 'renderer', 'update-window.html'), options).catch(console.error);
   if (['idle','current'].includes(updater.snapshot().status)) void checkAndPrepareUpdate();
 }
@@ -258,14 +284,19 @@ async function onReleasePublished(version) {
 function setupUpdates() {
   const cacheDir = path.join(app.getPath('userData'),'app-updates');
   // electron-builder saves the last NSIS installer here after each successful install.
-  const baseFile = installedWindows && process.env.LOCALAPPDATA
+  const baseFile = mac ? path.join(cacheDir, 'installed-mac.dmg') : installedWindows && process.env.LOCALAPPDATA
     ? path.join(process.env.LOCALAPPDATA, 'zhenxuan-future-desktop-updater', 'installer.exe')
     : portablePath;
+  const download = createUpdateFetch(net);
+  const fetchUpdate = smoke ? (url, options) => {
+    const route = url === FEED_URL ? '/site-manifest' : url === MAC_CHANNEL_URL ? '/mac-manifest' : new URL(url).pathname;
+    return download(new URL(route, origin).href, options);
+  } : download;
+  const fallback = smoke ? fetchUpdate : (url, options) => fetch(url, { ...options, cache: 'no-store' });
   updater = new UpdateService({currentVersion:app.getVersion(),
-    supported:app.isPackaged && windows && process.arch === 'x64',
-    installer:installedWindows, baseFile,
-    cacheDir, fetch:createUpdateFetch(net),
-    fetchFallback:(url, options)=>fetch(url, {...options, cache:'no-store'}),
+    supported:mac ? macUpdates : app.isPackaged && windows && process.arch === 'x64',
+    installer:installedWindows, mac, baseFile,
+    cacheDir, fetch:fetchUpdate, fetchFallback:fallback,
     onState:state=>{
       const notice = updateNotice(state);
       if (notice) reminders?.offer(notice);
@@ -277,6 +308,10 @@ function setupUpdates() {
   try {
     const result=JSON.parse(fs.readFileSync(path.join(cacheDir,'last-result.json'),'utf8'));
     if(result.status==='error') updater.emit({status:'error',phase:'install',message:result.message});
+    if (mac && result.status === 'installed' && result.version === app.getVersion() && /^[a-f0-9]{64}$/.test(result.sha256)) {
+      try { fs.renameSync(updater.cachedPath(result), baseFile); }
+      catch (error) { console.error('无法保留 Mac 更新包', error.message); }
+    }
     if(result.status==='installed' && result.version===app.getVersion()) reminders?.offer({
       key:'update:installed:'+result.version, category:'软件更新', title:'已更新到 '+result.version,
       text:'可以继续使用甄选未来。', button:'查看版本', update:true,
@@ -285,10 +320,15 @@ function setupUpdates() {
   } catch {}
   if (updater.snapshot().supported) {
     releaseEvents = subscribeToReleases({
-      origin: app.isPackaged ? undefined : origin,
+      origin: app.isPackaged && !smoke ? undefined : origin,
       fetch: createUpdateFetch(net),
       onRelease: onReleasePublished,
     });
+    if (mac) {
+      void checkAndPrepareUpdate();
+      macUpdateTimer = setInterval(() => void checkAndPrepareUpdate(), 15_000);
+      macUpdateTimer.unref();
+    }
   }
 }
 
@@ -310,31 +350,41 @@ ipcMain.handle('xm:update',async(event,action)=>{
   try {
     const {file,update}=await updater.verifiedPackage();
     updater.emit({status:'installing',message:''});
-    replacementJob=await startReplacement({target:portablePath || process.execPath,staged:file,update,cacheDir:updater.cacheDir,installer:installedWindows});
-    app.quit();
+    if (mac) {
+      fs.writeFileSync(path.join(updater.cacheDir, 'last-result.json'),
+        JSON.stringify({status: 'installed', version: update.version, sha256: update.sha256}));
+      await prepareMacUpdate({ file, update });
+    } else {
+      replacementJob=await startReplacement({target:portablePath || process.execPath,staged:file,update,cacheDir:updater.cacheDir,installer:installedWindows});
+      app.quit();
+    }
     return updater.snapshot();
   } catch(error) {
-    // The original executable stays in place if preparation or verification fails.
+    if (mac && updater.state.status === 'installing') {
+      fs.rmSync(path.join(updater.cacheDir, 'last-result.json'), { force: true });
+      console.error('Mac 更新准备失败', error.stderr || error.message);
+      return updater.emit({status:'ready',message:'暂时无法安装更新，请重试。'});
+    }
     return updater.emit({status:'error',phase:'download',message:error.message || '更新未完成，请重试'});
   } finally { confirmingUpdate=false; }
 });
 
 function createWindow(initialUrl) {
-  Menu.setApplicationMenu(null);
+  if (!mac) Menu.setApplicationMenu(null);
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const bounds = centeredBounds(area);
   mainWindowIsLogin = false;
   mainWindow = new BrowserWindow({
     ...bounds,
     minWidth: Math.min(820, bounds.width), minHeight: Math.min(580, bounds.height),
-    title: '甄选未来', show: false, frame: false, icon: path.join(__dirname, 'assets', 'icon.ico'),
+    title: '甄选未来', show: false, frame: false, icon: appIcon,
     backgroundColor: '#f5f7fb',
     roundedCorners: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       partition,
-      additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ origin, platform: process.platform, version: app.getVersion() }))],
+      additionalArguments: ['--xm-window=' + encodeURIComponent(JSON.stringify({ origin, platform: process.platform, version: app.getVersion(), nativeMacUpdates: macUpdates }))],
     },
   });
   const window = mainWindow;
@@ -343,8 +393,8 @@ function createWindow(initialUrl) {
   let finishInitialLayout;
   const initialLayout = new Promise(resolve => { finishInitialLayout = resolve; });
   contents.on('will-prevent-unload',()=>{
-    if(replacementJob && updater.state.status==='installing') {
-      replacementJob.cancel(); replacementJob=null; quitting=false;
+    if ((replacementJob || mac) && updater.state.status === 'installing') {
+      replacementJob?.cancel(); replacementJob=null; quitting=false;
       updater.emit({status:'ready',message:'页面阻止了关闭，请保存工作后再重启更新'});
       setImmediate(openUpdates);
     }
@@ -401,7 +451,7 @@ function createWindow(initialUrl) {
     loadErrorOpen = false;
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (response === 0) mainWindow.loadURL(allowedUrl(url, origin) ? url : target.href).catch(() => {});
-    else if (windows) mainWindow.hide();
+    else if (supportsReminders) mainWindow.hide();
     else mainWindow.close();
   });
   window.once('ready-to-show', async () => {
@@ -409,7 +459,7 @@ function createWindow(initialUrl) {
     if (!window.isDestroyed()) window.show();
   });
   mainWindow.on('close', event => {
-    if (!windows || quitting) return;
+    if (!supportsReminders || quitting) return;
     event.preventDefault();
     mainWindow.hide();
   });
@@ -430,6 +480,6 @@ ipcMain.on('xm:window', (event, action) => {
   }
 });
 app.on('activate', openMain);
-app.on('window-all-closed', () => { if (!windows && process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => { if (!supportsReminders) app.quit(); });
 app.on('before-quit', () => { quitting = true; updater?.pause(); });
-app.on('will-quit', () => { reminders?.stop(); releaseEvents?.stop(); });
+app.on('will-quit', () => { clearInterval(macUpdateTimer); reminders?.stop(); releaseEvents?.stop(); });

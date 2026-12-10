@@ -27,6 +27,7 @@ function desktopOrigin(packaged, developmentUrl) {
 
 function updateWindowChrome(platform) {
   const backgroundColor = '#131b2e';
+  if (platform === 'darwin') return { backgroundColor, frame: false };
   if (platform !== 'win32') return { backgroundColor };
   return {
     backgroundColor,

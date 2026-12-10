@@ -4,6 +4,7 @@ const environment = arg ? JSON.parse(decodeURIComponent(arg.slice('--xm-window='
 contextBridge.exposeInMainWorld('XmDesktop', Object.freeze({
   platform: environment.platform,
   version: environment.version,
+  nativeMacUpdates: environment.nativeMacUpdates === true,
   minimize: () => ipcRenderer.send('xm:window', 'minimize'),
   maximize: () => ipcRenderer.send('xm:window', 'maximize'),
   close: () => ipcRenderer.send('xm:window', 'close'),

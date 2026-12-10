@@ -9,7 +9,7 @@
     "dev": "electron .",
     "test": "node --test test/*.test.cjs",
     "pack:win": "node scripts/pack-win.cjs",
-    "pack:mac": "electron-builder --mac zip --universal"
+    "pack:mac": "node scripts/pack-sparkle.cjs"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -34,7 +34,16 @@
       "icon": "assets/icon.ico"
     },
     "mac": {
-      "target": "zip",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "minimumSystemVersion": "13.0",
+      "extendInfo": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      },
       "icon": "assets/icon.icns",
       "category": "public.app-category.business",
       "hardenedRuntime": true

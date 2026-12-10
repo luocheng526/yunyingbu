@@ -31,13 +31,23 @@ pnpm pack:win
 ```
 
 Windows x64 安装版为 `dist/ZhenxuanFuture-Setup-<版本>-win-x64.exe`，免安装版为 `dist/ZhenxuanFuture-<版本>-win-x64.exe`。
-开发环境可运行 `node_modules/.bin/electron test/windows-reminders-smoke.cjs`，用本地模拟站点检查置顶、任务、日报与更新弹窗。
+开发环境可运行 `node_modules/.bin/electron test/desktop-reminders-smoke.cjs`，用本地模拟站点检查置顶、任务、日报与更新弹窗。
 Mac 包须在 macOS 上执行 `pnpm pack:mac`，正式分发需要公司的 Apple 签名和公证配置；未在 Mac 真机上验证。
 此目录不生成 Android 或 iOS 原生包。
 
 开发可设置 `XM_DESKTOP_PREVIEW=http://127.0.0.1:端口` 使用本地服务；预览使用独立用户目录，不干扰员工正在使用的 App。`XM_DESKTOP_LOGIN_PREVIEW=1` 打开登录页。打包后的应用忽略这些环境变量，固定连接正式公司站点。不要在客户端中加入管理员密码或会话。
 
 发布中心批准正式版本后，GitHub Actions 从 `codex/app-bottom-right-updates` 构建 Windows 安装版和免安装版。网站 `0.1.N` 对应 Windows `0.3.N`。发布单在构建期间保持发布中，只有制品上传并通过 SHA256 校验后才部署网站内容及更新清单。官网和已安装客户端使用同一份清单。
+
+### macOS 构建和更新
+
+Mac 和 Windows 使用相同的工作台、提醒和版本窗口。安装时将通用 DMG 中的 App 拖进「应用程序」，要求 macOS 13 或更新。菜单栏可重新打开窗口和设置登录启动。
+
+在 macOS 上运行 `pnpm pack:mac <版本>`，从 `mac/release-public-key.txt` 读取正式公钥并生成 DMG。Mac 构建使用临时本机代码签名。
+
+在持有私钥的 Windows 用户下，从仓库执行 `pwsh -File apps/desktop/scripts/publish-sparkle-release.ps1 -Version <版本> -Installer <DMG绝对路径>`。该命令用 Windows DPAPI 解密项目私钥，在内存中签名，核对全站批准版本，再发布 `desktop-mac-v<版本>` 并更新 `desktop-mac-channel`。客户端后台下载 DMG 并校验大小与 SHA256，用户点「更新并重启」后 Sparkle 再校验 Ed25519 签名并安装。
+
+在 Mac 测试环境运行 `node scripts/verify-sparkle-upgrade.cjs`，构建 0.3.1758 和 0.3.1759，用隔离的本机更新服务触发实际升级。验收包使用本次运行生成的隔离密钥，与面向员工的版本使用不同的应用标识。
 
 ## 手动恢复 App 制品
 
