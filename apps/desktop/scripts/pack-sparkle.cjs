@@ -25,7 +25,7 @@ function prepareSparkle(directory) {
   run('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-fblocks', '-mmacosx-version-min=13.0',
     '-arch', 'arm64', '-arch', 'x86_64', '-F' + directory, '-framework', 'Sparkle', '-framework', 'AppKit',
     '-Wl,-rpath,@executable_path/../Frameworks', path.join(root, 'mac', 'sparkle-installer.m'), '-o', helper]);
-  return { framework, helper };
+  return { framework, helper, license: path.join(directory, 'LICENSE') };
 }
 
 function buildApp({ version, publicKey, sparkle, destination, smoke, architecture = '--universal' }) {
@@ -54,6 +54,7 @@ function buildApp({ version, publicKey, sparkle, destination, smoke, architectur
   const target = path.join(destination, architecture === '--universal' ? 'mac-universal' : 'mac-arm64', distributable);
   const contents = path.join(target, 'Contents');
   run('/usr/bin/ditto', [sparkle.framework, path.join(contents, 'Frameworks', 'Sparkle.framework')]);
+  fs.copyFileSync(sparkle.license, path.join(contents, 'Resources', 'Sparkle-LICENSE.txt'));
   const helper = path.join(contents, 'MacOS', 'zhenxuan-sparkle');
   fs.copyFileSync(sparkle.helper, helper);
   fs.chmodSync(helper, 0o755);
