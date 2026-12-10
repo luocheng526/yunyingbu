@@ -1,0 +1,147 @@
+name: Build Mac installer for approved site releases
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_run:
+    workflows: [Build Windows installer for approved site releases]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/build-site-mac-release.yml
+      - .github/mac-desktop-source
+      - .github/scripts/mac-site-release.mjs
+      - .github/scripts/mac-site-release.test.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zhenxuan-mac-site-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main' && github.repository == 'luocheng526/yunyingbu'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      mode: ${{ steps.plan.outputs.mode }}
+      source: ${{ steps.plan.outputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Find the next approved site version
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source=$(cat .github/mac-desktop-source)
+          [[ "$source" =~ ^[a-f0-9]{40}$ ]]
+          printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"
+          node --test .github/scripts/mac-site-release.test.mjs
+          node .github/scripts/mac-site-release.mjs plan
+
+  package:
+    needs: check
+    if: needs.check.outputs.mode == 'build'
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      MAC_RELEASE_VERSION: ${{ needs.check.outputs.version }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install and test desktop sources
+        run: |
+          npm install --global pnpm@10
+          pnpm install --frozen-lockfile --ignore-scripts
+          node node_modules/electron/install.js
+          pnpm test
+          pnpm exec electron test/desktop-reminders-smoke.cjs
+      - name: Build and verify the universal Mac installer
+        run: |
+          pnpm pack:mac "$MAC_RELEASE_VERSION"
+          dmg="dist/ZhenxuanFuture-$MAC_RELEASE_VERSION-mac-universal.dmg"
+          hdiutil verify "$dmg"
+          mount=$(mktemp -d)
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/甄选未来.app"
+          plist="$app/Contents/Info.plist"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = "$MAC_RELEASE_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print SUPublicEDKey' "$plist")" = "$(cat mac/release-public-key.txt)"
+          test "$(readlink "$mount/Applications")" = /Applications
+          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64 x86_64
+          lipo "$app/Contents/MacOS/zhenxuan-sparkle" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$app"
+          node - "$dmg" <<'NODE'
+          const { createRequire } = require('node:module');
+          const path = require('node:path');
+          const req = createRequire(require.resolve('electron-builder/package.json'));
+          const lib = path.dirname(req.resolve('app-builder-lib/package.json'));
+          const { buildBlockMap } = require(path.join(lib, 'out/targets/blockmap/blockmap.js'));
+          const filename = process.argv[2];
+          buildBlockMap(filename, 'gzip', filename + '.blockmap').catch(error => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zhenxuan-mac-site-${{ needs.check.outputs.version }}
+          path: |
+            apps/desktop/dist/ZhenxuanFuture-*-mac-universal.dmg
+            apps/desktop/dist/ZhenxuanFuture-*-mac-universal.dmg.blockmap
+          if-no-files-found: error
+
+  publish:
+    needs: [check, package]
+    if: >-
+      !cancelled() && (needs.check.outputs.mode == 'repair' ||
+      (needs.check.outputs.mode == 'build' && needs.package.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: mac-release
+    permissions:
+      contents: write
+    env:
+      MAC_DESKTOP_SOURCE: ${{ needs.check.outputs.source }}
+      MAC_RELEASE_VERSION: ${{ needs.check.outputs.version }}
+      MAC_RELEASE_MODE: ${{ needs.check.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        if: needs.check.outputs.mode == 'build'
+        with:
+          name: zhenxuan-mac-site-${{ needs.check.outputs.version }}
+          path: mac-artifact
+      - name: Sign, verify and publish the Mac version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_ARTIFACT_DIR: ${{ github.workspace }}/mac-artifact
+          ZX_SPARKLE_PUBLIC_KEY: XEhD+qXIDcA24uIxVXXSqCYaLgr0yOH5Xngd1b98uOk=
+          ZX_SPARKLE_PRIVATE_KEY_B64: ${{ secrets.ZX_SPARKLE_PRIVATE_KEY_B64 }}
+        run: node .github/scripts/mac-site-release.mjs publish
