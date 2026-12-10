@@ -1207,7 +1207,7 @@ export async function recoverBrowserSession(cookies, signal, expected = {}, deps
     const identityRecovery = allowIdentityRenewal === true && error.code === "platform_limited" && error.platformLimitSource === "browser_identity";
     if ((!identityRecovery && error.code !== "login") || !credentials?.loginName || !credentials?.password || signal?.aborted) throw error;
     if (takeReloginSlot && !takeReloginSlot()) {
-      if (identityRecovery) throw error;
+      if (identityRecovery) throw Object.assign(error, { recoveryDeferred: true });
       throw Object.assign(new Error("登录失效，等待下一轮分批恢复"), { code: "login", recoveryDeferred: true });
     }
     // Reserve/persist the attempt before submitting, so a timeout or restart

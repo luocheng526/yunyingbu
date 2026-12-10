@@ -466,9 +466,11 @@ export function createLive2Collector(deps = {}) {
   async function holdPlatform(shop, phase, previous, error, source = "collection") {
     const prior = previous || {};
     const sameSession = prior.platformSessionVersion === phase.sessionVersion;
-    const attempts = (sameSession ? Number(prior.platformFailures) || 0 : 0) + 1;
+    const deferred = error.recoveryDeferred === true;
+    const attempts = (sameSession ? Number(prior.platformFailures) || 0 : 0) + (deferred ? 0 : 1);
     const minutes = Math.min(60, 20 * 2 ** (attempts - 1));
-    const reason = String(error.message || "京东暂时限制当前请求").slice(0, 120) + "；暂停重试" + minutes + "分钟";
+    const reason = String(error.message || "京东暂时限制当前请求").slice(0, 120) +
+      (deferred ? "；等待下一轮分批恢复" : "；暂停重试" + minutes + "分钟");
     await markCollectFail(shop, reason, phase);
     if (phase.superseded || phase.closed) return null;
     loginRetries.delete(shop.store);
@@ -477,7 +479,7 @@ export function createLive2Collector(deps = {}) {
     const row = { ...prior, shop: shop.store, online: false, offline: true, loginExpired: false,
       loginNeedsHuman: false, loginRetryAt: 0,
       pendingCollect: false, pendingUpdate: false, partialData: false, dataUnavailable: false,
-      platformLimited: true, platformRetryAt: clock() + minutes * 60000,
+      platformLimited: true, platformRetryAt: deferred ? phase.nextRecoveryBatchAt : clock() + minutes * 60000,
       platformFailures: attempts, platformSessionVersion: phase.sessionVersion,
       platformLimitSource: error.platformLimitSource || source,
       ...(error.loginAttempted ? { passwordAttemptedVersion: phase.sessionVersion } : {}),

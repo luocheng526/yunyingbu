@@ -84,3 +84,35 @@ test("a real challenge during identity renewal requires human verification and n
   } }), error => error.needsHuman === true && error.loginAttempted === true);
   assert.equal(attempts, 1);
 });
+
+test("six eligible identity renewals use three slots and queue the rest for the next ten-minute round", async () => {
+  await resetJingmaiStore();
+  const names = Array.from({ length: 6 }, (_, i) => String(i + 1));
+  for (const name of names) await saveSession(name, { shopId: name, cookies: jar("old"), authState: "ok" });
+  const start = Date.parse("2026-12-10T09:00:00+08:00");
+  let time = start, task, renewals = 0;
+  const published = [];
+  for (const name of names) published.push({ shop: name, platformLimited: true, platformFailures: 7,
+    platformSessionVersion: sessionVersionOf(await getSession(name)), platformRetryAt: time,
+    liveAmount: 37, paidAmount: 8, capturedAt: "2026/12/10 08:00:00", spendScope: "jzt-total" });
+  const collector = createLive2Collector({ storePath: "", clock: () => time, now: () => "2026/12/10 09:00:00",
+    listSessions, listSamples: async () => [], published, concurrency: 1,
+    loadOrg: async () => names.map(store => ({ store, shopId: store, enabled: true, login: "fixture", password: "fixture" })),
+    track: promise => { task = promise; }, client: {
+      recoverBrowserSession: (cookies, signal, hint) => recoverBrowserSession(cookies, signal, hint, {
+        readDeal: async cookies => { if (cookies[0].value === "old") throw limit(); return { dealAmount: 100 }; },
+        relogin: async () => { renewals++; return jar("fresh"); }
+      }), fetchHome: async () => ({ dealAmount: 100, totalSpend: 20, paidAmount: 20, paidDeal: 40, paidRoi: 2 })
+    }
+  });
+  await collector.start(""); await task;
+  const rows = (await collector.board("")).records;
+  assert.equal(renewals, 3);
+  const queued = rows.filter(r => r.platformLimited);
+  assert.equal(queued.length, 3);
+  assert.ok(queued.every(r => r.platformRetryAt === start + 600000 && r.platformFailures === 7));
+  time += 600000;
+  await collector.start(""); await task;
+  assert.equal(renewals, 6);
+  assert.equal((await collector.board("")).records.filter(r => r.online).length, 6);
+});
