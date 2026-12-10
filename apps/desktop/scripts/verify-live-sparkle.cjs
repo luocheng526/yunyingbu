@@ -61,7 +61,7 @@ async function main() {
           channel.platforms['darwin-universal'].edSignature === approved.edSignature) return approved;
     } catch { /* wait for release assets and channel propagation */ }
     await delay(2500);
-  }, 240_000);
+  }, 480_000);
 
   const install = '/Applications/甄选未来.app';
   assert.ok(!fs.existsSync(install), 'A pre-existing installation is present on the runner');
@@ -84,9 +84,12 @@ async function main() {
   const log = path.join(scratch, 'app.log');
   let installed = false;
   try {
-    const sparkle = prepareSparkle(scratch);
-    const old = buildApp({ version: previous, publicKey: process.env.ZX_SPARKLE_PUBLIC_KEY, sparkle,
-      destination: path.join(scratch, 'baseline') });
+    let old = process.env.ZX_SPARKLE_BASELINE_APP;
+    if (!old) {
+      const sparkle = prepareSparkle(scratch);
+      old = buildApp({ version: previous, publicKey: process.env.ZX_SPARKLE_PUBLIC_KEY, sparkle,
+        destination: path.join(scratch, 'baseline') });
+    }
     run('/usr/bin/ditto', [old, install]);
     installed = true;
     assert.equal(installedVersion(), previous);

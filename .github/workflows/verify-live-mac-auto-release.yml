@@ -1,0 +1,34 @@
+name: Verify a published Mac update on macOS
+
+on:
+  push:
+    branches: [codex/verify-live-mac-auto-release]
+    paths: [.github/workflows/verify-live-mac-auto-release.yml, apps/desktop/scripts/verify-live-sparkle.cjs]
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Open the previously distributed Mac installer
+        working-directory: apps/desktop
+        run: |
+          scratch=$(mktemp -d)
+          base=0.3.1758
+          curl -fsSL --retry 3 --max-time 180 -o "$scratch/baseline.dmg" "https://github.com/luocheng526/yunyingbu/releases/download/desktop-mac-v$base/ZhenxuanFuture-$base-mac-universal.dmg"
+          printf '%s  %s\n' dba440c1e9f76956c53ed0be46b142e4720c03a60e0bea6bc780bb5b75d11241 "$scratch/baseline.dmg" | shasum -a 256 -c
+          mkdir "$scratch/mount"
+          hdiutil attach "$scratch/baseline.dmg" -readonly -nobrowse -mountpoint "$scratch/mount"
+          trap 'hdiutil detach "$scratch/mount"' EXIT
+          version=$(curl -fsSL --retry 3 'https://zx.xingmaierp.cc/shared/app/desktop-update.json.js' | jq -er '.version')
+          [[ "$version" =~ ^0\.3\.[0-9]+$ ]] && (( ${version##*.} >= 1762 ))
+          ZX_SPARKLE_BASELINE_APP="$scratch/mount/甄选未来.app" node scripts/verify-live-sparkle.cjs "$base" "$version"
