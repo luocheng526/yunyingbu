@@ -10,7 +10,6 @@ const distributable = '甄选未来.app';
 const sparkleVersion = '2.10.1';
 const sparkleSHA = '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27';
 const dmgVersion = version => 'ZhenxuanFuture-' + version + '-mac-universal.dmg';
-const zipVersion = version => 'ZhenxuanFuture-' + version + '-mac-universal.zip';
 const run = (program, args, options = {}) => execFileSync(program, args, { cwd: root, stdio: 'inherit', ...options });
 
 function prepareSparkle(directory) {
@@ -81,13 +80,9 @@ function makeDmg(app, destination, contents = []) {
   } finally { fs.rmSync(staging, { recursive: true, force: true }); }
 }
 
-function makeZip(app, destination) {
-  run('/usr/bin/ditto', ['-c', '-k', '--keepParent', app, destination]);
-}
-
 function main() {
   const version = process.argv[2] || require(packageFile).version;
-  const publicKey = process.env.ZX_SPARKLE_PUBLIC_KEY;
+  const publicKey = process.env.ZX_SPARKLE_PUBLIC_KEY || fs.readFileSync(path.join(root, 'mac', 'release-public-key.txt'), 'utf8').trim();
   if (!/^[A-Za-z0-9+/]{43}=$/.test(publicKey || '')) throw new Error('需要设置 Sparkle 公钥 ZX_SPARKLE_PUBLIC_KEY');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'zx-sparkle-build-'));
   try {
@@ -100,4 +95,4 @@ function main() {
 }
 if (require.main === module) main();
 
-module.exports = { root, run, prepareSparkle, buildApp, makeDmg, makeZip, dmgVersion, zipVersion };
+module.exports = { root, run, prepareSparkle, buildApp, makeDmg, dmgVersion };

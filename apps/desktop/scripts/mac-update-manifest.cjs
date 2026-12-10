@@ -4,14 +4,19 @@ const { createHash, createPrivateKey, createPublicKey, sign } = require('node:cr
 const { createRequire } = require('node:module');
 const { releaseAssetUrl, validateManifest } = require('../update-policy.cjs');
 const { parseBlockMap } = require('../differential-update.cjs');
-const { version } = require('../package.json');
-const { notes, version: notesVersion } = require('../release-notes.json');
+const packageInfo = require('../package.json');
+const releaseNotes = require('../release-notes.json');
 
 async function main() {
-  if (notesVersion !== version) throw new Error('Release notes do not match the package');
-  const dist = path.join(__dirname, '..', 'dist');
+  const version = process.argv[2] || packageInfo.version;
   const url = releaseAssetUrl(version, false, true);
-  const archive = path.join(dist, new URL(url).pathname.split('/').at(-1));
+  const filename = new URL(url).pathname.split('/').at(-1);
+  const archive = process.argv[3] ? path.resolve(process.argv[3]) : path.join(__dirname, '..', 'dist', filename);
+  if (path.basename(archive) !== filename) throw new Error('The installation image filename does not match the release');
+  const dist = path.dirname(archive);
+  const notes = releaseNotes.version === version ? releaseNotes.notes : [
+    '支持 Mac App 右下角版本提醒、后台下载安装包和更新后重启。',
+  ];
   async function describe(filename) {
     const { size } = fs.statSync(filename);
     const hash = createHash('sha256');
@@ -35,7 +40,9 @@ async function main() {
   const map = fs.readFileSync(archive + '.blockmap');
   parseBlockMap(map, dmg.size);
 
-  const manifest = { schema: 1, version, notes, publishedAt: new Date().toISOString(), platforms: {
+  const publishedAt = process.env.ZX_SPARKLE_PUBLISHED_AT || new Date().toISOString();
+  if (!Number.isFinite(Date.parse(publishedAt))) throw new Error('Invalid release timestamp');
+  const manifest = { schema: 1, version, notes, publishedAt, platforms: {
     'darwin-universal-dmg': { url, ...dmg },
     'darwin-universal': { url, ...dmg, edSignature, blockMap: {
       size: map.length, sha256: createHash('sha256').update(map).digest('hex'),
