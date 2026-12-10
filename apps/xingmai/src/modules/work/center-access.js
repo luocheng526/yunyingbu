@@ -160,6 +160,9 @@ export function taskAssigneeIds(task){
 }
 export function isTaskAssignee(task,personId){return taskAssigneeIds(task).includes(personId);}
 export function taskVisible(ctx,t){return isTaskAssignee(t,ctx.me.id)||[t.publisher,t.reviewer,...(t.collaborators||[])].includes(ctx.me.id)||managedRecord(ctx,t)||inReserveTeam(ctx,t.team_id);}
+export function canReadTaskDetails(permissions){
+  return ['tasks','acceptance','overview','people','management','reports','statistics'].some(feature=>permissions.can(feature));
+}
 export function canEditTask(ctx,t){return ctx.director||t.publisher===ctx.me.id||(ctx.manager&&managedRecord(ctx,t)&&['主管','运营','助理','运营助理','员工'].includes(t.publisher_role));}
 export function canReviewTask(ctx,t){return ctx.director||(ctx.manager&&managedRecord(ctx,t));}
 export function canReplyToTask(ctx,task){

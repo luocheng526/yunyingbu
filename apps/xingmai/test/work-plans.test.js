@@ -6,10 +6,12 @@ import { resetPeopleStore, patchPerson } from '../src/modules/people/store.js';
 import { resetCenterRecords } from '../src/modules/work/center-db.js';
 import { resetOrgMemo } from '../src/modules/work/diary.js';
 import { workRouter } from '../src/modules/work/router.js';
+import { importTasks, resetTaskStore } from '../src/modules/work/tasks.js';
 
 test('work plans persist through HTTP requests and are visible to authorized teammates only', async t => {
   resetPeopleStore();
   resetCenterRecords();
+  resetTaskStore();
   await patchPerson(3, { name: '罗成', username: '罗成', role: '总监' });
   await patchPerson(11, { role: '主管' });
   await patchPerson(5, { role: '助理', supervisor: '杨润泽' });
@@ -63,4 +65,87 @@ test('work plans persist through HTTP requests and are visible to authorized tea
   assert.equal((await request(owner, monthId, { ...monthly, date: '2027-01-01' })).status, 400);
   assert.equal((await request(owner, monthId, monthly)).status, 200);
   assert.equal((await request(owner)).data.items.length, 2);
+
+  const wholeId = 'plan:' + randomUUID();
+  const whole = { ...input, schedule: 'week', date: '', title: '本周内完成' };
+  const wholePlan = (await request(owner, wholeId, whole)).data.item;
+  assert.deepEqual([wholePlan.date, wholePlan.startDate, wholePlan.endDate], ['', '2026-12-07', '2026-12-13']);
+  const betweenId = 'plan:' + randomUUID();
+  const range = { ...input, schedule: 'range', date: '', title: '跨日计划', startDate: '2026-12-10', endDate: '2026-12-12' };
+  assert.equal((await request(owner, betweenId, { ...range, endDate: '2026-12-08' })).status, 400);
+  assert.equal((await request(owner, betweenId, { ...range, endDate: '2026-12-14' })).status, 400);
+  const between = (await request(owner, betweenId, range)).data.item;
+  assert.deepEqual([between.date, between.startDate, between.endDate], ['', range.startDate, range.endDate]);
+  const completeRange = (await request(owner, betweenId, { action: 'status', revision: between.revision, status: 'done' })).data.item;
+  assert.deepEqual([completeRange.startDate, completeRange.endDate, completeRange.status], [range.startDate, range.endDate, 'done']);
+  assert.ok((await request(lead)).data.items.some(item => item.id === wholeId && item.schedule === 'week'));
+
+  const published = { id: 'published-to-owner', title: '核对活动清单', status: '待执行', due_at: '2026-12-11T18:00',
+    assignee: '5', publisher: '8', reviewer: '8', revision: 1, events: [] };
+  const privateTask = { ...published, id: 'owner-only', title: '确认库存', publisher: '3', reviewer: '3' };
+  const hiddenTask = { ...privateTask, id: 'other-team-task', assignee: '7' };
+  importTasks({ tasks: [published, privateTask, hiddenTask] });
+  const searchTasks = async (user, q) => (await fetch(base + '?' + new URLSearchParams({ view: 'plan-tasks', q }), {
+    headers: { 'x-test-user': encodeURIComponent(user) },
+  })).json();
+  const task = { id: published.id, title: published.title, status: published.status, dueDate: '2026-12-11' };
+  assert.equal((await request(owner)).data.canLinkTasks, true);
+  assert.deepEqual((await searchTasks(owner, '活动')).tasks, [task]);
+  assert.deepEqual((await searchTasks(owner, '库存')).tasks.map(item => item.id), [privateTask.id]);
+  assert.equal((await request(owner, betweenId, { ...range, revision: completeRange.revision, taskId: hiddenTask.id })).status, 404);
+
+  const linked = await request(owner, betweenId, { ...range, revision: completeRange.revision, taskId: published.id });
+  assert.equal(linked.status, 200, linked.data.error);
+  assert.deepEqual(linked.data.item.task, task);
+  assert.deepEqual((await request(lead)).data.items.find(item => item.id === betweenId).task, task);
+  const statusOnly = await request(owner, betweenId, { action: 'status', revision: linked.data.item.revision, status: 'doing' });
+  assert.deepEqual(statusOnly.data.item.task, task);
+  assert.equal((await searchTasks(owner, '活动')).tasks[0].status, published.status);
+
+  const monthLink = await request(owner, monthId, { ...monthly, revision: 1, taskId: privateTask.id });
+  assert.equal(monthLink.data.item.task.id, privateTask.id);
+  const teamMonth = (await request(lead)).data.items.find(item => item.id === monthId);
+  assert.equal(teamMonth.task, undefined);
+  assert.equal(teamMonth.taskUnavailable, undefined);
+  importTasks({ tasks: [published, hiddenTask] });
+  const retained = await request(owner, monthId, { ...monthly, revision: monthLink.data.item.revision, note: '编辑计划内容' });
+  assert.equal(retained.data.item.taskUnavailable, true);
+  const unlinked = await request(owner, monthId, { ...monthly, revision: retained.data.item.revision, taskId: '' });
+  assert.equal(unlinked.status, 200, unlinked.data.error);
+  assert.equal(unlinked.data.item.taskUnavailable, undefined);
+
+  const pendingMonth = await request(owner, monthId, { ...monthly, revision: unlinked.data.item.revision, taskId: published.id });
+  assert.equal(pendingMonth.status, 200, pendingMonth.data.error);
+  const act = async (user, action, revision) => {
+    const response = await fetch(base.replace(/center$/, 'tasks/action'), {
+      method: 'POST',
+      headers: { 'x-test-user': encodeURIComponent(user), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: published.id, action, revision, note: '活动清单核对完成' }),
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200, result.error);
+    return result.task;
+  };
+  const submitted = await act(owner, 'submit', published.revision);
+  assert.equal(submitted.status, '待检查');
+  const beforeApproval = (await request(owner)).data.items;
+  assert.equal(beforeApproval.find(item => item.id === betweenId).status, 'doing');
+  assert.equal(beforeApproval.find(item => item.id === monthId).status, 'todo');
+  const approved = await act(lead, 'approve', submitted.revision);
+  assert.equal(approved.status, '已完成');
+  for (const user of [owner, lead]) {
+    const plans = (await request(user)).data.items;
+    for (const planId of [betweenId, monthId]) {
+      const plan = plans.find(item => item.id === planId);
+      assert.equal(plan.status, 'done');
+      assert.equal(plan.completedByTask, true);
+      assert.equal(plan.task.status, '已完成');
+    }
+  }
+  const tryRestore = await request(owner, monthId, { action: 'status', status: 'todo', revision: pendingMonth.data.item.revision });
+  assert.equal(tryRestore.status, 200, tryRestore.data.error);
+  assert.equal(tryRestore.data.item.status, 'done');
+  const newLinkedPlan = await request(owner, 'plan:' + randomUUID(), { ...input, taskId: published.id });
+  assert.equal(newLinkedPlan.status, 200, newLinkedPlan.data.error);
+  assert.equal(newLinkedPlan.data.item.status, 'done');
 });

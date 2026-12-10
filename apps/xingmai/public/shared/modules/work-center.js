@@ -127,7 +127,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-navigation-cleanup',mount(root,loadPlanner){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-plan-task-completion',mount(root,loadPlanner){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let plans,planRequest,planSeed,planError=false,planDestination;
     let planPeriod='week';
@@ -187,16 +187,32 @@
       plans=planRequest=planSeed=undefined;
       planError=false;
     }
+    async function refreshPlanItems(){
+      const planner=plans;
+      if(!planner){resetPlanData();return;}
+      planRequest=undefined;
+      const pending=loadPlanSeed();
+      try{
+        const [active,seed]=await Promise.all([planner,pending]);
+        if(plans===planner&&planRequest===pending)active.replaceItems(seed.items);
+      }catch{
+        if(plans===planner&&!planRequest)resetPlanData();
+      }
+    }
     function mountPlans(target){
       target.innerHTML='<p class="wc-loading" role="status">正在读取工作计划…</p>';
       plans ||= Promise.all([loadPlanner(),loadPlanSeed()]).then(([,seed])=>
         window.XmWorkPlans.create(seed,async (id,fields)=>{
           const result=await api('center',{...fields,resource:'plan',id},'PUT',readSignal());
-          const index=seed.items.findIndex(item=>item.id===id);
-          if(index<0)seed.items.push(result.item);
-          else seed.items[index]=result.item;
+          const overviewItems=(planSeed||seed).items;
+          const index=overviewItems.findIndex(item=>item.id===id);
+          if(index<0)overviewItems.push(result.item);
+          else overviewItems[index]=result.item;
           updatePlanPanel();
           return result;
+        },{
+          searchTasks:query=>api('center?'+new URLSearchParams({view:'plan-tasks',q:query}),undefined,'GET',readSignal()),
+          openTask:taskDetail
         })
       );
       const pending=plans;
@@ -249,8 +265,12 @@
         }
       }
     }
-    function paintTab(){
-      if(tab==='plans')return paint();
+    async function paintTab(){
+      if(tab==='plans'){
+        await refreshPlanItems();
+        if(alive&&tab==='plans')paint();
+        return;
+      }
       if(tab==='overview'&&filters.from!==filters.to){filters.from=filters.to;return reload();}
       if(tab==='reports'||data?.shopDiarySummary)return reload();
       paint();
@@ -2457,7 +2477,9 @@
         await taskDetail(body.id,result.task?.events.at(-1)?.id);
         return;
       }
-      closeDialog();notify('已保存');await reload();
+      closeDialog();notify('已保存');
+      if(kind==='taskAction'&&body.action==='approve')await refreshPlanItems();
+      await reload();
     }catch(err){if(error)error.innerHTML=`<div class="wc-error">${esc(err.message)}</div>`;else notify(err.message,true);}finally{buttons.forEach(b=>b.disabled=false);}}, {signal:abort.signal});
     reload();
     const badgeTimer=setInterval(refreshTabBadges,30000);

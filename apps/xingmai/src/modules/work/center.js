@@ -14,9 +14,9 @@ import { reminderStatus, taskReminderPlan } from './reminders.js';
 import { acknowledgeNotice, enableDesktopReminders, unreadDesktopNotices } from './desktop-notices.js';
 import { exportWorkCenter } from './center-export.js';
 import { workLink } from './dingtalk.js';
-import { taskAssigneeIds, isTaskAssignee, canReplyToTask } from './center-access.js';
+import { taskAssigneeIds, isTaskAssignee, canReplyToTask, canReadTaskDetails } from './center-access.js';
 import { unreadTaskReplies } from './center-db.js';
-import { listPlans, savePlan } from './plans.js';
+import { listPlans, listPlanTasks, savePlan } from './plans.js';
 
 const MAX_RANGE=366;
 const clean=(v,n=4000)=>String(v||'').trim().slice(0,n);
@@ -389,6 +389,10 @@ centerRouter.get('/',wrap((req,res)=>{
     res.set('Cache-Control','private, no-store');
     return listPlans(req.user);
   }
+  if(req.query.view==='plan-tasks'){
+    res.set('Cache-Control','private, no-store');
+    return listPlanTasks(req.user,req.query.q);
+  }
   if(req.query.diaryTeamId)res.set('Cache-Control','private, no-store');
   return centerData(req.user,req.query);
 }));
@@ -402,7 +406,7 @@ centerRouter.get('/badges',wrap((req,res)=>{
 }));
 centerRouter.get('/reminders',wrap(async req=>{const ctx=await access(req.user);if(!canUseWorkSettings(ctx))fault('组织中心未授予工作设置进入权限',403);return reminderStatus(ctx);}));
 centerRouter.get('/tasks/:id',wrap(async req=>{
-  if(!['tasks','acceptance','overview','people','management','reports','statistics'].some(f=>permissionsFor(req.user,'work').can(f)))fault('组织中心未授予查看任务权限',403);
+  if(!canReadTaskDetails(permissionsFor(req.user,'work')))fault('组织中心未授予查看任务权限',403);
   const {ctx,rows}=await visibleTasks(req.user);const task=rows.find(t=>t.id===req.params.id);
   if(!task)fault('没有这条任务',404);
   return {ok:true,task:{...decorate(ctx,task),canReply:canReplyToTask(ctx,task)},children:rows.filter(t=>t.parent_id===task.id).map(t=>decorate(ctx,t))};
