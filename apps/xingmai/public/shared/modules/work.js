@@ -3411,9 +3411,10 @@
   workScripts.set(src, pending);
   return pending;
  }
- const planAssetsVersion = 'work-plan-task-completion';
+ const centerScriptVersion = 'work-plan-task-completion';
+ const planAssetsVersion = 'work-plan-status-options';
  function loadPlanner() {
-  const cssPath = '/shared/modules/work-plans.css?v=work-plan-web-width';
+  const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;
   let css = document.getElementById('work-plans-css');
   if (!css) {
    css = document.createElement('link');
@@ -3447,8 +3448,8 @@
     root.innerHTML = '<div style="padding:32px" role="status">正在打开工作中心…</div>';
     try {
      await Promise.all([
-      loadWorkScript('/shared/modules/work-center.js?v=' + planAssetsVersion, function () {
-       return window.XmWorkCenter?.entryVersion === planAssetsVersion && typeof window.XmWorkCenter.mount === 'function';
+      loadWorkScript('/shared/modules/work-center.js?v=' + centerScriptVersion, function () {
+       return window.XmWorkCenter?.entryVersion === centerScriptVersion && typeof window.XmWorkCenter.mount === 'function';
       }, retry),
       loadWorkScript('/shared/modules/work-tasks.js?v=work-daily-draft-history', function () {
        return window.XmWorkRich?.entryVersion === 'work-daily-draft-history' && typeof window.XmWorkRich.style === 'function';

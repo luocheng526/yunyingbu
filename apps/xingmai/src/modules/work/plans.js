@@ -112,7 +112,7 @@ export async function savePlan(user, id, input = {}) {
   }
   const [linkedTask] = next.taskId ? await reminderTasks(next.taskId) : [];
   if (next.taskId && next.taskId !== previous?.taskId && !canSeeLinkedTask(ctx, linkedTask)) fault('关联任务不存在或你无权查看', 404);
-  if (input.action === 'status' || (previous && Object.hasOwn(input, 'status'))) {
+  if (input.action === 'status' || Object.hasOwn(input, 'status')) {
     if (!statuses.has(input.status)) fault('计划状态无效');
     if (linkedTask?.status !== '已完成') {
       if (input.status === 'done' && next.status !== 'done') next.prior = next.status;

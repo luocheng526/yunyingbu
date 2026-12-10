@@ -5,6 +5,8 @@
   const days = ['一', '二', '三', '四', '五', '六', '日'];
   const detailRanges = [['day', '当天'], ['week', '本周'], ['month', '本月']];
   const statuses = { todo: '未开始', doing: '进行中', blocked: '有阻塞', done: '已完成' };
+  const statusChoices = Object.entries(statuses);
+  const statusOptions = selected => statusChoices.map(([id, label]) => `<option value="${id}" ${id === selected ? 'selected' : ''}>${label}</option>`).join('');
   const iso = date => date.toISOString().slice(0, 10);
   const shift = (date, amount) => iso(new Date(Date.parse(date) + amount * 86400000));
   const weekday = date => (new Date(date).getUTCDay() + 6) % 7;
@@ -26,7 +28,7 @@
   const completed = items => items.filter(item => item.status === 'done').length;
 
   window.XmWorkPlans = {
-    entryVersion: 'work-plan-task-completion',
+    entryVersion: 'work-plan-status-options',
     create(seed, savePlan, { searchTasks, openTask }) {
       const { today, viewer, people, canWrite, canLinkTasks } = seed;
       const users = new Map(people.map(person => [person.id, person]));
@@ -78,7 +80,7 @@
         return item;
       }
 
-      async function changeStatus(item, target, message, undo = false) {
+      async function changeStatus(item, target, message, { undo = false, field = 'complete' } = {}) {
         if (saving.has(item.id)) return;
         saving.add(item.id);
         try {
@@ -91,7 +93,7 @@
           saving.delete(item.id);
         }
         if (host?.querySelector('dialog:modal')) refreshAfterEditor = true;
-        else if (host?.isConnected) render(`[data-complete="${CSS.escape(item.id)}"]`);
+        else if (host?.isConnected) render(`[data-${field}="${CSS.escape(item.id)}"]`);
       }
 
       function period(kind) {
@@ -118,7 +120,7 @@
         const options = (choices, value) => choices.map(([id, name]) => `<option value="${escape(id)}" ${id === value ? 'selected' : ''}>${escape(name)}</option>`).join('');
         const groupOptions = options([['', '全部小组'], ...groups], group);
         const memberOptions = options([['', '全部成员'], ...people.filter(person => !group || person.groupId === group).map(person => [person.id, person.name])], member);
-        const statusesMarkup = options([['', '全部状态'], ['open', '待完成'], ['blocked', '有阻塞'], ['done', '已完成']], status);
+        const statusesMarkup = options([['', '全部状态'], ['open', '待完成'], ...statusChoices], status);
         const statusFilter = `<select name="status" aria-label="计划状态">${statusesMarkup}</select>`;
         const reset = group || member || status || keyword ? button('reset', '清除筛选', 'wp-link wp-reset') : '';
         return `<div class="wp-controls wp-filter" role="group" aria-label="团队筛选"><select name="group" aria-label="小组">${groupOptions}</select><select name="member" aria-label="成员">${memberOptions}</select>${statusFilter}<input type="search" name="keyword" class="wp-search" placeholder="搜人名或事项" aria-label="搜人名或事项" value="${escape(keyword)}">${reset}</div>`;
@@ -205,6 +207,11 @@
         return `<input type="checkbox" data-complete="${escape(item.id)}" aria-label="${escape(label)}" ${item.status === 'done' ? 'checked' : ''} ${item.completedByTask || saving.has(item.id) ? 'disabled' : ''}>`;
       }
 
+      function planStatus(item) {
+        if (scope !== 'mine' || !canWrite || item.completedByTask) return tag(item);
+        return `<select class="wp-tag wp-status-select ${item.status}" data-plan-status="${escape(item.id)}" aria-label="${escape(item.title)}的状态" ${saving.has(item.id) ? 'disabled' : ''}>${statusOptions(item.status)}</select>`;
+      }
+
       function itemLink(item) {
         return button('details', escape(item.title), 'wp-link wp-item-link', `data-id="${escape(item.id)}"`);
       }
@@ -237,7 +244,7 @@
           const kind = item.kind === 'week' ? '周计划' : '月计划';
           const type = mixed ? `<span data-kind="${item.kind}"><span class="wp-kind">${kind}</span></span>` : '';
           const meta = `${type}${!daily || item.schedule === 'week' || item.schedule === 'range' ? `<span>${scheduleLabel(item)}</span>` : ''}`;
-          return `<article class="wp-detail-record" data-highlighted="${focusedPlan === item.id}"><div class="wp-detail-record-head"><div class="wp-detail-record-title">${!isTeam && canWrite ? checkbox(item) : ''}<${heading}>${itemLink(item)}</${heading}></div>${tag(item)}</div><div class="wp-detail-meta">${meta}${owner}</div>${taskLink(item)}${note}</article>`;
+          return `<article class="wp-detail-record" data-highlighted="${focusedPlan === item.id}"><div class="wp-detail-record-head"><div class="wp-detail-record-title">${!isTeam && canWrite ? checkbox(item) : ''}<${heading}>${itemLink(item)}</${heading}></div>${planStatus(item)}</div><div class="wp-detail-meta">${meta}${owner}</div>${taskLink(item)}${note}</article>`;
         }
 
         const records = isTeam && !mixed ? [...groups].map(([id, name]) => {
@@ -477,9 +484,9 @@
         const key = item?.period || period(kind);
         const min = kind === 'week' ? key : key + '-01';
         const max = kind === 'week' ? shift(key, 6) : monthEnd(key);
-        const statusField = item && !readOnly ? `<div class="wp-detail-field">${item.completedByTask ?
+        const statusField = !readOnly ? `<div class="wp-detail-field">${item?.completedByTask ?
           '<span>状态</span><p class="wp-muted">已随关联任务完成</p>' :
-          `<label for="wp-plan-status">状态</label><select id="wp-plan-status" name="status">${Object.entries(statuses).map(([id, label]) => `<option value="${id}" ${id === item.status ? 'selected' : ''}>${label}</option>`).join('')}</select>`}</div>` : '';
+          `<label for="wp-plan-status">状态</label><select id="wp-plan-status" name="status">${statusOptions(item?.status || 'todo')}</select>`}</div>` : '';
         const fields = readOnly ? `<div class="wp-dialog-body"><p class="wp-muted">${escape(owner.name)} · ${escape(owner.group)} · ${scheduleLabel(item)}</p><div>${tag(item)}</div>${taskLink(item)}${item.note ? `<p>${escape(item.note)}</p>` : '<p class="wp-muted">暂无备注。</p>'}</div>` :
           `<form class="wp-dialog-body" data-plan-edit data-id="${escape(item?.id || `plan:${crypto.randomUUID()}`)}" data-kind="${kind}" data-period="${key}" data-revision="${item?.revision ?? 0}"><label>计划名称<input name="title" required maxlength="90" value="${escape(item?.title)}"></label>${planTimeFields(item, kind, date, min, max)}${statusField}${taskFields(item)}<div class="wp-detail-field"><label for="wp-plan-note">详细内容</label><textarea id="wp-plan-note" name="note" maxlength="350" rows="5" placeholder="可填写执行要点、交付结果或备注">${escape(item?.note)}</textarea></div><p class="wp-error" role="alert" hidden></p><div class="wp-dialog-actions">${button('close', '取消')}<button type="submit" class="wp-primary">保存</button></div></form>`;
         dialog.innerHTML = `<header class="wp-head"><h2 id="wp-dialog-title">${heading}</h2>${button('close', '×', '', 'aria-label="关闭详情"')}</header>${fields}${readOnly ? reviewNavigation(item) : ''}`;
@@ -598,11 +605,15 @@
           if (name === 'group') { group = value; member = ''; }
           else if (name === 'member') member = value;
           else if (name === 'status') status = value;
-          else if (dataset.complete && scope === 'mine' && canWrite) {
-            const item = items.find(entry => entry.id === dataset.complete && entry.owner === viewer);
-            if (!item || saving.has(item.id)) return;
+          else if ((dataset.complete || dataset.planStatus) && scope === 'mine' && canWrite) {
+            const item = items.find(entry => entry.id === (dataset.complete || dataset.planStatus) && entry.owner === viewer);
+            if (!item || saving.has(item.id) || item.completedByTask) return;
+            const target = dataset.planStatus ? value : checked ? 'done' : item.prior || 'todo';
+            if (!Object.hasOwn(statuses, target) || item.status === target) return;
             event.target.disabled = true;
-            void changeStatus(item, checked ? 'done' : item.prior || 'todo', checked ? '事项已标记为完成。' : '事项已恢复为待完成。', checked);
+            void changeStatus(item, target, `计划状态已更新为「${statuses[target]}」。`, {
+              undo: target === 'done', field: dataset.planStatus ? 'plan-status' : 'complete'
+            });
             return;
           } else return;
           focusedPlan = '';

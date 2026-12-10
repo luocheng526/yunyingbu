@@ -148,4 +148,15 @@ test('work plans persist through HTTP requests and are visible to authorized tea
   const newLinkedPlan = await request(owner, 'plan:' + randomUUID(), { ...input, taskId: published.id });
   assert.equal(newLinkedPlan.status, 200, newLinkedPlan.data.error);
   assert.equal(newLinkedPlan.data.item.status, 'done');
+
+  for (const draft of [input, monthly]) {
+    const inProgressId = 'plan:' + randomUUID();
+    assert.equal((await request(owner, inProgressId, { ...draft, status: 'invalid' })).status, 400);
+    const inProgress = await request(owner, inProgressId, { ...draft, status: 'doing' });
+    assert.equal(inProgress.status, 200, inProgress.data.error);
+    assert.equal(inProgress.data.item.status, 'doing');
+    const markedDone = await request(owner, inProgressId, { action: 'status', revision: inProgress.data.item.revision, status: 'done' });
+    assert.equal(markedDone.data.item.prior, 'doing');
+    assert.equal((await request(lead)).data.items.find(item => item.id === inProgressId).status, 'done');
+  }
 });
