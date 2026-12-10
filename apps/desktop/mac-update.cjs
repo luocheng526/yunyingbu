@@ -26,10 +26,10 @@ async function prepareMacUpdate({ executable = process.execPath, file, update, l
       response.end('<?xml version="1.0" encoding="UTF-8"?>' +
         '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>' +
         '<title>甄选未来</title><item><title>' + update.version + '</title><sparkle:version>' + update.version +
-        '</sparkle:version><enclosure url="' + origin + prefix + '/update.zip" type="application/octet-stream" length="' +
+        '</sparkle:version><enclosure url="' + origin + prefix + '/update.dmg" type="application/octet-stream" length="' +
         update.size + '" sparkle:edSignature="' + update.edSignature + '" sparkle:installationType="application"/></item></channel></rss>');
-    } else if (request.url === prefix + '/update.zip') {
-      response.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': update.size });
+    } else if (request.url === prefix + '/update.dmg') {
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': update.size });
       pipeline(createReadStream(file), response, () => {});
     } else {
       response.writeHead(404).end();

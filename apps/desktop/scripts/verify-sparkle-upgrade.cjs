@@ -8,7 +8,7 @@ const path = require('node:path');
 const { pipeline } = require('node:stream');
 const { setTimeout: delay } = require('node:timers/promises');
 const { macManifestUrl, releaseAssetUrl } = require('../update-policy.cjs');
-const { root, run, prepareSparkle, buildApp, makeDmg, makeZip, dmgVersion, zipVersion } = require('./pack-sparkle.cjs');
+const { root, run, prepareSparkle, buildApp, makeDmg, dmgVersion } = require('./pack-sparkle.cjs');
 
 const oldVersion = '0.3.1758';
 const newVersion = '0.3.1759';
@@ -123,8 +123,8 @@ async function main() {
     const sparkle = prepareSparkle(scratch);
     const oldApp = buildApp({ version: oldVersion, publicKey, sparkle, destination: path.join(scratch, 'old'), smoke });
     const newApp = buildApp({ version: newVersion, publicKey, sparkle, destination: path.join(scratch, 'new'), smoke });
-    zip = path.join(scratch, zipVersion(newVersion));
-    makeZip(newApp, zip);
+    zip = path.join(scratch, dmgVersion(newVersion));
+    makeDmg(newApp, zip);
     const archive = fs.readFileSync(zip);
     const edSignature = sign(null, archive, pair.privateKey).toString('base64');
     macFeed = { schema: 1, version: newVersion, notes: ['通过 Sparkle 更新并重启'], platforms: {
@@ -173,8 +173,7 @@ async function main() {
 
     const dist = path.join(root, 'dist');
     fs.mkdirSync(dist, { recursive: true });
-    const next = path.join(scratch, dmgVersion(newVersion));
-    makeDmg(newApp, next);
+    const next = zip;
     const report = path.join(scratch, 'Sparkle-QA.txt');
     fs.writeFileSync(report, '0.3.1758 → 0.3.1759\n' +
       'Verified: notification, download, one click, replacement and app relaunch.\n' +

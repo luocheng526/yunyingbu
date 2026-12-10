@@ -43,7 +43,7 @@ Mac 包须在 macOS 上执行 `pnpm pack:mac`，正式分发需要公司的 Appl
 
 Mac 和 Windows 使用相同的工作台、提醒和版本窗口。安装时将通用 DMG 中的 App 拖进「应用程序」，要求 macOS 13 或更新。菜单栏可重新打开窗口和设置登录启动。
 
-在 macOS 上设置 `ZX_SPARKLE_PUBLIC_KEY`（32 字节 Ed25519 公钥的 Base64 值），运行 `pnpm pack:mac` 生成 DMG 和更新 ZIP。Mac 构建使用临时本机代码签名。用同一把项目密钥为更新包签名，构建机通过 `ZX_SPARKLE_PRIVATE_KEY_FILE` 指定 Ed25519 PEM 私钥文件，然后运行 `node scripts/mac-update-manifest.cjs` 生成发布清单。私钥不进入安装包或仓库。发布资产使用 `desktop-mac-v<版本>`。客户端后台下载并校验大小与 SHA256，用户点「更新并重启」后 Sparkle 再校验 Ed25519 签名并安装。
+在 macOS 上设置 `ZX_SPARKLE_PUBLIC_KEY`（32 字节 Ed25519 公钥的 Base64 值），运行 `pnpm pack:mac` 生成供安装和 Sparkle 更新共用的 DMG。Mac 构建使用临时本机代码签名。用同一把项目密钥为更新包签名，构建机通过 `ZX_SPARKLE_PRIVATE_KEY_FILE` 指定 Ed25519 PEM 私钥文件，然后运行 `node scripts/mac-update-manifest.cjs` 生成发布清单。私钥不进入安装包或仓库。发布资产使用 `desktop-mac-v<版本>`。客户端后台下载 DMG 并校验大小与 SHA256，用户点「更新并重启」后 Sparkle 再校验 Ed25519 签名并安装。
 
 在 Mac 测试环境运行 `node scripts/verify-sparkle-upgrade.cjs`，构建 0.3.1758 和 0.3.1759，用隔离的本机更新服务触发实际升级。验收包使用本次运行生成的隔离密钥，与面向员工的版本使用不同的应用标识。
 
