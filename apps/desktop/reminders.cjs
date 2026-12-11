@@ -4,6 +4,7 @@ const path = require('node:path');
 const BASE = '/api/work/center';
 const POLL_MS = 15000;
 const SNOOZE_MS = 30 * 60000;
+const UPDATE_QUIET_KEY = 'update:quiet-until';
 const taskPriorityRanks = new Map([['紧急', 4], ['高', 3], ['普通', 2], ['低', 1]]);
 const priorityRank = item => taskPriorityRanks.get(item.priority) ?? taskPriorityRanks.get('普通');
 
@@ -212,9 +213,11 @@ class Reminders {
   }
 
   render() {
+    const now = this.now();
+    const updatesMuted = this.dispositions[UPDATE_QUIET_KEY]?.until > now;
     const available = [...this.items.values()].filter(item => {
       const choice = this.dispositions[this.dispositionKey(item)];
-      return !choice?.dismissed && !(choice?.until > this.now());
+      return !(item.update && updatesMuted) && !choice?.dismissed && !(choice?.until > now);
     });
     const work = available.filter(item => !item.update);
     const shown = work.find(item => item.key === this.current?.key);
@@ -231,12 +234,14 @@ class Reminders {
   act(key, action) {
     const item = [this.current, this.updateCurrent].find(candidate => candidate?.key === key);
     if (!item || !['open', 'confirm', 'later', 'today'].includes(action)) return null;
-    if (action === 'today' && !item.today) return null;
-    if (action === 'later' || action === 'today') {
-      const until = action === 'today'
-        ? new Date(this.now()).setHours(24, 0, 0, 0)
-        : this.now() + SNOOZE_MS;
-      this.defer(item, until);
+    if (action === 'today') {
+      if (!item.update || !item.today) return null;
+      this.record(UPDATE_QUIET_KEY, { until: new Date(this.now()).setHours(24, 0, 0, 0) });
+      this.render();
+      return item;
+    }
+    if (action === 'later') {
+      this.defer(item, this.now() + SNOOZE_MS);
       return item;
     }
     let choice = { dismissed: true };

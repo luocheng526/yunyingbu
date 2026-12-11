@@ -199,8 +199,13 @@ server.listen(0, '127.0.0.1', async () => {
     assert.equal(releasePopup.isAlwaysOnTop(), true);
     assert.equal(releasePopup.getBounds().height,116);
     assert.equal(await releasePopup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.11');
-    await waitFor(() => releasePopup.webContents.executeJavaScript("!document.querySelector('[data-action=open]').disabled"), 'active update button');
-    await releasePopup.webContents.executeJavaScript("document.querySelector('[data-action=open]').click()");
+    await releasePopup.webContents.executeJavaScript("document.querySelector('[data-action=today]').click()");
+    await waitFor(() => !releasePopup.isVisible(), 'today button hides the update alert');
+    update({ status:'error', phase:'download', message:'连接中断' });
+    assert.equal(releasePopup.isVisible(), false);
+    update({ status:'ready', phase:undefined, message:'' });
+    assert.equal(releasePopup.isVisible(), false);
+    await main.webContents.executeJavaScript('window.XmDesktop.updates.open()');
     const versionWindow = await waitFor(() => BrowserWindow.getAllWindows().find(w => w.getTitle() === '甄选未来 · 版本更新' && w.isVisible()), 'independent version window');
     const versionUI = () => versionWindow.webContents.executeJavaScript(`({
       title:document.querySelector('h1').textContent, version:document.querySelector('#next-version').textContent,

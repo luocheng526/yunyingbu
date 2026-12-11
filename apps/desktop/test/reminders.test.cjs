@@ -125,22 +125,33 @@ test('snoozing an update brings it back without dismissing or acknowledging a wo
   assert.equal(state.calls.some(call => call.pathname.endsWith('/read')), false);
 });
 
-test('today dismissal expires at local midnight and leaves task reminders available', async t => {
+test('today dismissal survives new releases, download failures and restarts until local midnight', async t => {
   const state = fixture(t);
   const client = state.setup();
   const start = new Date(2026, 11, 5, 23, 40).getTime();
   state.advance(start - 100);
-  const update = updateNotice({ status: 'ready', update: { version: '0.2.8' } });
+  const update = updateNotice({ status: 'available', update: { version: '0.2.8' } });
   client.offer(update);
   client.act(update.key, 'today');
-  await client.poll();
+  assert.equal(state.latestUpdate(), null);
+  const nextRelease = { version: '0.2.9' };
+  client.offer(updateNotice({ status: 'available', update: nextRelease }));
+  assert.equal(state.latestUpdate(), null);
+  client.offer(updateNotice({ status: 'error', phase: 'download', update: nextRelease }));
+  assert.equal(state.latestUpdate(), null);
+
+  const restarted = state.setup();
+  const ready = updateNotice({ status: 'ready', update: nextRelease });
+  restarted.offer(ready);
+  assert.equal(state.latestUpdate(), null);
+  await restarted.poll();
   assert.equal(state.latest().id, task.id);
-  const choice = client.dispositions[client.dispositionKey(update)];
-  assert.equal(choice.until, new Date(2026, 11, 6).getTime());
-  state.advance(20 * 60000);
-  client.act(state.latest().key, 'confirm');
-  if (state.latest()?.id === report.id) client.act(state.latest().key, 'confirm');
-  assert.equal(state.latestUpdate()?.key, update.key);
+  state.advance(20 * 60000 - 1);
+  await restarted.poll();
+  assert.equal(state.latestUpdate(), null);
+  state.advance(1);
+  await restarted.poll();
+  assert.equal(state.latestUpdate()?.key, ready.key);
 });
 
 test('keeps work navigation on the company work route and the window inside the Windows work area', () => {
