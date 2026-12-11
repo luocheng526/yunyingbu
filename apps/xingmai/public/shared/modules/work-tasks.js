@@ -29,7 +29,35 @@
     return "blue";
   }
 
+  var observedWorkPanes = new WeakSet();
+
+  function orderWorkCenterTabs(page) {
+    if (page.nodeType !== 1 || !page.matches("main.wc")) return;
+    var nav = page.querySelector(".wc-navigation-row > .wc-nav");
+    if (!nav) return;
+    var plans = nav.querySelector(':scope > button[data-id="plans"]');
+    var performance = nav.querySelector(':scope > button[data-id="assistant-efficiency"]');
+    if (plans && performance && plans.previousElementSibling === performance) {
+      nav.insertBefore(plans, performance);
+    }
+  }
+
+  // Work Center replaces its main element on tab changes. Keep the actual
+  // buttons in display order so keyboard navigation follows the same order.
+  function watchWorkCenterTabs() {
+    var pane = document.querySelector('.xm-pane[data-xm-href="/work"]');
+    if (!pane || observedWorkPanes.has(pane)) return;
+    observedWorkPanes.add(pane);
+    Array.from(pane.children).forEach(orderWorkCenterTabs);
+    new MutationObserver(function (records) {
+      records.forEach(function (record) {
+        Array.from(record.addedNodes).forEach(orderWorkCenterTabs);
+      });
+    }).observe(pane, { childList: true });
+  }
+
   function ensureStyle() {
+    watchWorkCenterTabs();
     var old = document.getElementById("work-task-style");
     if (old && old.dataset.version === "chat-input-1") return;
     if (old) old.remove();
