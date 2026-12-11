@@ -1,24 +1,24 @@
 {
   "schema": 1,
-  "version": "0.3.1788",
-  "publishedAt": "2026-12-11T05:59:33.102Z",
+  "version": "0.3.1789",
+  "publishedAt": "2026-12-11T06:31:27.714Z",
   "notes": [
     "已同步版本发布中心的正式版本。"
   ],
   "platforms": {
     "darwin-universal-dmg": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-mac-v0.3.1788/ZhenxuanFuture-0.3.1788-mac-universal.dmg",
-      "size": 248854765,
-      "sha256": "98cf9d08d99b35f2af65b99db236a9674482c16f0f1c0d1d5c93207d2dc6aba6"
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-mac-v0.3.1789/ZhenxuanFuture-0.3.1789-mac-universal.dmg",
+      "size": 248866117,
+      "sha256": "642aec542565b80f6c8d9569f16e4662d6f69322a827d6c7337c7b3fd94e0af9"
     },
     "darwin-universal": {
-      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-mac-v0.3.1788/ZhenxuanFuture-0.3.1788-mac-universal.dmg",
-      "size": 248854765,
-      "sha256": "98cf9d08d99b35f2af65b99db236a9674482c16f0f1c0d1d5c93207d2dc6aba6",
-      "edSignature": "hodACvNSWZzf/rgXQywWnAmuLgflh1Y2M0IPhAW0S/nRGNYkGibvxZz8tFWtxmaTmhpnspXnh0xRFFuvgniLCA==",
+      "url": "https://github.com/luocheng526/yunyingbu/releases/download/desktop-mac-v0.3.1789/ZhenxuanFuture-0.3.1789-mac-universal.dmg",
+      "size": 248866117,
+      "sha256": "642aec542565b80f6c8d9569f16e4662d6f69322a827d6c7337c7b3fd94e0af9",
+      "edSignature": "zzb5XsXn8qcTazHtAsnE2b4PYr7v6BkljO/zn9lQveUuOh0f9xTImPcpEtzhtvHPbe6X/ouuMDHovJ719o9pCw==",
       "blockMap": {
-        "size": 259120,
-        "sha256": "4e7af3bded7cf1b241cd7e8cdccc80933c668c24437959444287a33b39908c7b"
+        "size": 259246,
+        "sha256": "015793de87da70db1e786bcd3d0d6270c376dd55ca1fa605111ec7cfcf683594"
       }
     }
   }
