@@ -37,11 +37,15 @@ const server = http.createServer((req, res) => {
   res.write(`<!doctype html><title>Workspace</title>
     <style>
       body { margin: 0; }
+      .xm-topbar, .xm-tabs, .xm-brand, .xm-logo { display: flex; align-items: center; }
       html:has(#xm-content) .xm-shell { height: 100vh !important; min-height: 100vh !important; }
     </style>
-    <div class="xm-shell"><aside class="xm-sider">网页导航</aside>
+    <div class="xm-shell"><aside class="xm-sider">
+      <div class="xm-brand"><a class="xm-logo" href="/home">首页</a></div>
+    </aside>
       <main class="xm-main"><header class="xm-topbar">
-        <div class="xm-tabs" style="flex:1"><button class="xm-tab">工作台</button></div>
+        <div class="xm-tabs" style="flex:1"><div class="xm-tab" role="tab">工作台<button class="xm-tab-close" aria-label="关闭工作台">×</button></div></div>
+        <div class="xm-user"><a href="/me">用户</a><button type="button">App 更新</button></div>
       </header>
       <div class="xm-workspace"><div id="xm-content"></div></div></main>
     </div><script>
@@ -89,8 +93,13 @@ function assertWindowDragRegions(evaluate, workspace) {
     return {
       grip: region(grip),
       gripWidth: grip?.getBoundingClientRect().width || 0,
+      topbar: region(document.querySelector('.xm-topbar')),
       tabs: region(tabs),
       tab: region(tabs?.querySelector('.xm-tab')),
+      tabClose: region(tabs?.querySelector('.xm-tab-close')),
+      brand: region(document.querySelector('.xd-sidebar .xm-brand')),
+      logo: region(document.querySelector('.xd-sidebar .xm-logo')),
+      userActions: [...document.querySelectorAll('.xm-topbar .xm-user :is(a, button)')].map(region),
       close: region(document.querySelector('#xd-controls button[title="关闭 App"]'))
     };
   })()`).then(regions => {
@@ -101,9 +110,16 @@ function assertWindowDragRegions(evaluate, workspace) {
       assert.equal(regions.gripWidth, 0);
     }
     if (workspace) {
-      assert.equal(regions.tabs, process.platform === 'darwin' ? 'drag' : 'no-drag');
+      assert.equal(regions.topbar, 'drag');
+      assert.equal(regions.tabs, 'drag');
       assert.equal(regions.tab, 'no-drag');
+      assert.equal(regions.tabClose, 'no-drag');
+      assert.deepEqual(regions.userActions, ['no-drag', 'no-drag']);
       assert.equal(regions.close, 'no-drag');
+      if (process.platform === 'win32') {
+        assert.equal(regions.brand, 'drag');
+        assert.equal(regions.logo, 'no-drag');
+      }
     }
   });
 }

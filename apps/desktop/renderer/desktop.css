@@ -63,13 +63,13 @@ html.xm-native .xm-topbar {
 }
 
 html.xm-native .xm-topbar :is(button, a, input, select, textarea, .xm-tab),
-html.xm-native:not(.xd-mac) .xm-topbar .xm-tabs {
+html.xm-native:not(.xd-mac) .xd-sidebar .xm-brand .xm-logo {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
-/* The tab container fills the toolbar. Only its tabs consume clicks on macOS. */
-html.xm-native.xd-mac .xm-topbar .xm-tabs {
+/* The tab container fills the toolbar. The tabs themselves receive clicks. */
+html.xm-native .xm-topbar .xm-tabs {
   align-self: stretch;
   -webkit-app-region: drag;
   app-region: drag;
@@ -140,6 +140,11 @@ html.xm-native .xd-sidebar .xm-brand {
   padding: 0 calc((var(--xd-sidebar-w) - 29px) / 2);
   border-bottom: 1px solid var(--xd-line);
   background: transparent;
+}
+html.xm-native:not(.xd-mac) .xd-sidebar .xm-brand {
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
 }
 html.xm-native .xd-sidebar .xm-logo {
   justify-content: flex-start;
