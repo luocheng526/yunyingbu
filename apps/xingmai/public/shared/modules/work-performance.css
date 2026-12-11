@@ -150,6 +150,16 @@
 .al-bases-form [data-target-key] { width: 70px; }
 .al-month-settings { width: min(930px, calc(100vw - 32px)); }
 .al-month-settings .al-bases-scroll > table { min-width: 720px; }
+.al-bases-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.al-bases-filters [data-base-selection] { font-size: 12px; color: var(--al-muted); }
+.al-bases-check { width: 35px; text-align: center; }
+.al-bases-check input { margin: 0; vertical-align: middle; accent-color: var(--al-blue); }
+.al-bases-bulk { padding: 10px 14px 8px; background: var(--al-wash); border-top: 1px solid var(--al-line); border-bottom: 1px solid var(--al-line); }
+.al-bases-bulk-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.al-bases-bulk-fields label { display: grid; gap: 4px; font-size: 12px; color: var(--al-muted); }
+.al-bases-bulk-fields [data-bulk-base] { width: 108px; }
+.al-bases-bulk-fields [data-bulk-target] { width: 88px; }
+.al-bases-bulk [data-base-bulk-message] { margin: 7px 0 0; font-size: 12px; color: var(--al-muted); }
 .al-bases-form [aria-invalid="true"] { border-color: #b94343; }
 .al-bases-scroll { overflow: auto; scrollbar-gutter: stable; }
 .al-bases-scroll > table { min-width: 408px; }

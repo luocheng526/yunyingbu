@@ -291,19 +291,29 @@ import { remote } from './work-performance-state.js';
       function openSettings(personId) {
         const editablePeople = people.filter(person => person.canEdit);
         if (!editablePeople.length || (personId && !editable(personId))) return;
+        const teams = [...new Set(editablePeople.map(person => person.team).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+        const allLocked = editablePeople.every(person => person.locked);
         const rows = editablePeople.map(person => {
           const defaultCents = snapshotBases.get(person.id);
           const profile = person.locked ? `<span>${profileNames[person.profile]}</span><small>本月已锁定</small>`
             : `<select data-setup-profile="${escape(person.id)}" aria-label="${escape(person.name)}的岗位分工"><option value="">请选择分工</option>${Object.entries(profileNames).map(([key, label]) => `<option value="${key}"${key === person.profile ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
           const targetInputs = model.productKeys.map(key => `<td><input data-target-key="${key}" aria-label="${escape(person.name)}的月${targetLabels[key]}目标" inputmode="numeric" autocomplete="off" value="${person.targets[key]}" placeholder="${snapshotTargets.get(person.id)[key]}"></td>`).join('');
-          return `<tr data-base-row><th scope="row">${personName(person)}</th><td>${profile}</td><td><input name="monthly-base" data-base-id="${escape(person.id)}" aria-label="${escape(person.name)}的绩效基数（元）" inputmode="decimal" autocomplete="off" value="${baseValue(person.bonusCents)}" placeholder="${baseValue(defaultCents)}"></td>${targetInputs}<td data-base-estimate>${person.profile ? money(person.amount) : '待设置分工'}</td></tr>`;
+          return `<tr data-base-row data-base-team="${escape(person.team)}"><td class="al-bases-check"><input type="checkbox" data-base-select aria-label="选择${escape(person.name)}"></td><th scope="row">${personName(person)}</th><td>${profile}</td><td><input name="monthly-base" data-base-id="${escape(person.id)}" aria-label="${escape(person.name)}的绩效基数（元）" inputmode="decimal" autocomplete="off" value="${baseValue(person.bonusCents)}" placeholder="${baseValue(defaultCents)}"></td>${targetInputs}<td data-base-estimate>${person.profile ? money(person.amount) : '待设置分工'}</td></tr>`;
         }).join('');
-        const allLocked = editablePeople.every(person => person.locked);
         dialog.innerHTML = `<form class="al-bases-form"><header><div><h2 id="al-bases-title">月度考核设置</h2><p>${monthLabel(selectedMonth)} · ${editablePeople.length} 位可编辑助理</p></div><button type="button" data-bases-close>关闭</button></header>
-          <div class="al-bases-tools"><label>查找助理 <input type="search" name="base-query" placeholder="姓名或团队" autocomplete="off" autofocus></label><p>权重按产出 / 质量 / 任务排列。店铺产出型 45 / 40 / 15，任务协作型 30 / 40 / 30。</p></div>
-          <div class="al-bases-scroll" tabindex="0" role="region" aria-label="助理月度设置，可滚动查看全部人员"><table aria-label="各助理月度分工、绩效基数和目标"><thead><tr><th>助理</th><th>本月分工</th><th>绩效基数（元）</th>${model.productKeys.map(key => `<th>月${targetLabels[key]}目标</th>`).join('')}<th>预计发放</th></tr></thead><tbody>${rows}<tr data-bases-empty hidden><td colspan="7" class="al-empty">没有匹配的人员</td></tr></tbody></table></div>
-          <div class="al-bases-note"><p>${allLocked ? '本月分工已锁定，仍可调整基数和目标。' : '选好全员分工后可锁定本月分工。'}基数或目标留空恢复默认值，目标填 0 表示该项免考。${trialWindow ? `阶段目标按本月进度 ${trialWindow.elapsedDays} / ${trialWindow.totalDays} 折算。` : ''}</p><p data-bases-error role="alert"></p></div>
+          <div class="al-bases-tools"><div class="al-bases-filters"><label>团队 <select name="base-team"><option value="">全部团队</option>${teams.map(name => `<option value="${escape(name)}">${escape(name)}</option>`).join('')}</select></label><label>查找助理 <input type="search" name="base-query" placeholder="姓名或团队" autocomplete="off" autofocus></label></div><div class="al-bases-filters"><span data-base-selection aria-live="polite"></span><button type="button" class="al-rules-button" data-base-bulk-toggle aria-controls="al-bases-bulk" aria-expanded="false">批量设置</button></div></div>
+          <section id="al-bases-bulk" class="al-bases-bulk" hidden aria-label="批量设置">
+            <div class="al-bases-bulk-fields"><label>本月分工<select data-bulk-profile ${allLocked ? 'disabled' : ''}><option value="">保持原分工</option>${Object.entries(profileNames).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
+            <label>绩效基数（元）<input data-bulk-base inputmode="decimal" autocomplete="off" placeholder="保留原值"></label>
+            ${model.productKeys.map(key => `<label>月${targetLabels[key]}目标<input data-bulk-target="${key}" inputmode="numeric" autocomplete="off" placeholder="保留原值"></label>`).join('')}
+            <button type="button" class="al-settings-button" data-base-bulk-apply>应用到已选</button></div>
+            <p data-base-bulk-message role="status">勾选人员并填写要修改的项目。应用后在下方核对，再保存设置。</p>
+          </section>
+          <div class="al-bases-scroll" tabindex="0" role="region" aria-label="助理月度设置，可滚动查看全部人员"><table aria-label="各助理月度分工、绩效基数和目标"><thead><tr><th scope="col" class="al-bases-check"><input type="checkbox" data-base-select-all aria-label="全选当前筛选结果"></th><th scope="col">助理</th><th scope="col">本月分工</th><th scope="col">绩效基数（元）</th>${model.productKeys.map(key => `<th scope="col">月${targetLabels[key]}目标</th>`).join('')}<th scope="col">预计发放</th></tr></thead><tbody>${rows}<tr data-bases-empty hidden><td colspan="8" class="al-empty">没有匹配的人员</td></tr></tbody></table></div>
+          <div class="al-bases-note"><p>${allLocked ? '本月分工已锁定，仍可调整基数和目标。' : '选好全员分工后可锁定本月分工。'}单人设置留空恢复默认值，目标填 0 表示该项免考。${trialWindow ? `阶段目标按本月进度 ${trialWindow.elapsedDays} / ${trialWindow.totalDays} 折算。` : ''}</p><p>产出 / 质量 / 任务权重：店铺产出型 45 / 40 / 15，任务协作型 30 / 40 / 30。</p><p data-bases-error role="alert"></p></div>
           <footer><button type="button" data-bases-close>取消</button><button type="submit" class="al-settings-button">保存设置</button>${allLocked || !people.length ? '' : '<button type="submit" class="al-settings-button" data-lock-profiles>锁定本月分工</button>'}</footer></form>`;
+        if (!personId && teams.includes(team.value)) dialog.querySelector('[name="base-team"]').value = team.value;
+        filterSettings();
         dialog.showModal();
         const field = personId ? dialog.querySelector(`[data-base-id="${CSS.escape(personId)}"]`) : null;
         field?.focus();
@@ -311,13 +321,69 @@ import { remote } from './work-performance-state.js';
         dialog.dataset.baseOpener = personId || '';
       }
 
-      function filterSettings(search) {
-        let matches = 0;
+      function visibleSettingSelections() {
+        return [...dialog.querySelectorAll('[data-base-row]:not([hidden]) [data-base-select]')];
+      }
+
+      function updateSettingSelection() {
+        const choices = visibleSettingSelections();
+        const selected = choices.filter(choice => choice.checked).length;
+        const selectAll = dialog.querySelector('[data-base-select-all]');
+        selectAll.checked = choices.length > 0 && selected === choices.length;
+        selectAll.indeterminate = selected > 0 && selected < choices.length;
+        selectAll.disabled = choices.length === 0;
+        dialog.querySelector('[data-base-bulk-apply]').disabled = selected === 0;
+        dialog.querySelector('[data-base-selection]').textContent = `显示 ${choices.length} 人 · 已选 ${selected} 人`;
+      }
+
+      function filterSettings() {
+        const search = dialog.querySelector('[name="base-query"]').value.trim().toLowerCase();
+        const selectedTeam = dialog.querySelector('[name="base-team"]').value;
         for (const row of dialog.querySelectorAll('[data-base-row]')) {
-          row.hidden = !row.querySelector('th').textContent.includes(search);
-          if (!row.hidden) matches++;
+          row.hidden = Boolean((selectedTeam && row.dataset.baseTeam !== selectedTeam) || !row.querySelector('th').textContent.toLowerCase().includes(search));
+          if (row.hidden) row.querySelector('[data-base-select]').checked = false;
         }
-        dialog.querySelector('[data-bases-empty]').hidden = matches > 0;
+        dialog.querySelector('[data-bases-empty]').hidden = visibleSettingSelections().length > 0;
+        updateSettingSelection();
+      }
+
+      function applyBulkSettings() {
+        const rows = visibleSettingSelections().filter(choice => choice.checked).map(choice => choice.closest('tr'));
+        const profile = dialog.querySelector('[data-bulk-profile]').value;
+        const baseField = dialog.querySelector('[data-bulk-base]');
+        const targetFields = [...dialog.querySelectorAll('[data-bulk-target]')].filter(field => field.value.trim());
+        const message = dialog.querySelector('[data-base-bulk-message]');
+        const hasBase = Boolean(baseField.value.trim());
+        if (!rows.length) return;
+        if (!profile && !hasBase && !targetFields.length) {
+          message.textContent = '请填写至少一项要修改的设置。';
+          return;
+        }
+        const invalid = hasBase && readBaseInput(baseField.value, null) === null ? baseField
+          : targetFields.find(field => readTargetInput(field.value, null) === null);
+        if (invalid) {
+          message.textContent = invalid === baseField ? '绩效基数须为非负金额，最多两位小数。' : '月目标请填写 0 或正整数。';
+          invalid.setAttribute('aria-invalid', 'true');
+          invalid.focus();
+          return;
+        }
+        let skippedProfiles = 0;
+        let applied = 0;
+        for (const row of rows) {
+          const profileField = row.querySelector('[data-setup-profile]');
+          if (profile && profileField) profileField.value = profile;
+          if (profile && !profileField) skippedProfiles++;
+          if (hasBase) row.querySelector('[data-base-id]').value = baseField.value.trim();
+          for (const field of targetFields) {
+            row.querySelector(`[data-target-key="${field.dataset.bulkTarget}"]`).value = field.value.trim();
+          }
+          if (hasBase || targetFields.length || (profile && profileField)) {
+            updateDraft(row);
+            applied++;
+          }
+        }
+        dialog.querySelector('[data-bases-error]').textContent = '';
+        message.textContent = `已应用到 ${applied} 人的草稿。${skippedProfiles ? ` ${skippedProfiles} 人的分工已锁定。` : ''}${applied ? '核对预计发放后，点击保存设置。' : ''}`;
       }
 
       function updateDraft(row) {
@@ -432,7 +498,8 @@ import { remote } from './work-performance-state.js';
       }
 
       host.addEventListener('input', event => {
-        if (event.target.name === 'base-query') filterSettings(event.target.value.trim());
+        if (event.target.name === 'base-query') filterSettings();
+        if (event.target.matches('[data-bulk-base], [data-bulk-target]')) event.target.removeAttribute('aria-invalid');
         if (event.target.dataset.baseId || event.target.dataset.targetKey) {
           dialog.querySelector('[data-bases-error]').textContent = '';
           updateDraft(event.target.closest('tr'));
@@ -469,6 +536,12 @@ import { remote } from './work-performance-state.js';
       host.addEventListener('change', event => {
         if (event.target.name === 'layout-month') { selectedMonth = event.target.value; selectedId = ''; section = 'score'; exemptionNotice = ''; loadMonth(); }
         if (event.target.name === 'layout-month' || event.target.name === 'layout-team') paint();
+        if (event.target.name === 'base-team') filterSettings();
+        if (event.target.hasAttribute('data-base-select-all')) {
+          visibleSettingSelections().forEach(choice => { choice.checked = event.target.checked; });
+          updateSettingSelection();
+        }
+        if (event.target.hasAttribute('data-base-select')) updateSettingSelection();
         if (event.target.dataset.setupProfile) {
           dialog.querySelector('[data-bases-error]').textContent = '';
           updateDraft(event.target.closest('tr'));
@@ -524,7 +597,8 @@ import { remote } from './work-performance-state.js';
         const focusError = (field, message) => {
           if (field.closest('tr').hidden) {
             dialog.querySelector('[name="base-query"]').value = '';
-            filterSettings('');
+            dialog.querySelector('[name="base-team"]').value = '';
+            filterSettings();
           }
           error.textContent = message;
           field.focus();
@@ -565,6 +639,12 @@ import { remote } from './work-performance-state.js';
         const opener = dialog.dataset.baseOpener;
         host.querySelector(opener ? `[data-base-person="${CSS.escape(opener)}"]` : '[data-bases-open]')?.focus({ preventScroll: true });
       });
+      dialog.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target.matches('[data-bulk-base], [data-bulk-target]')) {
+          event.preventDefault();
+          applyBulkSettings();
+        }
+      });
       host.addEventListener('click', async event => {
         const button = event.target.closest('button');
         const row = event.target.closest('tr[data-month-person]');
@@ -585,6 +665,13 @@ import { remote } from './work-performance-state.js';
           return;
         }
         if (button?.hasAttribute('data-bases-close')) { dialog.close(); return; }
+        if (button?.hasAttribute('data-base-bulk-toggle')) {
+          const panel = dialog.querySelector('.al-bases-bulk');
+          panel.hidden = !panel.hidden;
+          button.setAttribute('aria-expanded', String(!panel.hidden));
+          return;
+        }
+        if (button?.hasAttribute('data-base-bulk-apply')) { applyBulkSettings(); return; }
         if (button?.hasAttribute('data-open-rules')) {
           rulesDialog.innerHTML = rulesPanel(rules, taskRules, groups, taskGroups, selectedMonth, trialWindow);
           rulesDialog.showModal();
