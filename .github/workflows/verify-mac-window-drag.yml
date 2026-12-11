@@ -1,0 +1,33 @@
+name: Verify Mac window dragging
+
+on:
+  push:
+    branches: [codex/verify-mac-window-drag]
+    paths: [.github/workflows/verify-mac-window-drag.yml, apps/desktop/test/**]
+
+permissions:
+  contents: read
+
+jobs:
+  drag:
+    runs-on: macos-15
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install desktop dependencies
+        run: |
+          npm install --global pnpm@10
+          pnpm install --frozen-lockfile --ignore-scripts
+          node node_modules/electron/install.js
+      - name: Verify the native Mac window with real mouse events
+        run: |
+          xcrun swiftc test/macos-drag-probe.swift -o "$RUNNER_TEMP/zx-drag-test"
+          XM_MAC_DRAG_PROBE="$RUNNER_TEMP/zx-drag-test" pnpm exec electron test/desktop-login-smoke.cjs

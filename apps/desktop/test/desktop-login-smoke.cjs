@@ -5,6 +5,8 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { centeredBounds } = require('../window-policy.cjs');
 
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'zx-desktop-login-')));
@@ -155,6 +157,30 @@ server.listen(0, '127.0.0.1', async () => {
     await toggleMaximize();
     await waitFor(() => !window.isMaximized(), 'restore the workspace');
     await assertWorkspaceFillsWindow(evaluate);
+    const dragProbe = process.env.XM_MAC_DRAG_PROBE;
+    if (dragProbe) {
+      window.setOpacity(1);
+      window.setIgnoreMouseEvents(false);
+      app.focus({ steal: true });
+      window.focus();
+      await waitFor(() => window.isFocused(), 'focus the real Mac window');
+      const gesture = async (selector, offsetX, dx = 0, dy = 0) => {
+        const { left, top, width, height } = await evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`);
+        const content = window.getContentBounds();
+        const x = Math.round(content.x + left + width * offsetX);
+        const y = Math.round(content.y + top + height / 2);
+        await promisify(execFile)(dragProbe, [x, y, x + dx, y + dy].map(String));
+      };
+      for (const [selector, ratio, dx] of [['.xm-tabs', 0.8, 28], ['.xd-window-grip', 0.5, -28]]) {
+        const start = window.getBounds();
+        await gesture(selector, ratio, dx, 16);
+        await waitFor(() => Math.abs(window.getBounds().x - start.x - dx) <= 6, 'native drag from ' + selector);
+        console.log('Native mouse moved the Mac window from ' + selector);
+      }
+      await gesture('#xd-controls button[title="关闭 App"]', 0.5);
+      await waitFor(() => !window.isVisible(), 'native click on the close button');
+      console.log('The window controls remain clickable after dragging');
+    }
     console.log('Desktop login paint smoke passed');
     app.exit(0);
   } catch (error) {
