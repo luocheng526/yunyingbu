@@ -2118,7 +2118,7 @@
             queue(shop, legacy[shop].lo, legacy[shop].hi, true);
           }
         });
-        message = Object.keys(pending).length ? "费比设置：正在自动同步…" : "费比设置已与服务器同步";
+        message = Object.keys(pending).length ? "费比设置：正在自动同步…" : "";
         failed = false;
       } catch (_err) {
         message = "费比设置读取失败，正在重试；未保存的修改会保留";
@@ -3404,13 +3404,15 @@ html[data-theme="dark"] #xm-hm.is-live2:has(.xm-hm-live-dashboard) { background:
 }
 #xm-hm-live:has(.xm-hm-live-dashboard) .xm-hm-live-filter-right { gap: 8px; flex-wrap: wrap; }
 #xm-hm-live:has(.xm-hm-live-dashboard) [data-refresh-live2] {
-  min-height: 33px;
-  padding: 4px 15px;
+  min-height: 32px;
+  padding: 4px 11px;
   border: 1px solid var(--xm-primary);
   border-radius: 7px;
   background: var(--xm-primary);
   color: var(--xm-card);
+  font-size: 13px;
   font-weight: 650;
+  line-height: 20px;
 }
 #xm-hm-live:has(.xm-hm-live-dashboard) [data-refresh-live2]:enabled:hover { background: var(--xm-primary-deep); }
 html[data-theme="dark"] #xm-hm-live .xm-hm-dashboard-status strong[data-ready] { color: #91dfb7; }
@@ -3424,8 +3426,6 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-dashboard-status strong[data-ready] {
   --live-warning: #a1414f;
   --live-today: #de6658;
   --live-yesterday: #538dcc;
-  --live-cost: #2455a1;
-  --live-ratio: #205b82;
   --live-paid: #264e8a;
   --live-roi: #1e5b7d;
   --live-shops: #365d85;
@@ -3446,8 +3446,6 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
   --live-line: #365073;
   --live-accent: #a2c6ff;
   --live-warning: #ffb3b0;
-  --live-cost: #a1b6d7;
-  --live-ratio: #9fc1c9;
   --live-paid: #a2b5cd;
   --live-roi: #9ec2c7;
   --live-shops: #a8b9cb;
@@ -3501,17 +3499,19 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
     box-shadow: none;
     color: var(--live-ink);
   }
-  .xm-hm-chart[data-chart="fee"] {
+  .xm-hm-chart[data-chart="jingmai"] {
+    border-color: transparent;
+    box-shadow: 0 4px 12px #14294921;
+  }
+  html[data-theme="dark"] & .xm-hm-chart[data-chart="fee"] {
     background: color-mix(in srgb,var(--live-soft) 38%,var(--live-paper));
   }
-  .xm-hm-chart[data-chart="jingmai"] {
+  html[data-theme="dark"] & .xm-hm-chart[data-chart="jingmai"] {
     --live-ink: #f8fbff;
     --live-muted: #c0d6f5;
     --live-line: #b9d3ff44;
     --live-axis: #d4e2fa;
-    border-color: transparent;
     background: radial-gradient(ellipse at 92% 0,#285187 0,transparent 61%),#112956;
-    box-shadow: 0 4px 12px #14294921;
   }
   .xm-hm-card-head { grid-area: head; min-width: 0; min-height: 20px; }
   .xm-hm-chart .xm-hm-card-head > span:first-child { color: var(--live-ink); font-size: 15px; font-weight: 700; }
@@ -3522,15 +3522,16 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
     justify-self: start;
     min-width: 0;
     margin: 0;
-    color: var(--live-ink);
+    color: #1677ff;
     font: 700 38px/1 var(--live-figures);
     font-variant-numeric: tabular-nums;
     letter-spacing: -.045em;
     overflow-wrap: anywhere;
   }
-  .xm-hm-chart[data-chart="jingmai"] .xm-hm-index-num { color: #d8efff; font-size: 46px; }
-  .xm-hm-chart[data-chart="spend"] .xm-hm-index-num { color: var(--live-cost); }
-  .xm-hm-chart[data-chart="fee"] .xm-hm-index-num { color: var(--live-ratio); }
+  .xm-hm-chart[data-chart="jingmai"] .xm-hm-index-num { font-size: 46px; }
+  html[data-theme="dark"] & .xm-hm-chart[data-chart="jingmai"] .xm-hm-index-num { color: #d8efff; }
+  html[data-theme="dark"] & .xm-hm-chart[data-chart="spend"] .xm-hm-index-num { color: #a1b6d7; }
+  html[data-theme="dark"] & .xm-hm-chart[data-chart="fee"] .xm-hm-index-num { color: #9fc1c9; }
   .xm-hm-chart:not([data-unit="rate"]) .xm-hm-index-num:not([data-empty])::after,
   .xm-hm-dashboard-delivery [data-card="livePay"] .xm-hm-value:not([data-empty])::after {
     content: "元";
@@ -3703,7 +3704,7 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
 }
 @supports (background-clip: text) {
   @media (forced-colors: none) {
-    #xm-hm-live .xm-hm-live-dashboard .xm-hm-chart[data-chart="jingmai"] .xm-hm-index-num:not([data-empty]) {
+    html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard .xm-hm-chart[data-chart="jingmai"] .xm-hm-index-num:not([data-empty]) {
       background-image: linear-gradient(180deg,#f5fdff 7%,#baefff 44%,#69caff 95%);
       background-clip: text;
       color: transparent;
@@ -4033,6 +4034,7 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
       ".xm-hm-pop-all{font-weight:600;border-bottom:1px solid var(--xm-line);margin:0 0 4px;padding:2px 0 8px}" +
       ".xm-hm-pop label{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:12px;color:var(--xm-ink)}" +
       ".xm-hm-note{color:var(--xm-muted);font-size:12px}" +
+      "#xm-hm-fee-save:empty{position:absolute}" +
       ".xm-hm-login-link{border:0;background:transparent;padding:0;color:#e23b3b;font:inherit;font-weight:700;cursor:pointer;text-decoration:underline}" +
       ".xm-hm-login-cell{display:inline-flex;align-items:center;gap:8px;justify-content:flex-end}" +
       ".xm-hm-login-link.is-wait,.xm-hm-login-link.is-relogin{color:#2f6fed}" +
