@@ -1646,13 +1646,13 @@
         .map(t=>t.tab==='acceptance'?['tasks','任务管理']:t.tab==='tasks'&&isAssistant()?['tasks','我的任务']:[t.tab,t.name])
         .filter(([id],index,rows)=>rows.findIndex(([key])=>key===id)===index);
       if(dashboardAvailable())tabs.unshift(['overview','工作总览']);
-      if(data.assistantPerformance){
-        const index=tabs.findIndex(([id])=>id==='settings');
-        tabs.splice(index<0?tabs.length:index,0,['assistant-efficiency','助理人效']);
-      }
       if(loadPlanner){
         const settingsIndex=tabs.findIndex(([id])=>id==='settings');
         tabs.splice(settingsIndex<0?tabs.length:settingsIndex,0,['plans','工作计划']);
+      }
+      if(data.assistantPerformance){
+        const index=tabs.findIndex(([id])=>id==='settings');
+        tabs.splice(index<0?tabs.length:index,0,['assistant-efficiency','助理人效']);
       }
       if(!tabs.some(([id])=>id===tab))tab=tabs[0]?.[0]||'';
       if(tab==='tasks'&&(isAssistant()&&(taskView==='acceptance'||mode==='published')||!can(taskView==='acceptance'?'acceptance':'tasks'))){taskView=can('tasks')?'list':'acceptance';mode='all';page=1;}
