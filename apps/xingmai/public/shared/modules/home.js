@@ -3430,6 +3430,8 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-dashboard-status strong[data-ready] {
   --live-roi: #1e5b7d;
   --live-shops: #365d85;
   --live-figures: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --live-dashboard-columns: minmax(0,1.4fr) repeat(2,minmax(0,1fr));
+  --live-dashboard-column-gap: 10px;
   display: grid;
   gap: 12px;
   min-width: 0;
@@ -3476,10 +3478,13 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
     font-size: 11px;
   }
   .xm-hm-dashboard-status strong[data-ready] { background: #14885b1c; color: #166d4c; }
+  .xm-hm-live-charts, .xm-hm-live-cards {
+    grid-template-columns: var(--live-dashboard-columns);
+    column-gap: var(--live-dashboard-column-gap);
+  }
   .xm-hm-live-charts {
     display: grid;
-    grid-template-columns: minmax(0,1.4fr) repeat(2,minmax(0,1fr));
-    gap: 3px 10px;
+    row-gap: 3px;
     margin: 0;
   }
   .xm-hm-chart {
@@ -3609,7 +3614,7 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
   }
   .xm-hm-line [fill="#91caff"] { fill: var(--live-yesterday); }
 
-  .xm-hm-live-cards { grid-template-columns: minmax(0,.73fr) minmax(0,1.27fr); gap: 4px 10px; }
+  .xm-hm-live-cards { row-gap: 4px; }
   .xm-hm-live-cards > section {
     display: grid;
     grid-row: span 3;
@@ -3621,6 +3626,7 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
     background: var(--live-paper);
   }
   .xm-hm-live-cards .xm-hm-dashboard-delivery { background: linear-gradient(110deg,var(--live-soft),var(--live-paper)); }
+  .xm-hm-live-cards .xm-hm-dashboard-shops { grid-column: 2 / -1; }
   .xm-hm-live-cards section > header {
     display: flex;
     align-items: baseline;
@@ -3711,6 +3717,7 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
   #xm-hm-live .xm-hm-live-dashboard .xm-hm-live-charts { grid-template-columns: repeat(2,minmax(0,1fr)); }
   #xm-hm-live .xm-hm-live-dashboard .xm-hm-chart[data-chart="jingmai"] { grid-column: 1 / -1; }
   #xm-hm-live .xm-hm-live-dashboard .xm-hm-live-cards { grid-template-columns: minmax(0,1fr); }
+  #xm-hm-live .xm-hm-live-dashboard .xm-hm-live-cards .xm-hm-dashboard-shops { grid-column: auto; }
 }
 
 `;
