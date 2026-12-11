@@ -1,6 +1,6 @@
 /* xm-module-home 0.1.1315-smslogin */
 (function () {
-  var HOME_JS_STAMP = "home-jingmai-collection-status";
+  var HOME_JS_STAMP = "home-erp-archive";
   var VIEWS = [
     { key: "company", label: "数据总揽" },
     { key: "overview", label: "团队概括" },
@@ -4076,7 +4076,8 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
       '<div class="xm-hm-pop" id="xm-hm-pop" hidden><h3>卡片设置</h3><div id="xm-hm-card-opts"></div></div>' +
       '<div class="xm-hm-head-pop" id="xm-hm-head-pop" hidden><h3>表头设置</h3><p class="xm-hm-head-hint">勾选店铺表要显示的列。</p><div id="xm-hm-head-opts"></div></div>' +
       '<div class="xm-hm-body">' +
-      '<section class="xm-hm-kpis-shell"><div class="xm-hm-teams-bar"><b>星脉甄选</b><button type="button" class="xm-hm-set" id="xm-hm-set">卡片设置</button></div><div class="xm-hm-sales xm-hm-live-charts" id="xm-hm-sales"></div><div class="xm-hm-kpis" id="xm-hm-kpis"></div></section>' +
+      '<section class="xm-hm-kpis-shell"><div class="xm-hm-teams-bar"><b>星脉甄选</b><button type="button" class="xm-hm-set" id="xm-hm-set">卡片设置</button></div><div class="xm-hm-sales xm-hm-live-charts" id="xm-hm-sales"></div>' +
+      '<p class="xm-hm-note" id="xm-hm-archive-note" role="status" hidden></p><div class="xm-hm-kpis" id="xm-hm-kpis"></div></section>' +
       '<section class="xm-hm-teams" id="xm-hm-teams" hidden></section>' +
       '<p class="xm-hm-note" id="xm-hm-fee-save" role="status" aria-live="polite" hidden></p>' +
       '<section class="xm-hm-live" id="xm-hm-live" hidden></section>' +
@@ -4756,6 +4757,10 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
     root.querySelector("#xm-hm-date-text").textContent = formatDashDate(state.from) + " 至 " + formatDashDate(state.to);
     var liveTrio = liveChartHtml(hero) + liveChartHtml(paid) + liveChartHtml(fee);
     root.querySelector("#xm-hm-sales").innerHTML = state.view === "company" ? liveTrio : "";
+    var archiveNote = root.querySelector("#xm-hm-archive-note");
+    var archiveMessage = state.rangeLoading ? "" : homeArchiveMessage(state.rangePack, state.prevPack);
+    archiveNote.hidden = !archiveMessage;
+    archiveNote.textContent = archiveMessage;
     root.querySelector("#xm-hm-kpis").innerHTML = cards.map(cardHtml).join("");
     var teamBox = root.querySelector("#xm-hm-teams");
     teamBox.hidden = !teamView;
@@ -5093,13 +5098,28 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
   }
   function homeErpNote(pack) {
     var info = pack && pack.dutyInfo;
-    if (!info) return "正在按店铺责权读取星脉 ERP。";
-    if (info.unavailable) return "星脉 ERP 或店铺责权暂时无法读取。";
+    if (!info) return "正在按店铺责权读取星脉 ERP 归档。";
+    if (info.unavailable) return "星脉 ERP 归档或店铺责权暂时无法读取。";
     if (!info.count) return "当前账号没有匹配的在营店铺。";
     if (info.salesSource === "missing") return "星脉 ERP 暂未返回所选日期的成交数据。";
-    var source = info.salesSource === "category" ? "星脉 ERP 品类经营数据" : info.salesSource === "realtime" ? "星脉 ERP 实时成交" : "星脉 ERP 店铺日报";
+    var source = info.salesSource === "archive" ? "星脉 ERP 店铺订单日报归档" : "星脉 ERP";
     return "按店铺责权统计 " + info.count + " 家在营店铺 · " + source +
       (info.ordersAvailable ? "。" : " · 当前来源未返回去重订单数。");
+  }
+  function homeArchiveIncomplete(pack) {
+    var info = pack && pack.dutyInfo;
+    return !!(info && (info.unavailable || (info.count && info.availableDays < info.expectedDays)));
+  }
+  function homeArchiveMessage(current, previous) {
+    var info = current && current.dutyInfo;
+    if (!info) return "";
+    if (info.unavailable) return "星脉 ERP 归档暂时无法读取，请稍后重试。";
+    if (homeArchiveIncomplete(current)) {
+      return "所选时段已归档 " + info.availableDays + " / " + info.expectedDays + " 天，卡片仅汇总已归档日期。";
+    }
+    if (homeArchiveIncomplete(previous)) return "对比时段的星脉 ERP 归档尚未齐全，暂不显示环比。";
+    if (info.legacyDays) return "部分日期的店铺日报正在补齐，缺少的指标暂显示为 —。";
+    return "";
   }
   function blankCompanyCards() {
     return COMPANY_CARD_DEFS.map(function (def) {
@@ -5202,6 +5222,7 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
       return state;
     }
     state.cards = blankShownCards(state.cards && state.cards.length ? state.cards : blankCompanyCards());
+    state.ownCards = state.cards;
     state.teams = (state.teams || []).map(blankShownTeam);
     state.chiefs = (state.chiefs || []).map(blankShownTeam);
     state.ladders = blankShownLadders(state.ladders && state.ladders.length ? state.ladders : blankLadders());
@@ -6550,6 +6571,7 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
         desk: null,
         rangePack: null,
         prevPack: null,
+        rangeLoading: false,
         teamGaps: [],
         chiefGaps: [],
         ladders: blankLadders(),
@@ -6594,7 +6616,8 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
         if (!state.rangePack) {
           return;
         }
-        state.cards = companyCardsFrom(state.rangePack.summary, state.prevPack && state.prevPack.summary);
+        var compare = !homeArchiveIncomplete(state.rangePack) && !homeArchiveIncomplete(state.prevPack) && state.prevPack;
+        state.cards = companyCardsFrom(state.rangePack.summary, compare && compare.summary);
         state.ownCards = state.cards;
       }
       function applyLive(todayPack, yestPack, snapPack, localPack, stampClock) {
@@ -7067,6 +7090,7 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
       }
       function refreshRange() {
         clearRangeData(state);
+        state.rangeLoading = true;
         if (state.view === "live") {
           clearLiveShown(state);
         }
@@ -7232,18 +7256,20 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
           state.orgIdle = orgIdleNames(organization[3]);
           state.rangePack = rangePack;
           state.prevPack = prevPack;
+          state.rangeLoading = false;
           state.dutyReady = true;
           state.dutyKeys = dutyShopKeys(dutyShops, state.user);
           applyDutyCards();
-          var built = buildTeams(dutyShops, grants, rangePack, prevPack, catalogPack, people, "经理");
-          var chiefs = buildTeams(dutyShops, grants, rangePack, prevPack, catalogPack, people, "主管");
+          var compare = homeArchiveIncomplete(rangePack) || homeArchiveIncomplete(prevPack) ? null : prevPack;
+          var built = buildTeams(dutyShops, grants, rangePack, compare, catalogPack, people, "经理");
+          var chiefs = buildTeams(dutyShops, grants, rangePack, compare, catalogPack, people, "主管");
           state.teams = built.teams;
           state.chiefs = chiefs.teams;
           state.ladders = buildLadders(people, dutyShops, rangePack, catalogPack);
           state.teamGaps = built.mismatches;
           state.chiefGaps = chiefs.mismatches;
           state.gaps = built.mismatches;
-          state.source = (rangePack.summary && rangePack.summary.payAmount != null) || (rangePack.records && rangePack.records.length) ? "xingmai-erp" : "";
+          state.source = (rangePack.summary && rangePack.summary.payAmount != null) || (rangePack.records && rangePack.records.length) ? "mysql-xingmai-erp" : "";
           if (state.livePacks) {
             applyLive(state.livePacks.today, state.livePacks.yest, state.livePacks.snap);
             return;
@@ -7251,6 +7277,10 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
           paint(root, state);
         }).catch(function () {
           if (!dead && seq === boardSeq) {
+            state.rangeLoading = false;
+            state.rangePack = { summary: {}, dutyInfo: { unavailable: true } };
+            state.prevPack = null;
+            applyDutyCards();
             paint(root, state);
           }
         });
@@ -8419,6 +8449,10 @@ html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
       }
       function refreshVisibleDashboard() {
         if (!dashboardVisible()) return;
+        if ((state.view === "company" || state.view === "overview") && !state.rangeLoading &&
+            homeArchiveMessage(state.rangePack, state.prevPack)) {
+          pullBoard();
+        }
         if (state.view === "live" || state.view === "company") {
           pullLive();
         }

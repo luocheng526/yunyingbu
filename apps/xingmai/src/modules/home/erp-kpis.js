@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers";
 import {
   erpShopIdTokens,
   filterRecordsByShopIds,
@@ -6,6 +7,8 @@ import {
   orgStoreErpIds,
   parseIdList
 } from "./org-shop-status.js";
+import { shanghaiYmd, ymdList } from "../data/erp-days.js";
+import { createHomeKpiArchive, createHomeKpiCollector } from "./erp-kpi-archive.js";
 
 function asNum(value) {
   if (value == null || value === "" || value === "—") {
@@ -426,5 +429,121 @@ export async function getHomeErpKpis(query = {}, {
     dutyInfo: { count: shopIds.length, salesSource, ordersAvailable: summary.orderCount != null },
     records,
     skippedErp: false
+  };
+}
+
+const homeKpiArchive = createHomeKpiArchive();
+const homeKpiCollector = createHomeKpiCollector({
+  archive: homeKpiArchive,
+  async loadDirectory() {
+    return (await (await loadErp()).listErpShopMeta()).names;
+  },
+  async collectDay(day, shopIds) {
+    const erp = await loadErp();
+    const report = await fetchAllShopPages({
+      async erpPost(path, body) {
+        const page = await erp.erpPost(path, body, { signal: globalThis.AbortSignal.timeout(20_000) });
+        if (!Array.isArray(page?.records ?? page?.list)) throw new Error("星脉 ERP 店铺日报格式异常");
+        return page;
+      }
+    }, payRange({ from: day, to: day }), 200, shopIds);
+    if (Number(report.total ?? report.totalCount) > report.records.length) {
+      throw new Error("星脉 ERP 店铺日报页数不完整");
+    }
+    return report.records.map(publicShopRow).filter(row => row?.shopId);
+  }
+});
+
+let archiveTimer;
+export function startHomeKpiArchive() {
+  if (archiveTimer || process.env.NODE_TEST_CONTEXT || process.env.XM_HOME_KPI_ARCHIVE_JOBS === "0") return;
+  async function tick() {
+    try {
+      await homeKpiCollector.run();
+    } catch (error) {
+      console.warn("[home-erp-archive] 稍后重试", error.code || error.message);
+    } finally {
+      archiveTimer = setTimeout(tick, 15_000);
+      archiveTimer.unref();
+    }
+  }
+  archiveTimer = setTimeout(tick, 5_000);
+  archiveTimer.unref();
+}
+
+// Sum the report's additive values before calculating ratios, for both store and company cards.
+const ARCHIVE_FIELDS = [
+  "payAmount", "refundAmount", "totalPromotionCost", "profit", "orderCount", "netOrderCount",
+  "netSales", "platformFee", "saleFee", "goodsCost", "invalidAmount", "jdOrders", "netSkuNum", "netGoodsCost"
+];
+const SUPPLEMENT_FIELDS = ["platformFee", "saleFee", "goodsCost", "jdOrders", "netSkuNum", "netGoodsCost"];
+
+function sumArchivedStores(snapshots, scope) {
+  const stores = new Map();
+  for (const snapshot of snapshots) {
+    for (const row of filterRecordsByShopIds(snapshot.records, scope.allowIds, scope.denyIds)) {
+      const store = stores.get(row.shopId) ?? {
+        shopId: row.shopId,
+        shopName: scope.shops.get(row.shopId)?.storeName || row.shopName,
+        missing: new Set()
+      };
+      for (const key of ARCHIVE_FIELDS) {
+        const value = asNum(row[key]);
+        if (value != null) store[key] = (store[key] ?? 0) + value;
+      }
+      if (snapshot.legacy) SUPPLEMENT_FIELDS.forEach(key => store.missing.add(key));
+      stores.set(row.shopId, store);
+    }
+  }
+  const incomplete = new Set();
+  const records = [...stores.values()].map(({ shopId, shopName, missing, ...totals }) => {
+    for (const key of missing) {
+      incomplete.add(key);
+      delete totals[key];
+    }
+    return { ...normalizeSummary(totals), shopId, shopName };
+  });
+  const summary = summaryFromRecords(records);
+  for (const key of incomplete) summary[key] = null;
+  if (incomplete.has("jdOrders")) summary.jdRatio = null;
+  return { records, summary };
+}
+
+function fullDayTimestamp(value, time) {
+  const day = value.slice(0, 10);
+  const stamp = new Date(day + "T00:00:00Z");
+  return Number.isFinite(stamp.getTime()) && value === day + " " + time &&
+    stamp.toISOString().slice(0, 10) === day ? stamp.getTime() : NaN;
+}
+
+export async function getHomeArchivedKpis(query = {}, {
+  user, getDutyStores = loadDutyStores, archive = homeKpiArchive,
+  queue = homeKpiCollector.queue, now = () => new Date()
+} = {}) {
+  const range = payRange(query);
+  const from = range.payTimeStart.slice(0, 10), to = range.payTimeEnd.slice(0, 10);
+  const start = fullDayTimestamp(range.payTimeStart, "00:00:00");
+  const end = fullDayTimestamp(range.payTimeEnd, "23:59:59");
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 365 * 86_400_000) {
+    throw Object.assign(new Error("请选择有效的日期范围"), { statusCode: 400 });
+  }
+  const duty = await getDutyStores(user);
+  const saved = duty.allowed.length ? await archive.readRange(from, to) : { names: {}, days: new Map() };
+  const scope = await resolveErpShopScope(query, duty.stores, duty.allowed, saved.names);
+  const selected = ymdList(from, to);
+  const snapshots = scope.skipErp ? [] : selected.map(day => saved.days.get(day)).filter(Boolean);
+  const count = scope.allowIds.size;
+  const { records, summary } = sumArchivedStores(snapshots, scope);
+  const today = shanghaiYmd(0, now());
+  const legacyDays = snapshots.filter(snapshot => snapshot.legacy).length;
+  if (count) {
+    queue(selected.filter(day => day <= today && (!saved.days.has(day) || saved.days.get(day).legacy)));
+  }
+  return {
+    ok: true, source: "mysql-xingmai-erp", range, records, summary, dutyTotals: summary,
+    dutyInfo: {
+      count, salesSource: "archive", ordersAvailable: summary.orderCount != null,
+      expectedDays: selected.length, availableDays: snapshots.length, legacyDays
+    }
   };
 }

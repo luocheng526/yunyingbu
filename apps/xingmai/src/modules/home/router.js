@@ -2,7 +2,7 @@ import { Router } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getHomeErpKpis } from "./erp-kpis.js";
+import { getHomeArchivedKpis, startHomeKpiArchive } from "./erp-kpis.js";
 import { getHomeErpPaid } from "./erp-paid.js";
 import { HOME_JS_STAMP } from "./asset-ver.js";
 import { patchConnectPicker } from "./connect-patch.js";
@@ -565,7 +565,8 @@ export function homeRouter(deps = {}) {
   const router = Router();
   const liveBoard = deps.getLive2Board || getLive2Board;
   const liveStart = deps.startLive2Round || startLive2Round;
-  const erpKpis = deps.getHomeErpKpis || getHomeErpKpis;
+  const erpKpis = deps.getHomeErpKpis || getHomeArchivedKpis;
+  if (!deps.getHomeErpKpis) startHomeKpiArchive();
 
   router.get("/client.js", (_req, res) => {
     res.setHeader("Cache-Control", "private, no-store");
@@ -585,7 +586,7 @@ export function homeRouter(deps = {}) {
       const status = Number(err.statusCode) || 502;
       return res.status(status).json({
         ok: false,
-        error: status === 401 ? "请先登录" : "星脉 ERP 或店铺责权暂时无法读取，请重试"
+        error: status === 401 ? "请先登录" : status === 400 ? err.message : "星脉 ERP 归档或店铺责权暂时无法读取，请重试"
       });
     }
   });
