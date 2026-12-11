@@ -197,6 +197,39 @@ test('MySQL task transaction rolls back when its outbox insert fails and never s
   assert.equal(calls.length, 0); assert.equal(exportTasks().tasks[0].status, '待执行');
 });
 
+test('a failed member insert rolls back the whole MySQL task batch', async () => {
+  const settings = await record('settings');
+  const steps = [];
+  setPoolForTests({
+    query: async (sql, params) => {
+      if (sql.includes('SELECT body FROM work_center_record WHERE id') && params[0] === 'settings') {
+        return [[{ body: JSON.stringify(settings) }]];
+      }
+      return [[]];
+    },
+    getConnection: async () => ({
+      beginTransaction: async () => { steps.push('begin'); },
+      query: async (sql, params) => {
+        if (sql.includes('FOR UPDATE')) return [[]];
+        if (sql.startsWith('INSERT INTO work_report_task ')) {
+          const member = JSON.parse(params[1]);
+          steps.push(member.assignee);
+          if (member.assignee === '5') throw new Error('member insert failed');
+          return [{}];
+        }
+        throw new Error('Unexpected transaction SQL');
+      },
+      commit: async () => { steps.push('commit'); },
+      rollback: async () => { steps.push('rollback'); },
+      release: () => { steps.push('release'); }
+    })
+  });
+  await assert.rejects(() => create({ assignees: ['4', '5'] }), /member insert failed/);
+  assert.deepEqual(steps, ['begin', '4', '5', 'rollback', 'release']);
+  assert.equal(calls.length, 0);
+  assert.equal(exportTasks().tasks.length, 0);
+});
+
 const api = data => ({ ok: true, json: async () => data });
 function credentials() {
   process.env.DINGTALK_CLIENT_ID = 'dingtest'; process.env.DINGTALK_CLIENT_SECRET = 'secret-test';

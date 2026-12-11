@@ -1,9 +1,9 @@
 import { workTaskActionFeature } from '../people/work-permissions.js';
 import { saveComposerImages } from './composer-images.js';
 /* 工作任务：发布、执行、检查走同一条记录。 */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { dbMode, query, getPool } from "../profile/auth.js";
-import { access, canAssign, taskVisible, canEditTask, canReviewTask, canReplyToTask, allowedReviewers, reviewerOptions, managedRecord, taskScope, taskAssigneeIds, isTaskAssignee } from './center-access.js';
+import { access, organizationContext, canAssign, taskVisible, canEditTask, canReviewTask, canReplyToTask, allowedReviewers, reviewerOptions, managedRecord, taskScope, taskAssigneeIds, isTaskAssignee } from './center-access.js';
 import { fault, copy, writeRecord, records, record, ensureCenterSchema } from './center-db.js';
 import { deliverNotice } from './notice-delivery.js';
 import { taskNoticePlan, taskNoticeCurrent } from './task-notices.js';
@@ -97,35 +97,50 @@ export function resetTaskStore() {
   notify = null;
 }
 
-async function setup() {
-  if (dbMode() !== "mysql") {
-    return;
+async function loadStoredTasks() {
+  const [rows] = await query("SELECT body FROM work_report_task");
+  tasks.clear();
+  for (const row of rows) {
+    try {
+      const task = JSON.parse(row.body);
+      if (task?.id) tasks.set(String(task.id), task);
+    } catch {
+      /* 坏记录不进入列表。 */
+    }
   }
-  await query(
-    `CREATE TABLE IF NOT EXISTS work_report_task (
+}
+
+async function setup() {
+  if (dbMode() === "mysql") {
+    await query(
+      `CREATE TABLE IF NOT EXISTS work_report_task (
       id VARCHAR(64) NOT NULL PRIMARY KEY,
       body MEDIUMTEXT NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
-  );
-  await query(
-    `CREATE TABLE IF NOT EXISTS work_report_task_file (
+    );
+    await query(
+      `CREATE TABLE IF NOT EXISTS work_report_task_file (
       id VARCHAR(64) NOT NULL PRIMARY KEY,
       task_id VARCHAR(64) NOT NULL,
       name VARCHAR(120) NOT NULL,
       mime VARCHAR(80) NOT NULL,
       bytes MEDIUMBLOB NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
-  );
-  const [rows] = await query("SELECT id, body FROM work_report_task");
-  tasks.clear();
-  for (const row of rows) {
+    );
+    await loadStoredTasks();
+  }
+  const shared = [...tasks.values()].filter(task => taskAssigneeIds(task).length > 1 &&
+    !['已完成', '已取消'].includes(task.status));
+  if (!shared.length) return;
+  const { byId } = await organizationContext();
+  for (const task of shared) {
     try {
-      const task = JSON.parse(row.body);
-      if (task && task.id) {
-        tasks.set(String(task.id), task);
-      }
-    } catch {
-      /* 坏记录不进入列表。 */
+      await saveTaskBatch(splitLegacyTask(task, byId), [], task.revision || 0);
+    } catch (error) {
+      if (dbMode() !== 'mysql' || error.statusCode !== 409) throw error;
+      await loadStoredTasks();
+      const current = tasks.get(task.id);
+      if (!current || taskAssigneeIds(current).length > 1) throw error;
     }
   }
 }
@@ -154,9 +169,76 @@ async function meOf(user) {
 }
 
 function view(task) {
-  return copy(task);
+  const publicTask = { ...task };
+  delete publicTask.legacy_shared_events;
+  return copy(publicTask);
 }
-async function saveTask(task, files = [], expected = 0, notices = []) {
+function assignmentSnapshot(person) {
+  return {
+    team_id: person?.teamId || '', team_name: person?.teamName || '', supervisor_id: person?.supervisorId || '',
+    scope_ids: person?.scopeIds || [], manager_ids: person?.managerIds || [], team_leader_id: person?.teamLeaderId || '',
+    team_kind: person?.teamKind || '', department: person?.department || '', board: person?.board || '',
+    assignee_role: person?.role || '', assignee_name: person?.name || ''
+  };
+}
+function memberTaskId(taskId, assignee) {
+  return createHash('sha256').update(taskId + ':' + assignee).digest('hex');
+}
+function splitLegacyTask(task, people) {
+  // Keep the original ID and audit history while routing active work to individual tasks.
+  const assignees = taskAssigneeIds(task);
+  const collaborators = (task.collaborators || []).filter(id => !assignees.includes(id));
+  const events = task.events || [];
+  return assignees.map(assignee => {
+    const primary = assignee === task.assignee;
+    const reassigned = events.findLastIndex(event => {
+      const changes = event.changes || {};
+      return Array.isArray(changes.assignees?.before) && Array.isArray(changes.assignees.after)
+        ? changes.assignees.before.includes(assignee) && !changes.assignees.after.includes(assignee)
+        : changes.assignee?.before === assignee && changes.assignee.after !== assignee;
+    });
+    const history = [], keptIds = new Set();
+    let reviewActor = '';
+    for (const [index, event] of events.entries()) {
+      let keep = true;
+      if (event.action === '提交检查') {
+        reviewActor = event.actor;
+        keep = index > reassigned && event.actor === assignee;
+      } else if (event.action === '退回修改') {
+        keep = index > reassigned && reviewActor === assignee;
+        reviewActor = '';
+      } else if (['开始执行', '更新进度'].includes(event.action)) {
+        keep = index > reassigned && event.actor === assignee;
+      } else if (event.replyTo) {
+        keep = keptIds.has(event.replyTo);
+      }
+      if (keep) {
+        history.push(event);
+        keptIds.add(event.id);
+      }
+    }
+    const submitted = history.findLast(event => ['提交检查', '退回修改'].includes(event.action));
+    const lastSubmission = history.findLast(event => event.action === '提交检查');
+    const awaitingReview = submitted?.action === '提交检查';
+    const execution = history.findLast(event => ['开始执行', '更新进度', '退回修改'].includes(event.action));
+    const progress = history.findLast(event => event.changes?.progress)?.changes.progress.after ?? 0;
+    return {
+      ...task, ...(primary ? { legacy_shared_events: events } : assignmentSnapshot(people.get(assignee))),
+      id: primary ? task.id : memberTaskId(task.id, assignee), batch_id: task.id, legacy_batch: true,
+      assignee, assignees: [assignee], collaborators,
+      revision: (task.revision || 0) + 1, events: history,
+      status: awaitingReview ? '待检查' : execution ? '进行中' : '待执行',
+      submitted_at: lastSubmission?.at || '',
+      first_submitted_at: history.find(event => event.action === '提交检查')?.at || '',
+      started_at: history.find(event => ['开始执行', '更新进度', '提交检查'].includes(event.action))?.at || '',
+      execution_progress: progress, progress: awaitingReview ? 100 : progress,
+      returned: submitted?.action === '退回修改', return_count: history.filter(event => event.action === '退回修改').length,
+      blocked: Boolean(execution?.id && execution.id === events.at(-1)?.id && task.blocked)
+    };
+  });
+}
+async function saveTaskBatch(batch, files = [], expected = 0, notices = []) {
+  const [task, ...others] = batch;
   if (dbMode() === 'mysql') {
     await ensureCenterSchema();
     const conn = await (await getPool()).getConnection();
@@ -167,19 +249,25 @@ async function saveTask(task, files = [], expected = 0, notices = []) {
       if ((old?.revision || 0) !== expected) fault('任务已经更新，请刷新后操作', 409);
       for (const file of files) await conn.query('INSERT INTO work_report_task_file (id,task_id,name,mime,bytes) VALUES (?,?,?,?,?)', [file.id, task.id, file.name, file.mime, file.bytes]);
       await conn.query('INSERT INTO work_report_task (id,body) VALUES (?,?) ON DUPLICATE KEY UPDATE body=VALUES(body)', [task.id, JSON.stringify(task)]);
+      for (const member of others) {
+        await conn.query('INSERT INTO work_report_task (id,body) VALUES (?,?)', [member.id, JSON.stringify(member)]);
+      }
       for (const notice of notices) await conn.query('INSERT IGNORE INTO work_center_record (id,kind,revision,body) VALUES (?,?,?,?)', [notice.id, 'notice', 1, JSON.stringify(notice)]);
       await conn.commit();
     } catch (error) { await conn.rollback(); throw error; } finally { conn.release(); }
-  } else if ((tasks.get(task.id)?.revision || 0) !== expected) fault('任务已经更新，请刷新后操作', 409);
-  if (dbMode() !== 'mysql') for (const notice of notices) await writeRecord('notice', notice.id, notice);
+  } else {
+    if ((tasks.get(task.id)?.revision || 0) !== expected || others.some(member => tasks.has(member.id))) {
+      fault('任务已经更新，请刷新后操作', 409);
+    }
+    for (const notice of notices) await writeRecord('notice', notice.id, notice);
+  }
   for (const file of files) fileBytes.set(file.id, file.bytes);
-  tasks.set(task.id, copy(task));
+  for (const member of batch) tasks.set(member.id, copy(member));
 }
 export async function visibleTasks(user) {
   await ready(); const ctx = await access(user);
   if (dbMode() === 'mysql') {
-    const [rows] = await query('SELECT body FROM work_report_task');
-    tasks.clear(); for (const row of rows) { const task = JSON.parse(row.body); tasks.set(task.id, task); }
+    await loadStoredTasks();
   }
   return { ctx, rows: [...tasks.values()].map(t => taskScope(t, ctx)).filter(t => taskVisible(ctx, t)).map(view) };
 }
@@ -193,7 +281,7 @@ export async function reminderTasks(id) {
   return [...tasks.values()].filter(task => !id || task.id === id).map(copy);
 }
 export function exportTasks() { return { tasks: [...tasks.values()].map(copy), files: [...fileBytes.entries()].map(([id, bytes]) => [id, bytes.toString('base64')]) }; }
-export function importTasks(data) { tasks.clear(); fileBytes.clear(); for (const task of data?.tasks || []) tasks.set(task.id, copy(task)); for (const [id, bytes] of data?.files || []) fileBytes.set(id, Buffer.from(bytes,'base64')); }
+export function importTasks(data) { tasks.clear(); fileBytes.clear(); readyP=null; for (const task of data?.tasks || []) tasks.set(task.id, copy(task)); for (const [id, bytes] of data?.files || []) fileBytes.set(id, Buffer.from(bytes,'base64')); }
 
 
 function takeFiles(input) {
@@ -266,12 +354,17 @@ export async function publishTask(user, input) {
   const ctx = await access(user); const me = ctx.me;
   const id = cleanId(input?.id) || randomUUID();
   return lock(id, async () => {
+    if (dbMode() === 'mysql' && !tasks.has(id)) {
+      const [rows] = await query('SELECT id FROM work_report_task WHERE id = ?', [id]);
+      if (rows.length) await loadStoredTasks();
+    }
     const existing = tasks.get(id);
     if (existing) {
       if (existing.publisher !== me.id) {
         return fail("这条任务不是你发布的", 403);
       }
-      return { ok: true, task: view(existing), duplicate: true };
+      const batch = existing.batch_id ? [...tasks.values()].filter(task => task.batch_id === existing.batch_id) : [existing];
+      return { ok: true, task: view(existing), tasks: batch.map(view), duplicate: true };
     }
     const title = clip(input?.title, 200);
     const description = clip(input?.description, 4000);
@@ -292,10 +385,10 @@ export async function publishTask(user, input) {
     const parent = parentId ? tasks.get(parentId) : null;
     if (parentId && (!parent || !taskVisible(ctx,parent) || (!(ctx.director||ctx.manager&&managedRecord(ctx,parent)) && !isTaskAssignee(parent,me.id)))) return fail('无权拆分此任务',403);
     if (parent && ['已完成','已取消','待检查'].includes(parent.status)) return fail('父任务当前状态不能拆分');
-    const collaborators = [...new Set(Array.isArray(input?.collaborators) ? input.collaborators.map(String) : [])].filter(id=>id!==assignee);
+    const collaborators = [...new Set(Array.isArray(input?.collaborators) ? input.collaborators.map(String) : [])].filter(id=>!assignees.includes(id));
     if (collaborators.some(id=>!canAssign(ctx,ctx.byId.get(id)))) return fail('协作人不在可分派范围内',403);
     const shopId = String(input?.shop_id || '');
-    if (shopId && !ctx.bundle.shops.some(s=>String(s.id)===shopId && (target.visibleShops||[]).includes(s.name))) return fail('店铺不在负责人的职责范围内');
+    if (shopId && !ctx.bundle.shops.some(s=>String(s.id)===shopId && assignees.every(id=>ctx.byId.get(id).visibleShops.includes(s.name)))) return fail('店铺须在所有负责人的职责范围内');
     const category = ctx.config.categories?.includes(input?.category) ? input.category : '';
     if (!people.has(assignee) || !people.has(reviewer)) {
       return fail("请选择执行人和检查人");
@@ -333,9 +426,7 @@ export async function publishTask(user, input) {
       criteria_doc: bindRichFiles(criteriaDoc, files),
       publisher: me.id,
       created_at: now,
-      team_id: target.teamId, team_name: target.teamName, supervisor_id: target.supervisorId,
-      scope_ids:[...target.scopeIds],manager_ids:[...target.managerIds],team_leader_id:target.teamLeaderId,team_kind:target.teamKind,
-      department:target.department,board:target.board,assignee_role:target.role,
+      ...assignmentSnapshot(target),
       publisher_role: me.role, source: me.role + '发布', parent_id: parentId, collaborators,
       assignee_name: target.name, publisher_name: me.name, reviewer_name: ctx.byId.get(reviewer)?.name || '',
       shop_id: shopId, shop_name: ctx.bundle.shops.find(s=>String(s.id)===shopId)?.name || '',
@@ -362,10 +453,16 @@ export async function publishTask(user, input) {
         }
       ]
     };
-    const notices = taskNoticePlan('publish', task, {}, task.events[0], ctx);
-    await saveTask(task, files, 0, notices);
+    const batch = assignees.map((personId, index) => ({
+      ...task, ...assignmentSnapshot(ctx.byId.get(personId)),
+      id: index === 0 ? id : memberTaskId(id, personId), assignee: personId, assignees: [personId],
+      ...(assignees.length > 1 ? { batch_id: id } : {}),
+      events: index === 0 ? task.events : [{ ...task.events[0], id: randomUUID() }]
+    }));
+    const notices = batch.flatMap(member => taskNoticePlan('publish', member, {}, member.events[0], ctx));
+    await saveTaskBatch(batch, files, 0, notices);
     await dispatchNotices(notices, ctx);
-    return { ok: true, task: view(task) };
+    return { ok: true, task: view(batch[0]), tasks: batch.map(view) };
   });
 }
 
@@ -419,6 +516,7 @@ export async function actTask(user, input) {
       const assignees=Object.hasOwn(input,'assignees')?assigneeSelection(input.assignees):
         Object.hasOwn(input,'assignee')?assigneeSelection([input.assignee,...previousAssignees.slice(1)]):previousAssignees;
       if(!assignees.length)return fail('请至少选择一位负责人');
+      if(assignees.length!==1)return fail('单条任务只能指定一位负责人，请在发布时批量分派');
       if(assignees.some(id=>(!previousAssignees.includes(id)||(id===assignees[0]&&id!==task.assignee))&&!canAssign(ctx,ctx.byId.get(id))))return fail('负责人不在授权范围内',403);
       for(const key of ['title','description','criteria','due_at','reviewer','priority']) {
         if(!Object.hasOwn(input,key))continue; const value=clip(input[key],key==='description'?4000:2000);
@@ -482,7 +580,7 @@ export async function actTask(user, input) {
     if(action!=='reply')task.updated_at=now;
     task.events.push({id:randomUUID(),action:labels[action],actor:me.id,actor_name:me.name,at:now,note,composerImages,changes:changed,files:stored.map(f=>({id:f.id,name:f.name,mime:f.mime})),...(replyTo?{replyTo:replyTo.id}:{})});
     const notices = taskNoticePlan(action, task, original, task.events.at(-1), ctx);
-    await saveTask(task,stored,revision,notices);
+    await saveTaskBatch([task],stored,revision,notices);
     await dispatchNotices(notices,ctx);
     return {ok:true,task:view(task)};
   });

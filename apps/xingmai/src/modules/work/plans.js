@@ -89,11 +89,13 @@ export async function listPlans(user) {
   const visible = new Set(people.map(person => person.id));
   const plans = (await records('plan')).filter(plan => visible.has(plan.personId));
   const taskIds = new Set(plans.map(plan => plan.taskId).filter(Boolean));
-  const tasks = taskIds.size ? (await reminderTasks()).filter(task => taskIds.has(task.id)) : [];
+  const tasks = taskIds.size ? await reminderTasks() : [];
   const byId = new Map(tasks.map(task => [task.id, task]));
+  const legacyAssignments = new Map(tasks.filter(task => task.legacy_batch && taskIds.has(task.batch_id))
+    .map(task => [task.batch_id + ':' + task.assignee, task]));
   return { ok: true, today: day(), viewer: ctx.me.id, canWrite: ctx.permissions.any('edit'), canLinkTasks: canLinkTasks(ctx.permissions),
     people, reportingGroups: [...groups].map(([id, name]) => ({ id, name })),
-    items: plans.map(plan => view(plan, byId.get(plan.taskId), ctx)) };
+    items: plans.map(plan => view(plan, legacyAssignments.get(plan.taskId + ':' + plan.personId) || byId.get(plan.taskId), ctx)) };
 }
 
 function readSchedule(input) {

@@ -23,6 +23,7 @@ const clean=(v,n=4000)=>String(v||'').trim().slice(0,n);
 const stateOf=t=>t.status==='待执行'?'待开始':t.status==='待检查'?'待验收':t.status==='已退回'?'进行中':t.status;
 const terminal=t=>['已完成','已取消'].includes(t.status);
 const time=v=>Date.parse(/Z$|[+-]\d\d:\d\d$/.test(v||'')?v:v+'+08:00');
+const taskOverdue=(task,now)=>!terminal(task)&&task.status!=='待检查'&&time(task.due_at)<=now;
 const localDay=v=>v ? (/Z$/.test(v)?day(new Date(v)):v.slice(0,10)) : '';
 const within=(value,from,to)=>value && localDay(value)>=from && localDay(value)<=to;
 const rate=(a,b)=>b?Math.round(a/b*1000)/10:null;
@@ -76,7 +77,7 @@ function actionOptions(ctx,t) {
 }
 function decorate(ctx,t,now=Date.now()) {
   const due=time(t.due_at);
-  const overdue=!terminal(t)&&due<now;
+  const overdue=taskOverdue(t,now);
   const dueSoon=!terminal(t)&&t.status!=='待检查'&&due>now&&due-now<=ctx.config.dueSoonMinutes*60000;
   const reviewHours=t.status==='待检查'&&t.submitted_at?Math.max(0,(now-time(t.submitted_at))/3600000):0;
   const assigneePeople=taskAssigneeIds(t).map(id=>({
@@ -86,6 +87,25 @@ function decorate(ctx,t,now=Date.now()) {
     stale:!terminal(t)&&['紧急','高'].includes(t.priority)&&(now-time(t.updated_at))/3600000>ctx.config.staleHours,
     publisherName:t.publisher_name||ctx.byId.get(t.publisher)?.name||'历史发布人',assigneeName:t.assignee_name||ctx.byId.get(t.assignee)?.name||'历史员工',reviewerName:t.reviewer_name||ctx.byId.get(t.reviewer)?.name||'历史验收人',
     assigneePeople,actions:actionOptions(ctx,t)};
+}
+function visibleBatches(ctx, tasks) {
+  const batches = new Map();
+  for (const task of tasks) {
+    if (!task.batch_id || (task.publisher !== ctx.me.id && !ctx.director)) continue;
+    if (!batches.has(task.batch_id)) batches.set(task.batch_id, []);
+    batches.get(task.batch_id).push(task);
+  }
+  return batches;
+}
+function batchSummary(tasks) {
+  const active = tasks.filter(task => task.status !== '已取消');
+  const submitted = active.filter(task => ['待检查', '已完成'].includes(task.status)).length;
+  let state = '进行中';
+  if (!active.length) state = '已取消';
+  else if (active.every(task => task.status === '已完成')) state = '已完成';
+  else if (submitted === active.length) state = '待验收';
+  else if (active.every(task => task.status === '待执行')) state = '待开始';
+  return { state, submitted, total: active.length };
 }
 function stats(tasks,from,to) {
   const active=tasks.filter(t=>t.status!=='已取消');
@@ -129,7 +149,8 @@ export async function centerData(user,query={}) {
       id=>diarySettingsScopes(ctx.byId.get(String(id)))):null,
     diaryReportTemplate(diaryOwner)
   ]);
-  let tasks=rows.map(t=>decorate(ctx,t)).filter(t=>localDay(t.created_at||t.events?.[0]?.at)<=to && (within(t.due_at,from,to)||within(t.created_at||t.events?.[0]?.at,from,to)||within(t.completed_at,from,to)||(!terminal(t)&&localDay(t.start_at)<=to)));
+  const batches=new Map([...visibleBatches(ctx,rows)].map(([id,tasks])=>[id,batchSummary(tasks)]));
+  let tasks=rows.map(t=>({...decorate(ctx,t),batch:batches.get(t.batch_id)})).filter(t=>localDay(t.created_at||t.events?.[0]?.at)<=to && (within(t.due_at,from,to)||within(t.created_at||t.events?.[0]?.at,from,to)||within(t.completed_at,from,to)||(!terminal(t)&&localDay(t.start_at)<=to)));
   const relevant=(t,includePerson=true)=>(!query.team||t.team_id===query.team)&&(!includePerson||!query.person||isTaskAssignee(t,query.person))&&(!query.shop||t.shop_id===query.shop)&&(!query.role||ctx.byId.get(t.assignee)?.role===query.role)&&(!query.department||(t.department||ctx.byId.get(t.assignee)?.department)===query.department)&&(!query.board||(t.board||ctx.byId.get(t.assignee)?.board)===query.board);
   const publishedTasks=query.person?tasks.filter(t=>t.publisher===query.person&&relevant(t,false)):[];
   tasks=tasks.filter(t=>relevant(t));
@@ -167,7 +188,7 @@ export async function centerData(user,query={}) {
       reportRate:rate(done,should),dailyStatus:reports.length?'已提交':members.find(p=>p.id===team.supervisorId)?.reportStatus||'无需提交'};
   });
   const counts=stats(tasks,from,to);counts.should=people.filter(p=>p.required).length;counts.reported=people.filter(p=>p.required&&['已提交','迟交'].includes(p.reportStatus)).length;counts.missing=counts.should-counts.reported;counts.reportRate=rate(counts.reported,counts.should);
-  const alerts=[...tasks.filter(t=>t.overdue||t.reviewLate||t.blocked||t.stale).map(t=>({id:t.id,type:'task',title:t.title,person:t.assigneeName,reason:[t.overdue?'任务逾期':'',t.reviewLate?'验收超时 '+t.reviewHours+' 小时':'',t.blocked?'执行有阻碍':'',t.stale?'重点任务长时间未更新':''].filter(Boolean).join(' · ')})),
+  const alerts=[...tasks.filter(t=>t.overdue||t.reviewLate||t.blocked||t.stale).map(t=>({id:t.id,type:'task',title:t.title,person:t.reviewLate?t.reviewerName:t.assigneeName,reason:[t.overdue?'任务逾期':'',t.reviewLate?'验收超时 '+t.reviewHours+' 小时':'',t.blocked?'执行有阻碍':'',t.stale?'重点任务长时间未更新':''].filter(Boolean).join(' · ')})),
     ...people.filter(p=>p.required&&p.reportStatus==='未提交'&&Date.now()>time(to+'T'+ctx.config.deadline)).map(p=>({id:p.id,type:'person',title:p.name+' 尚未提交日报',person:p.name,reason:'截止 '+ctx.config.deadline})),
     ...visibleIssues.filter(i=>i.status!=='已解决'&&i.escalated).map(i=>({id:i.id,type:'issue',title:i.title,person:i.personName,reason:'需要上级协调'}))];
   const currentDaily=daily.find(r=>r.personId===ctx.me.id&&r.date===to)||null;
@@ -407,9 +428,17 @@ centerRouter.get('/badges',wrap((req,res)=>{
 centerRouter.get('/reminders',wrap(async req=>{const ctx=await access(req.user);if(!canUseWorkSettings(ctx))fault('组织中心未授予工作设置进入权限',403);return reminderStatus(ctx);}));
 centerRouter.get('/tasks/:id',wrap(async req=>{
   if(!canReadTaskDetails(permissionsFor(req.user,'work')))fault('组织中心未授予查看任务权限',403);
-  const {ctx,rows}=await visibleTasks(req.user);const task=rows.find(t=>t.id===req.params.id);
+  const {ctx,rows}=await visibleTasks(req.user);
+  const task=rows.find(t=>t.id===req.params.id)||
+    rows.find(t=>t.legacy_batch&&t.batch_id===req.params.id&&t.assignee===ctx.me.id);
   if(!task)fault('没有这条任务',404);
-  return {ok:true,task:{...decorate(ctx,task),canReply:canReplyToTask(ctx,task)},children:rows.filter(t=>t.parent_id===task.id).map(t=>decorate(ctx,t))};
+  const members=visibleBatches(ctx,rows).get(task.batch_id);
+  const now=Date.now();
+  const batch=members&&{...batchSummary(members),members:members.map(member=>({
+    id:member.id, name:member.assignee_name||ctx.byId.get(member.assignee)?.name||'历史员工',
+    state:stateOf(member), overdue:taskOverdue(member,now), submittedAt:member.submitted_at||''
+  }))};
+  return {ok:true,task:{...decorate(ctx,task,now),canReply:canReplyToTask(ctx,task)},batch,children:rows.filter(t=>t.parent_id===task.id).map(t=>decorate(ctx,t,now))};
 }));
 centerRouter.get('/export',wrap(async(req,res)=>{
   const data=await centerData(req.user,req.query);

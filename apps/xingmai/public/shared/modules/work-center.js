@@ -48,11 +48,11 @@
   const ownerNames=t=>owners(t).map(p=>p.name).join('、');
   const taskReceivedBy=(t,id)=>(t.assignees?.length?t.assignees:[t.assignee]).includes(id)||(t.collaborators||[]).includes(id);
   const taskProgress=t=>t.state==='进行中'&&!t.progress?'进行中':(t.progress||0)+'%';
-  function assigneePicker(people,selected=[]){
+  function assigneePicker(people,selected=[],multiple=true){
     const options=[...new Map([...selected,...people].map(p=>[p.id,p])).values()];
     return `<div class="wc-field wc-assignee-picker">
-      <div class="wc-people-label" id="wc-assignee-label">负责人 * <span>可多选</span></div>
-      <details class="wc-people-picker">
+      <div class="wc-people-label" id="wc-assignee-label">负责人 * ${multiple?'<span>可多选，批量发布</span>':''}</div>
+      <details class="wc-people-picker"${multiple?'':' data-single'}>
         <summary aria-labelledby="wc-assignee-label wc-assignee-value"><span id="wc-assignee-value" class="wc-people-value"></span><span aria-hidden="true">⌄</span></summary>
         <div class="wc-people-panel">
           <div class="wc-people-search"><input type="search" aria-label="搜索负责人" placeholder="输入姓名或团队搜索" autocomplete="off"></div>
@@ -99,6 +99,10 @@
     picker.addEventListener('change',e=>{
       const box=e.target;
       if(box.type!=='checkbox')return;
+      if(box.checked&&picker.hasAttribute('data-single')){
+        boxes.forEach(other=>{if(other!==box)other.checked=false;});
+        selectedIds.length=0;
+      }
       if(box.checked)selectedIds.push(box.value);
       else selectedIds.splice(selectedIds.indexOf(box.value),1);
       refresh();
@@ -988,7 +992,7 @@
           taskTimeCell(taskPublishedAt(t)),
           taskTimeCell(t.due_at),
           progress(t.progress||0,taskProgress(t)),
-          `<div class="wc-badges">${status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>`,
+          `<div class="wc-badges">${t.batch?badge('个人 · '+t.state):status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>${t.batch?`<div class="wc-small">批次 · ${esc(t.batch.state)} · 已交 ${t.batch.submitted}/${t.batch.total}</div>`:''}`,
           `<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,
           taskListButton('查看详情',t.id,'wc-task-list-action')
         ];
@@ -1696,7 +1700,7 @@
       window.XmWorkRich.style();
       const start=filters.to===data.today?new Date(Date.now()+8*3600000).toISOString().slice(0,16):data.today+'T09:00';
       modal(parent?'拆分子任务':'发布任务',`
-        <div class="wc-note">${parent?'父任务：'+esc(parent.title)+'。子任务完成后，父任务仍需单独验收。':'多人负责时，按首选负责人的团队登记，所有负责人共用进度和验收。'}</div>
+        <div class="wc-note">${parent?'父任务：'+esc(parent.title)+'。子任务完成后，父任务仍需单独验收。':'选择多人会为每位负责人发布一条任务，分别提交和验收。'}</div>
         <form class="wc-form" data-form="publish" data-key="${crypto.randomUUID()}" data-parent="${esc(parent?.id||'')}">
           ${field('任务标题 *','title','text','',true,'required maxlength="200"')}
           ${assigneePicker(data.options.assignees)}
@@ -1731,7 +1735,7 @@
         reviewer.required=true;
         const shop=form.elements.shop_id;
         if(shop){
-          const primary=people[0],shops=primary?data.options.shops.filter(s=>primary.shops.includes(s.name)):data.options.shops;
+          const shops=data.options.shops.filter(s=>people.every(p=>p?.shops.includes(s.name)));
           shop.innerHTML=opts(shops,shop.value,'不关联店铺');
         }
       });
@@ -1867,11 +1871,12 @@
       });
       return card('操作历史',`${taskHistoryProgress(task)}<div class="wc-timeline">${events.join('')}</div>`);
     }
-    async function taskDetail(id,eventId){
+    async function taskDetail(requestedId,eventId){
       let detail;
-      try{detail=await api('center/tasks/'+encodeURIComponent(id));}
+      try{detail=await api('center/tasks/'+encodeURIComponent(requestedId));}
       catch(e){notify(e.message,true);return;}
-      const task=detail.task,children=detail.children;
+      const {task,children,batch}=detail;
+      const id=task.id;
       taskCache.set(task.id,task);
       children.forEach(child=>taskCache.set(child.id,child));
       const bodyImages=new Set([...(task.description_doc||[]),...(task.criteria_doc||[])].filter(node=>node.type==='image').map(node=>node.fileId));
@@ -1881,12 +1886,19 @@
       const metadata=[['负责人',ownerNames(task)],['实际发布人',task.publisherName],['验收人',task.reviewerName],
         ['归属团队',task.team_name||'历史归属待确认'],['计划开始',when(task.start_at)],['截止时间',when(task.due_at)],
         ['原截止时间',when(task.original_due_at||task.due_at)],['首次提交',when(task.first_submitted_at)],['验收完成',when(task.completed_at)]];
+      const batchProgress=batch?card('批次进度',
+        `<div class="wc-badges">${status(batch.state)}<span>已提交 ${batch.submitted} / ${batch.total} 人</span></div>`+
+        table(['负责人','个人状态','提交时间'],batch.members.map(member=>[
+          member.id===id?esc(member.name):link(member.name,'task',member.id),
+          status(member.state)+(member.overdue?badge('已逾期','red'):''),
+          esc(when(member.submittedAt))
+        ]))):'';
       modal(task.title,`<div class="wc-badges" style="margin-bottom:16px">${status(task.state)}${task.overdue?badge('已逾期','red'):''}${task.returned?badge('退回 '+task.return_count+' 次','orange'):''}${badge(task.priority||'普通')}${task.parent_id?link('查看父任务','task',task.parent_id):badge('独立任务','blue')}</div>
         <div class="wc-detail-grid">${metadata.map(([label,value])=>`<div><small>${label}</small>${esc(value)}</div>`).join('')}</div>
         <section class="wc-task-section"><h3>任务说明</h3><div class="wc-rich">${taskBody(task,'description')}</div></section>
         <section class="wc-task-section"><h3>验收要求</h3><div class="wc-rich">${taskBody(task,'criteria')}</div></section>
         ${attachments?`<section class="wc-task-section"><h3>任务附件</h3>${attachments}</section>`:''}
-        ${taskExecution(task)}${children.length?card('子任务',taskTable(children)):''}
+        ${taskExecution(task)}${batchProgress}${children.length?card('子任务',taskTable(children)):''}
         <div class="wc-actions" style="margin:18px 0">${actions}${btn('反馈问题','newIssue','',`data-id="${esc(id)}"`)}</div>
         ${taskHistory(task)}`);
       if(eventId){
@@ -1907,7 +1919,7 @@
           '<div class="wc-field full wc-small">根据执行说明自动识别进度，例如「已完成 3/5 项」。</div>';
       }
       if(kind==='edit'){
-        body=field('任务标题','title','text',t.title,true,'required')+assigneePicker(data.options.assignees,owners(t))+
+        body=field('任务标题','title','text',t.title,true,'required')+assigneePicker(data.options.assignees,owners(t),false)+
           select('验收人','reviewer',data.options.reviewers.some(p=>p.id===t.reviewer)?data.options.reviewers:[{id:t.reviewer,name:t.reviewerName},...data.options.reviewers],t.reviewer,null)+
           field('新的截止时间','due_at','datetime-local',t.due_at)+select('优先级','priority',['普通','高','紧急','低'],t.priority||'普通',null)+
           field('任务说明','description','textarea',t.description,true)+field('验收要求','criteria','textarea',t.criteria,true);

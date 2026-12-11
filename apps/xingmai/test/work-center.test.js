@@ -12,6 +12,7 @@ import { centerBadges,centerData,saveDaily,saveWork,saveIssue,saveSettings } fro
 import { workRouter } from '../src/modules/work/router.js';
 import { DAILY_IMAGE_CHUNK_BYTES } from '../src/modules/work/composer-images.js';
 import { enableDesktopReminders, unreadDesktopNotices } from '../src/modules/work/desktop-notices.js';
+import { taskReminderPlan } from '../src/modules/work/reminders.js';
 const users={director:{username:'罗成'},managerB:{username:'韩梦凯'},manager:{username:'沈子晗'},lead:{username:'杨润泽'},leadB:{username:'高丽男'},op:{username:'张文静'},assistant:{username:'陈明婧'},opB:{username:'郭桂良'},assistantB:{username:'王博'}};
 const today=()=>day();
 beforeEach(async()=>{
@@ -818,33 +819,73 @@ test('concurrent retries use task id and revision to avoid duplicate actions',as
   const id='dedupe-task-0001';const a=await create(users.manager,{id}),b=await publishTask(users.manager,draft({id}));assert.equal(b.duplicate,true);
   const results=await Promise.all([actTask(users.assistant,{id:a.id,revision:1,action:'start'}),actTask(users.assistant,{id:a.id,revision:1,action:'start'})]);assert.equal(results.filter(r=>r.ok).length,1);assert.equal(results.filter(r=>r.statusCode===409).length,1);
 });
-test('joint assignees share execution and progress is read from their notes',async()=>{
+test('one batch publishes independent tasks with isolated progress, deadlines and review',async()=>{
   const sent=[];
   setTaskNotifier(async id=>{sent.push(id);return 'test';});
-  let task=await create(users.manager,{assignees:['5','4','4'],description:'第一行\n第二行',criteria:'确认三项'});
-  assert.deepEqual(task.assignees,['5','4']);
-  assert.deepEqual(sent.sort(),['4','5']);
+  const input=draft({id:'batch-task-0001',assignees:['5','4','4'],start_at:'2020-01-01T09:00',due_at:'2020-01-01T18:00',
+    description:'第一行\n第二行',criteria:'确认三项',files:[{name:'说明.txt',data:'YQ=='}]});
+  const result=await publishTask(users.manager,input);
+  assert.equal(result.ok,true,result.error);
+  let [assistant,operator]=result.tasks;
+  assert.deepEqual(result.tasks.map(task=>task.assignees),[['5'],['4']]);
+  assert.notEqual(assistant.id,operator.id);
+  assert.deepEqual(sent.slice().sort(),['4','5']);
+  assert.deepEqual((await publishTask(users.manager,input)).tasks.map(task=>task.id),[assistant.id,operator.id]);
   assert.equal((await centerBadges(users.op)).badges.tasks,1);
-  const row=(await centerData(users.op,{person:'4'})).tasks.find(item=>item.id===task.id);
-  assert.deepEqual(row.assigneePeople.map(p=>p.id),['5','4']);
-  assert.equal(row.description,'第一行\n第二行');
-  assert.equal(row.criteria,'确认三项');
-  assert.ok(row.actions.includes('progress'));
-  task=await act(users.op,task,'progress',{note:'整体进度：已完成 3/5 项'});
-  assert.equal(task.progress,60);
-  task=await act(users.assistant,task,'progress',{note:'已完成 ７５％'});
-  assert.equal(task.progress,75);
-  task=await act(users.op,task,'progress',{note:'商品点击率为 95%，明日继续核对'});
-  assert.equal(task.progress,75);
-  task=await act(users.op,task,'submit');
-  assert.equal(task.progress,100);
-  task=await act(users.manager,task,'return');
-  assert.equal(task.progress,75);
-  task=await act(users.manager,task,'edit',{assignees:['4']});
-  assert.equal(task.assignee,'4');
-  assert.equal(task.progress,75);
-  assert.equal((await listTasks(users.assistant,'mine')).rows.some(row=>row.id===task.id),false);
+  assert.deepEqual((await listTasks(users.assistant,'mine')).rows.map(task=>task.id),[assistant.id]);
+  assert.equal((await readTaskFile(users.op,assistant.files[0].id)).ok,true);
+  assert.equal(operator.description,'第一行\n第二行');
+  assert.equal(operator.criteria,'确认三项');
+  operator=await act(users.op,operator,'progress',{note:'整体进度：已完成 3/5 项'});
+  assert.equal(operator.progress,60);
+  assistant=await act(users.assistant,assistant,'progress',{note:'已完成 ７５％'});
+  assert.equal(assistant.progress,75);
+  operator=await act(users.op,operator,'progress',{note:'商品点击率为 95%，明日继续核对'});
+  assert.equal(operator.progress,60);
+  operator=await act(users.op,operator,'submit',{files:[{name:'成果.txt',data:'Yg=='}]});
+  assert.equal((await readTaskFile(users.assistant,operator.events.at(-1).files[0].id)).statusCode,404);
+  const partial=await centerData(users.manager);
+  assert.deepEqual(partial.tasks.find(task=>task.id===operator.id).batch,{state:'进行中',submitted:1,total:2});
+  assert.equal((await centerData(users.assistant)).tasks.find(task=>task.id===assistant.id).batch,undefined);
+  assert.deepEqual(partial.tasks.filter(task=>task.overdue).map(task=>task.id),[assistant.id]);
+  assert.equal(partial.people.find(person=>person.id==='4').metrics.overdue,0);
+  assert.equal(partial.people.find(person=>person.id==='5').metrics.overdue,1);
+  const ctx=await access(users.manager);
+  const reminders=taskReminderPlan([assistant,operator],ctx,new Date('2026-12-11T23:59+08:00'));
+  assert.deepEqual(reminders.filter(reminder=>reminder.reminderKind==='task_overdue').map(reminder=>reminder.personId),['5']);
+  operator=await act(users.manager,operator,'return');
+  assert.equal(operator.progress,60);
+  operator=await act(users.op,operator,'submit');
+  operator=await act(users.manager,operator,'approve');
+  assert.equal(operator.status,'已完成');
+  assistant=await act(users.assistant,assistant,'submit');
+  assert.deepEqual((await centerData(users.manager)).tasks.find(task=>task.id===assistant.id).batch,
+    {state:'待验收',submitted:2,total:2});
+  assistant=await act(users.manager,assistant,'approve');
+  assert.deepEqual((await centerData(users.manager)).tasks.find(task=>task.id===assistant.id).batch,
+    {state:'已完成',submitted:2,total:2});
   assert.equal((await publishTask(users.manager,draft({assignees:['5','3']}))).statusCode,403);
+});
+test('unfinished legacy shared tasks preserve the submitting employee’s evidence and reopen the other assignments',async()=>{
+  const old=await create();
+  const at=today()+'T10:00';
+  const evidence={id:randomUUID(),name:'旧成果.txt'};
+  const submission={id:randomUUID(),actor:'4',action:'提交检查',at,note:'已经交过的内容',files:[evidence]};
+  const legacy={...old,assignees:['5','4'],status:'待检查',revision:2,submitted_at:at,first_submitted_at:at,progress:100,
+    events:[...old.events,submission]};
+  const completed={...legacy,id:'completed-legacy-01',status:'已完成'};
+  importTasks({tasks:[legacy,completed],files:[[evidence.id,'YQ==']]});
+  const assistant=(await listTasks(users.assistant,'mine')).rows.find(task=>task.id===old.id);
+  const operator=(await listTasks(users.op,'mine')).rows.find(task=>task.batch_id===old.id);
+  assert.equal(assistant.status,'待执行');
+  assert.equal(assistant.events.some(event=>event.id===submission.id),false);
+  assert.equal(assistant.legacy_shared_events,undefined);
+  assert.equal(operator.status,'待检查');
+  assert.equal(operator.submitted_at,at);
+  assert.deepEqual(operator.events.at(-1),submission);
+  assert.equal((await readTaskFile(users.op,evidence.id)).ok,true);
+  assert.equal((await listTasks(users.op,'mine')).rows.find(task=>task.id===completed.id).status,'已完成');
+  assert.equal((await act(users.assistant,assistant,'submit')).status,'待检查');
 });
 test('reply to a progress record delivers an unread reminder only to its author',async()=>{
   await enableDesktopReminders('5');
