@@ -1201,7 +1201,7 @@
   var records = entries.flatMap(function (row) {
    var item = row.items?.[id] || {};
    var products = matchingProducts(item, code);
-   var base = { shop: row.shopName, person: row.personName, day: row.day };
+   var base = { shop: row.shopName, shopId: row.shopId, person: row.personName, personId: row.personId, day: row.day };
    var records = products.map(function (product) {
     return Object.assign({}, base, { product: true, code: product.sku || "商品 " + product.position,
      quantity: 1, images: productProofImages(product) });
@@ -1408,6 +1408,12 @@
    '<span role="status">' + (position + 1) + " / " + sequence.length + "</span>" +
    uiButton("下一" + label, 'data-review-step="' + (sequence[position + 1] ?? -1) + '" data-review-next' +
     (position === sequence.length - 1 ? " disabled" : ""), { variant: "primary" }) + "</footer>";
+  if (record.product && ['上品', '优化'].includes(state.summaryDialog.id) && state.summaryViewer?.assistantPerformance) {
+   const metric = state.summaryDialog.id;
+   import('/shared/modules/work-performance.js').then(feature => {
+    if (pane.isConnected && pane.dataset.row === String(index)) feature.mountProductReview(pane, { ...record, sku: record.code, metric });
+   }).catch(() => {});
+  }
   if (record.images.length) showReviewImage(pane, 0);
   var heading = pane.querySelector("h3");
   (focusSelector && pane.querySelector(focusSelector + ":enabled") || heading).focus({ preventScroll: true });
@@ -3309,6 +3315,7 @@
   dailyShopReport: dailyShopReport,
   reportingGroups: reportingGroups,
   mountSummary: function (root, summary, sku, viewer, people = [], viewDaily) {
+   state.summaryViewer = viewer;
    root._summaryTeams = new Map(people.map(function (person) { return [person.id, person.teamName]; }));
    state.summary = withReportingGroups(summary, viewer, people);
    state.summaryDialog = null;

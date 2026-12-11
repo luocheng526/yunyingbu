@@ -21,6 +21,7 @@ import { dingUserOf, popupTo, saveNotifyWebhook } from "./dingtalk.js";
 import { actTask, listTasks, publishTask, readTaskFile, taskContext, taskCounts } from "./tasks.js";
 import { isImage } from "./rich-content.js";
 import { centerRouter } from './center.js';
+import { performanceRouter } from './performance.js';
 import { access, canSeeShopDiaryAuthor, diaryReportTemplate, diarySettingsScopes, diaryShopScope, personalReportFields } from './center-access.js';
 import { startWorkReminders } from './reminders.js';
 import { usesDesktopReminders } from './desktop-notices.js';
@@ -29,6 +30,10 @@ import { fault, stamp, writeRecord } from './center-db.js';
 export const workRouter = Router();
 // Module-scoped image payloads bypass the site's 100 KB application/json parser.
 workRouter.use(json({ type: 'application/vnd.xm-work+json', limit: '8mb' }));
+workRouter.use('/center', (req, res, next) => {
+  if (req.path === '/' && req.query.view === 'assistant-efficiency') return performanceRouter(req, res, next);
+  next();
+});
 workRouter.use('/center', centerRouter);
 startWorkReminders();
 

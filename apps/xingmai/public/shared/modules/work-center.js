@@ -151,6 +151,7 @@
     const actionFeature={newIssue:'records',writeDaily:'reports',editDaily:'reports',dailyHistory:'reports',dailyHistoryView:'reports',publish:'publish',export:'export',notifications:'messages',readNotice:'messages',reminderStatus:'settings'};
     const readActions=new Set(['export','notifications','reminderStatus','dailyHistory','dailyHistoryView']);
     function actionAllowed(action,id,kind){
+      if(action==='tab'&&id==='assistant-efficiency')return Boolean(data.assistantPerformance);
       if(isAssistant()&&(action==='publish'||action==='acceptance'||(['tab','taskView'].includes(action)&&id==='acceptance')))return false;
       if(action==='legacy')return can(id==='diarySettings'?'legacyDiary':'legacySettings');
       if(action==='shopDiarySettings'||(action==='tab'&&id==='settings'))return can('settings')||Boolean(data.canManageProductProofTemplates);
@@ -172,6 +173,7 @@
     const deep=new URLSearchParams(location.search);if(deep.get('tab')==='taskMine'){tab='tasks';mode='mine';}if(['reports','people'].includes(deep.get('tab'))){tab='reports';const date=deep.get('date');if(/^\d{4}-\d{2}-\d{2}$/.test(date||''))filters.from=filters.to=date;}if(['taskReview','acceptance'].includes(deep.get('tab'))){tab='tasks';taskView='acceptance';}if(deep.get('tab')==='taskPublish'){tab='tasks';mode='published';}if(deep.get('tab')==='tasks'){tab='tasks';if(deep.get('view')==='acceptance')taskView='acceptance';}
     const notify=(message,error=false)=>{document.querySelectorAll('.wc-toast').forEach(n=>n.remove());const node=document.createElement('div');node.className='wc-toast'+(error?' error':'');node.textContent=message;node.setAttribute('role','status');document.body.appendChild(node);setTimeout(()=>node.remove(),5000);};
     if(deep.get('tab')==='settings')tab='settings';
+    if(deep.get('tab')==='assistant-efficiency')tab='assistant-efficiency';
     if(loadPlanner&&deep.get('tab')==='plans')tab='plans';
     function loadPlanSeed(){
       if(planRequest)return planRequest;
@@ -1644,6 +1646,10 @@
         .map(t=>t.tab==='acceptance'?['tasks','任务管理']:t.tab==='tasks'&&isAssistant()?['tasks','我的任务']:[t.tab,t.name])
         .filter(([id],index,rows)=>rows.findIndex(([key])=>key===id)===index);
       if(dashboardAvailable())tabs.unshift(['overview','工作总览']);
+      if(data.assistantPerformance){
+        const index=tabs.findIndex(([id])=>id==='settings');
+        tabs.splice(index<0?tabs.length:index,0,['assistant-efficiency','助理人效']);
+      }
       if(loadPlanner){
         const settingsIndex=tabs.findIndex(([id])=>id==='settings');
         tabs.splice(settingsIndex<0?tabs.length:settingsIndex,0,['plans','工作计划']);
@@ -1657,7 +1663,7 @@
       const actionGroup=pageActions?`<div class="wc-actions wc-page-actions">${pageActions}</div>`:'';
       const navigation=(actions=actionGroup)=>`<div class="wc-navigation-row"><nav class="wc-nav" aria-label="工作中心导航">${tabsMarkup}</nav>${actions}</div>`;
       const body=!tab?empty('尚未开放工作功能','请在组织中心配置工作中心的功能与操作权限。')
-        :tab==='overview'?overview(navigation):tab==='tasks'?tasks():tab==='reports'?reports():tab==='plans'?'<div data-work-plan-host></div>':settingsPage();
+        :tab==='overview'?overview(navigation):tab==='tasks'?tasks():tab==='reports'?reports()+(data.assistantPerformance?'<div data-work-performance-reports></div>':''):tab==='plans'?'<div data-work-plan-host></div>':tab==='assistant-efficiency'?'<div data-work-performance></div>':settingsPage();
       const descriptions={tasks:isAssistant()?'查看个人任务并跟进执行进度。':'跟进任务进度、验收和逾期事项。',reports:'填写日报，查看提交情况、工作汇总和自主工作记录。',settings:'配置日报规则、提醒和日报模板。',plans:'查看周计划和月计划，跟进团队的具体事项。'};
       const showFilters=tab==='tasks'&&!usesTaskWorkspace()||tab==='reports';
       const pageBody=tab==='overview'?body:`<div class="wc-dashboard wc-compact-dashboard wc-work-stack">
@@ -1673,6 +1679,10 @@
         page.innerHTML=markup;
         root.querySelector('main').replaceWith(page.content);
       }else root.innerHTML=markup;
+      const performance=root.querySelector('[data-work-performance], [data-work-performance-reports]');
+      if(performance)import('/shared/modules/work-performance.js').then(feature=>{
+        if(performance.isConnected)(performance.hasAttribute('data-work-performance')?feature.mount:feature.mountReport)(performance);
+      }).catch(()=>{if(performance.isConnected)performance.textContent='助理绩效加载失败，请刷新重试。';});
       const templateForm=root.querySelector('form[data-form="reportTemplates"]');
       const teamId=data.diarySettingsTeamId||'';
       const templateDraft=templateForm&&reportTemplateDrafts.get(teamId);
@@ -1685,7 +1695,7 @@
       });
       const summaryHost=root.querySelector('[data-work-summary]');
       if(summaryHost&&data.shopDiarySummary)window.XmWorkLegacy.loadShopDiaryUi().then(()=>{
-        if(summaryHost.isConnected)window.XmWorkLegacy.mountSummary(summaryHost,data.shopDiarySummary,filters.sku,data.me,data.options.people,openSummaryDaily);
+        if(summaryHost.isConnected)window.XmWorkLegacy.mountSummary(summaryHost,data.shopDiarySummary,filters.sku,{...data.me,assistantPerformance:data.assistantPerformance},data.options.people,openSummaryDaily);
       }).catch(error=>{if(summaryHost.isConnected)summaryHost.textContent=error.message;});
       applyPermissions();
       paintTabBadges();

@@ -8,6 +8,7 @@ import { access, canAssign, canEditTask, canReviewTask, canSeeShopDiaryAuthor, c
 import { reminderTasks, visibleTasks } from './tasks.js';
 import { records, record, scopedDiaryRecord, writeRecord, withNotice, fault, copy, stamp, day, validDay, normalizeReportPolicyRoles, REPORT_POLICY_ROLES } from './center-db.js';
 import { eligibility } from './center-reporting.js';
+import { performanceScope } from './performance.js';
 import { diarySummary, getCombinedDiaryFields, prepareDiarySave, saveCombinedDiaryFields, saveProductProofTemplates } from './diary.js';
 import { isWorkAdmin } from './store.js';
 import { reminderStatus, taskReminderPlan } from './reminders.js';
@@ -216,7 +217,7 @@ export async function centerData(user,query={}) {
   ].sort((a,b)=>a.at.localeCompare(b.at))}):{
     reportFields:personalReportFields(ctx.me,reportFields),deadline:ctx.config.deadline,reviewHours:ctx.config.reviewHours
   };
-  const result={ok:true,from,to,today,me:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role,orgRole:ctx.me.orgRole,teamId:ctx.me.teamId},counts,badges,teams,departments,managers,people,tasks,publishedTasks,timeline,trend,alerts,works:visibleWork,issues:visibleIssues,dailies:visibleDaily,draft,currentDaily,notices:notices.filter(n=>n.personId===ctx.me.id),options,
+  const result={ok:true,from,to,today,assistantPerformance:performanceScope(user,ctx).allowed,me:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role,orgRole:ctx.me.orgRole,teamId:ctx.me.teamId},counts,badges,teams,departments,managers,people,tasks,publishedTasks,timeline,trend,alerts,works:visibleWork,issues:visibleIssues,dailies:visibleDaily,draft,currentDaily,notices:notices.filter(n=>n.personId===ctx.me.id),options,
     permissions:Object.fromEntries(WORK_FEATURES.map(f=>[f.id,Object.fromEntries(["see","enter","edit"].map(right=>[right,f.id==='work.settings'?canUseWorkSettings(ctx,right):ctx.permissions.can(f.id.slice(5),right)]))])),tabs:WORK_FEATURES.filter(f=>f.tab).map(({id,name,tab})=>({id,name,tab})),
     settings:settingsView,reportTemplateRoles:canManage?reportTemplateRoles(ctx):[],reportTemplateRevision:diaryTemplate?.templateRevision??(ctx.config.revision||0),
     reportTemplateSource:diaryTemplate?.scopeId||'',diarySettingsScope:diaryOwner.role==='总监'?'全公司默认':diaryOwner.name+'及下属',
