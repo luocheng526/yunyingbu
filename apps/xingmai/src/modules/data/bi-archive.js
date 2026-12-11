@@ -2,7 +2,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { gzip, gunzip } from "node:zlib";
 import { shanghaiYmd, shanghaiHour, shiftYmd, ymdList } from "./erp-days.js";
 
-export const BI_ARCHIVE_START = "2026-10-01";
+export const BI_ARCHIVE_START = "2026-01-01";
 export const BI_META_DAY = "1970-01-01";
 const COLLECTION_HOUR = 8;
 const REVIEW_START = "2026-12-04";

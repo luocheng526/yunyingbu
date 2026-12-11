@@ -1,6 +1,6 @@
 /* Mount the data-center reports inside the shared site shell. */
 (function () {
-  const reportScript = "/data-report.js?v=bi-workflows-2";
+  const reportScript = "/data-report.js?v=bi-workflows-3";
 
   function escapeHtml(value) {
     return String(value)
@@ -45,7 +45,7 @@
 
   function factoryReady(src) {
     if (/data-report\.js/.test(src)) {
-      return window.XmDataReport?.version === "bi-workflows-2" && typeof window.XmDataReport.mount === "function";
+      return window.XmDataReport?.version === "bi-workflows-3" && typeof window.XmDataReport.mount === "function";
     }
     if (/data-live\.js/.test(src)) {
       return typeof window.XmDataCreateLiveDashboard === "function";

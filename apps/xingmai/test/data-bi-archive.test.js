@@ -4,8 +4,8 @@ import { archiveDays, archiveReviewDays, BI_META_DAY, BI_PATHS, captureBiPages, 
 import { createBiArchiveReader } from "../src/modules/data/bi-archive-reader.js";
 import { createDataOperations } from "../src/modules/data/operations.js";
 
-const oct1 = "2026-10-01", oct2 = "2026-10-02";
-const morning = new Date("2026-10-03T08:10:00+08:00");
+const jan1 = "2026-01-01", jan2 = "2026-01-02";
+const morning = new Date("2026-01-03T08:10:00+08:00");
 const shops = {
   1: { id: "1", shopName: "甲店" },
   2: { id: "2", shopName: "乙店" }
@@ -57,7 +57,7 @@ function fixture() {
       calls.push([path, params]);
       const day = (params.startDate ?? params.startTime)?.slice(0, 10);
       const shopIds = (params.shopIds ?? [params.shopId]).map(Number);
-      const n = day === oct1 ? 100 : 200;
+      const n = day === jan1 ? 100 : 200;
       const row = shopId => ({
         shopId, productId: shopId * 10, ...(params.dimension === "sku" ? { skuId: shopId * 100 } : {}),
         productName: "测试商品", categoryName: "台灯", salesAmount: n * shopId, orderCount: 2,
@@ -83,12 +83,13 @@ function fixture() {
   return { store, calls, erp, options: { store, loadErp: async () => erp, clock: () => morning, yieldMs: 0, detailYieldMs: 0, jobsPerRun: 100 } };
 }
 
-test("dates include October 1 and save a day after the next 08:00 at UTC+8", () => {
-  assert.deepEqual(archiveDays("2026-10-03", 7), [oct1]);
-  assert.deepEqual(archiveDays("2026-10-03", 8), [oct1, oct2]);
+test("dates include January 1 and save a day after the next 08:00 at UTC+8", () => {
+  assert.deepEqual(archiveDays("2026-01-03", 7), [jan1]);
+  assert.deepEqual(archiveDays("2026-01-03", 8), [jan1, jan2]);
   const run = archiveDays("2026-12-03", 9);
-  assert.equal(run.length, 63);
-  assert.equal(run[0], oct1);
+  assert.equal(run.length, 336);
+  assert.equal(archiveDays("2026-10-01", 8).length, 273);
+  assert.equal(run[0], jan1);
   assert.equal(run.at(-1), "2026-12-02");
 });
 
@@ -125,16 +126,16 @@ test("capture rejects a repeat or short page instead of silently marking it comp
 test("worker persists all datasets and restarting does not request completed days again", async () => {
   const { store, calls, options } = fixture();
   await createBiArchiveWorker(options).run();
-  assert.equal((await store.read(oct1, "complete")).data.shopCount, 2);
-  assert.equal((await store.read(oct2, "complete")).data.shopCount, 2);
-  assert.equal((await store.read(oct2, "catalog:sku:active")).data.total, 2);
-  assert.equal((await store.read(oct1, "detail:2:spu")).data.records.length, 1);
+  assert.equal((await store.read(jan1, "complete")).data.shopCount, 2);
+  assert.equal((await store.read(jan2, "complete")).data.shopCount, 2);
+  assert.equal((await store.read(jan2, "catalog:sku:active")).data.total, 2);
+  assert.equal((await store.read(jan1, "detail:2:spu")).data.records.length, 1);
   const count = calls.length;
   await createBiArchiveWorker(options).run();
   assert.equal(calls.length, count);
-  await createBiArchiveWorker({ ...options, clock: () => new Date("2026-10-04T08:10:00+08:00") }).run();
-  assert.equal((await store.read("2026-10-03", "complete")).data.shopCount, 2);
-  assert.equal(calls.slice(count).some(([, p]) => (p.startTime ?? p.startDate)?.startsWith(oct2)), false);
+  await createBiArchiveWorker({ ...options, clock: () => new Date("2026-01-04T08:10:00+08:00") }).run();
+  assert.equal((await store.read("2026-01-03", "complete")).data.shopCount, 2);
+  assert.equal(calls.slice(count).some(([, p]) => (p.startTime ?? p.startDate)?.startsWith(jan2)), false);
 });
 
 test("a run completes yesterday with bounded concurrency even with a small backfill batch", async () => {
@@ -166,15 +167,15 @@ test("a run completes yesterday with bounded concurrency even with a small backf
   const worker = createBiArchiveWorker({ ...options, loadErp: async () => source, concurrency: 3, jobsPerRun: 1 });
   const first = await worker.run();
   assert.equal(peak, 3);
-  assert.equal((await store.read(oct2, "complete")).data.shopCount, 15);
-  const detail = (await store.read(oct2, "detail:1:sku")).data.records;
+  assert.equal((await store.read(jan2, "complete")).data.shopCount, 15);
+  const detail = (await store.read(jan2, "detail:1:sku")).data.records;
   assert.deepEqual(detail.map(row => row.skuId), [100, null]);
-  assert.equal(await store.read(oct1, "complete"), undefined);
+  assert.equal(await store.read(jan1, "complete"), undefined);
   assert.equal(first.more, true);
-  const snapshots = (await store.inventory()).filter(row => row.day === oct2).length;
+  const snapshots = (await store.inventory()).filter(row => row.day === jan2).length;
   const second = await worker.run();
-  assert.equal(second.collected.some(key => key.startsWith(oct2)), false);
-  assert.equal((await store.inventory()).filter(row => row.day === oct2).length, snapshots);
+  assert.equal(second.collected.some(key => key.startsWith(jan2)), false);
+  assert.equal((await store.inventory()).filter(row => row.day === jan2).length, snapshots);
 });
 
 test("older detail batches resume with the remaining datasets and mark a completed day", async () => {
@@ -182,15 +183,15 @@ test("older detail batches resume with the remaining datasets and mark a complet
   const worker = createBiArchiveWorker({ ...options, detailJobsPerRun: 5 });
   const first = await worker.run();
   assert.equal(first.more, true);
-  assert.equal((await store.read(oct2, "complete")).data.shopCount, 2);
-  assert.equal(await store.read(oct1, "complete"), undefined);
-  const saved = (await store.inventory()).filter(row => row.day === oct1 && row.key.includes(":") && !row.key.startsWith("catalog:"));
+  assert.equal((await store.read(jan2, "complete")).data.shopCount, 2);
+  assert.equal(await store.read(jan1, "complete"), undefined);
+  const saved = (await store.inventory()).filter(row => row.day === jan1 && row.key.includes(":") && !row.key.startsWith("catalog:"));
   assert.equal(saved.length, 5);
   const count = calls.length;
   const resumed = await createBiArchiveWorker({ ...options, detailJobsPerRun: 5 }).run();
   assert.equal(resumed.more, false);
   assert.equal(calls.length - count, 3);
-  assert.equal((await store.read(oct1, "complete")).data.shopCount, 2);
+  assert.equal((await store.read(jan1, "complete")).data.shopCount, 2);
 });
 
 test("a daily review publishes only after every dataset passes, and resumes an interrupted review", async () => {
@@ -271,7 +272,7 @@ test("archives created by the previous 02:00 schedule are corrected after 08:00"
 
 test("yesterday's overview captures ERP changes throughout the day and retries without publishing partial data", async () => {
   const { store, erp, calls, options } = fixture();
-  const day = "2026-10-02";
+  const day = "2026-01-02";
   let now = morning, channelCost = 3, historyCost = 3, historyUnavailable = false, reverseShops = false;
   const updates = [];
   const refreshable = {
@@ -308,33 +309,33 @@ test("yesterday's overview captures ERP changes throughout the day and retries w
   assert.deepEqual(await costs(), [3, 3]);
   const initialCalls = calls.length;
   channelCost = historyCost = 374;
-  now = new Date("2026-10-03T08:14:00+08:00");
+  now = new Date("2026-01-03T08:14:00+08:00");
   await worker.run();
   assert.equal(calls.length, initialCalls);
   assert.deepEqual(await costs(), [3, 3]);
-  now = new Date("2026-10-03T08:15:00+08:00");
+  now = new Date("2026-01-03T08:15:00+08:00");
   await worker.run();
   assert.deepEqual(await costs(), [374, 374]);
   assert.deepEqual(calls.slice(initialCalls).map(([path]) => path), [BI_PATHS.channel, BI_PATHS.history]);
   reverseShops = true;
-  now = new Date("2026-10-03T08:30:00+08:00");
+  now = new Date("2026-01-03T08:30:00+08:00");
   await worker.run();
   assert.deepEqual(updates, [day]);
 
   historyCost = 380;
-  now = new Date("2026-10-03T08:40:00+08:00");
+  now = new Date("2026-01-03T08:40:00+08:00");
   await worker.run();
   assert.deepEqual(await costs(), [374, 380]);
   channelCost = 380;
   historyUnavailable = true;
-  now = new Date("2026-10-03T08:50:00+08:00");
+  now = new Date("2026-01-03T08:50:00+08:00");
   await worker.run();
   assert.deepEqual(await costs(), [374, 380]);
   historyUnavailable = false;
-  now = new Date("2026-10-03T08:54:00+08:00");
+  now = new Date("2026-01-03T08:54:00+08:00");
   await worker.run();
   assert.deepEqual(await costs(), [374, 380]);
-  now = new Date("2026-10-03T08:55:00+08:00");
+  now = new Date("2026-01-03T08:55:00+08:00");
   await worker.run();
   assert.deepEqual(await costs(), [380, 380]);
   assert.deepEqual(updates, [day, day, day]);
@@ -344,11 +345,11 @@ test("the refreshed channel and history are saved in a single archive write", as
   const writes = [];
   const pool = { async query(sql, args) { if (args) writes.push([sql, args]); } };
   const store = createBiArchiveStore({ loadDb: async () => ({ dbMode: () => "mysql", getPool: async () => pool }) });
-  await store.saveOverview(oct1, { list: [{ shopId: "1" }] }, [{ date: oct1 }], 123);
+  await store.saveOverview(jan1, { list: [{ shopId: "1" }] }, [{ date: jan1 }], 123);
   assert.equal(writes.length, 1);
   const [sql, args] = writes[0];
   assert.match(sql, /VALUES\s*\(\?, \?, \?, \?, \?\), \(\?, \?, \?, \?, \?\)/);
-  assert.deepEqual(args.filter(value => !Buffer.isBuffer(value)), [oct1, "channel", 1, 123, oct1, "history", 1, 123]);
+  assert.deepEqual(args.filter(value => !Buffer.isBuffer(value)), [jan1, "channel", 1, 123, jan1, "history", 1, 123]);
 });
 
 test("publishing a complete review updates the archive and review marker in one transaction", async () => {
@@ -394,13 +395,13 @@ test("archived channel, detail and product queries use scoped snapshots with sor
     now: () => morning, loadErp: async () => reader,
     getAccess: async user => user.all ? { all: true } : { all: false, allows: shop => shop.id === "1" }
   });
-  const range = { from: oct1, to: oct2 };
+  const range = { from: jan1, to: jan2 };
   const channel = await service.channel({ all: true }, { ...range, view: "cycle", cycle: "day" });
   assert.equal(channel.values.payAmount, 900);
   assert.equal(channel.records.find(row => row.erpShopId === "1").payAmount, 300);
   assert.equal(channel.records.find(row => row.erpShopId === "1").refundRate, 20 / 300);
-  const daily = await service.channel({ all: true }, { from: oct2, to: oct2, view: "cycle" });
-  assert.deepEqual(daily.records[0].periods.map(row => [row.from, row.payAmount]), [[oct2, 200], [oct1, 100]]);
+  const daily = await service.channel({ all: true }, { from: jan2, to: jan2, view: "cycle" });
+  assert.deepEqual(daily.records[0].periods.map(row => [row.from, row.payAmount]), [[jan2, 200], [jan1, 100]]);
   const details = await service.detail({}, { ...range, erpShopId: "1", dimension: "spu" });
   assert.equal(details.values.payAmount, 300);
   assert.equal(details.records[0].imageUrl, "https://img11.360buyimg.com/popshop/example.jpg");
@@ -420,12 +421,12 @@ test("archived channel, detail and product queries use scoped snapshots with sor
 test("missing archive is distinct from a successful empty response", async () => {
   const store = memoryStore();
   await store.save(BI_META_DAY, "directory", { names: shops }, 2, morning.getTime());
-  await store.save(oct1, "channel", { list: [], shopIds: ["1", "2"] }, 0, morning.getTime());
+  await store.save(jan1, "channel", { list: [], shopIds: ["1", "2"] }, 0, morning.getTime());
   const reader = createBiArchiveReader({ store, clock: () => morning });
   const params = date => ({ shopIds: [1, 2], startDate: date, endDate: date });
-  assert.deepEqual((await reader.erpPost(BI_PATHS.channel, params(oct1))).list, []);
-  await assert.rejects(reader.erpPost(BI_PATHS.channel, params(oct2)), { dataStatus: 503 });
-  await assert.rejects(reader.erpPost(BI_PATHS.channel, params("2026-10-03")), { dataStatus: 400 });
-  await assert.rejects(reader.erpPost(BI_PATHS.channel, params("2026-09-30")), { dataStatus: 400 });
-  assert.deepEqual(await reader.erpPost(BI_PATHS.compare, { ...params(oct1), endDate: oct2 }), []);
+  assert.deepEqual((await reader.erpPost(BI_PATHS.channel, params(jan1))).list, []);
+  await assert.rejects(reader.erpPost(BI_PATHS.channel, params(jan2)), { dataStatus: 503 });
+  await assert.rejects(reader.erpPost(BI_PATHS.channel, params("2026-01-03")), { dataStatus: 400 });
+  await assert.rejects(reader.erpPost(BI_PATHS.channel, params("2025-12-31")), { dataStatus: 400 });
+  assert.deepEqual(await reader.erpPost(BI_PATHS.compare, { ...params(jan1), endDate: jan2 }), []);
 });

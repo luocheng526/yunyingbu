@@ -156,7 +156,7 @@ export function createBiArchiveReader({ store, clock = () => new Date() }) {
     const to = id(params.endDate ?? params.endTime).slice(0, 10);
     const yesterday = shanghaiYmd(-1, clock());
     if (!partial && to > yesterday) throw archiveError("历史报表最晚可查到昨天，今天的数据次日入库", 400);
-    if (!partial && from < BI_ARCHIVE_START) throw archiveError("归档数据从 2026 年 10 月 1 日开始，请调整日期", 400);
+    if (!partial && from < BI_ARCHIVE_START) throw archiveError("归档数据从 " + BI_ARCHIVE_START + " 开始，请调整日期", 400);
     return ymdList(from < BI_ARCHIVE_START ? BI_ARCHIVE_START : from, to > yesterday ? yesterday : to);
   }
 

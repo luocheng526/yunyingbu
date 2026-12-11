@@ -1,6 +1,6 @@
 (function () {
-  const assetVersion = "bi-workflows-2";
-  const firstArchiveDay = "2026-10-01";
+  const assetVersion = "bi-workflows-3";
+  const firstArchiveDay = "2026-01-01";
   const numberFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
   const moneyFormat = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" });
   const percentFormat = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
@@ -445,7 +445,7 @@
         }))
       }));
       return '<section class="xr-panel"><div class="xr-toolbar"><h2>业绩对比</h2><span>对比年份</span>' + selects + '</div>' +
-        (data ? '<p class="xr-note">展示已归档月份，历史从 2026 年 10 月 1 日开始。</p>' : "") +
+        (data ? '<p class="xr-note">展示已归档月份，历史从 ' + firstArchiveDay + ' 开始。</p>' : "") +
         (data?.series?.some(rows => rows.length) ? chartControls() + bars(series, s.chart) : feedback("data", "所选年份暂无已归档数据")) + "</section>";
     }
 
