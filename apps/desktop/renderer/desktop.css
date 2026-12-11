@@ -62,9 +62,18 @@ html.xm-native .xm-topbar {
   app-region: drag;
 }
 
-html.xm-native .xm-topbar :is(button, a, .xm-tabs) {
+html.xm-native .xm-topbar :is(button, a, input, select, textarea, .xm-tab),
+html.xm-native:not(.xd-mac) .xm-topbar .xm-tabs {
   -webkit-app-region: no-drag;
   app-region: no-drag;
+}
+
+/* The tab container fills the toolbar. Only its tabs consume clicks on macOS. */
+html.xm-native.xd-mac .xm-topbar .xm-tabs {
+  align-self: stretch;
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
 }
 
 html.xm-native .xm-tabs { display: flex !important; font-size: 12px; gap: 5px; }
@@ -262,6 +271,23 @@ html.xm-native .xd-sidebar .xm-queue-badge:not([hidden]) {
 }
 
 .xd-controls { display: flex; gap: 2px; flex-shrink: 0; }
+.xd-window-grip {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  min-height: 30px;
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
+}
+.xd-window-grip::before {
+  content: '';
+  width: 15px;
+  height: 3px;
+  border-block: 1px solid currentColor;
+  color: var(--xd-muted);
+  opacity: .65;
+}
 .xd-controls button {
   display: grid;
   place-items: center;

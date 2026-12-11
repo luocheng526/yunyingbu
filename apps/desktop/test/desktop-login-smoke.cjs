@@ -40,7 +40,9 @@ const server = http.createServer((req, res) => {
       html:has(#xm-content) .xm-shell { height: 100vh !important; min-height: 100vh !important; }
     </style>
     <div class="xm-shell"><aside class="xm-sider">网页导航</aside>
-      <main class="xm-main"><header class="xm-topbar"></header>
+      <main class="xm-main"><header class="xm-topbar">
+        <div class="xm-tabs" style="flex:1"><button class="xm-tab">工作台</button></div>
+      </header>
       <div class="xm-workspace"><div id="xm-content"></div></div></main>
     </div><script>
       requestAnimationFrame(() => fetch('/paint/' + getComputedStyle(document.documentElement).opacity));
@@ -79,6 +81,33 @@ async function assertWorkspaceFillsWindow(evaluate) {
   })()`), true, 'workspace fills the window without an inset frame');
 }
 
+function assertWindowDragRegions(evaluate, workspace) {
+  return evaluate(`(() => {
+    const region = element => element && getComputedStyle(element).getPropertyValue('app-region');
+    const grip = document.querySelector('.xd-window-grip');
+    const tabs = document.querySelector('.xm-tabs');
+    return {
+      grip: region(grip),
+      gripWidth: grip?.getBoundingClientRect().width || 0,
+      tabs: region(tabs),
+      tab: region(tabs?.querySelector('.xm-tab')),
+      close: region(document.querySelector('#xd-controls button[title="关闭 App"]'))
+    };
+  })()`).then(regions => {
+    if (process.platform === 'darwin') {
+      assert.equal(regions.grip, 'drag');
+      assert.ok(regions.gripWidth >= 38);
+    } else {
+      assert.equal(regions.gripWidth, 0);
+    }
+    if (workspace) {
+      assert.equal(regions.tabs, process.platform === 'darwin' ? 'drag' : 'no-drag');
+      assert.equal(regions.tab, 'no-drag');
+      assert.equal(regions.close, 'no-drag');
+    }
+  });
+}
+
 server.listen(0, '127.0.0.1', async () => {
   const watchdog = setTimeout(() => {
     console.error('Desktop login paint smoke did not complete');
@@ -94,6 +123,7 @@ server.listen(0, '127.0.0.1', async () => {
     const area = screen.getDisplayMatching(window.getBounds()).workArea;
     assertCenteredWindow(window, centeredBounds(area, true));
     assert.equal(await evaluate("!!document.querySelector('#login-form') && !!document.querySelector('#xd-controls') && getComputedStyle(document.documentElement).opacity === '1'"), true);
+    await assertWindowDragRegions(evaluate, false);
 
     const toggleTheme = () => evaluate("document.querySelector('.xd-theme-toggle').click()");
     const currentTheme = () => evaluate("document.documentElement.dataset.theme");
@@ -113,6 +143,7 @@ server.listen(0, '127.0.0.1', async () => {
       assert.equal(await evaluate("!!document.querySelector('.xm-topbar #xd-controls') && !!document.querySelector('.xd-sidebar')"), true);
       assertCenteredWindow(window, centeredBounds(area));
       await assertWorkspaceFillsWindow(evaluate);
+      await assertWindowDragRegions(evaluate, true);
       assert.equal(await currentTheme(), theme, 'desktop theme persists across login and reload');
       if (attempt === 'after login') window.reload();
     }

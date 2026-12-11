@@ -3,6 +3,8 @@
   if (!window.XmDesktop || document.getElementById('xd-controls')) return;
   const root = document.documentElement;
   root.classList.add('xm-native');
+  const mac = window.XmDesktop.platform === 'darwin';
+  if (mac) root.classList.add('xd-mac');
   const login = !!document.getElementById('login-form');
   const logo = __XM_APP_ICON__;
   const paths = {
@@ -133,6 +135,12 @@
     document.body.appendChild(picker);
   }
   mountAppearanceControls();
+  if (mac) {
+    const grip = document.createElement('div');
+    grip.className = 'xd-window-grip';
+    grip.setAttribute('aria-hidden', 'true');
+    controls.prepend(grip);
+  }
   if (top) {
     top.appendChild(controls);
   }
