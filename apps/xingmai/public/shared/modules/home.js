@@ -1,6 +1,6 @@
 /* xm-module-home 0.1.1315-smslogin */
 (function () {
-  var HOME_JS_STAMP = "home-xingmai-duty-erp";
+  var HOME_JS_STAMP = "home-jingmai-collection-status";
   var VIEWS = [
     { key: "company", label: "数据总揽" },
     { key: "overview", label: "团队概括" },
@@ -180,7 +180,7 @@
   }
   function hideLineTip(root) {
     if (lineTipEl) {
-      lineTipEl.classList.remove("is-on");
+      lineTipEl.classList.remove("is-on", "is-dashboard");
       lineTipEl.innerHTML = "";
     }
     var guides = root && root.querySelectorAll ? root.querySelectorAll(".xm-hm-line-guide, .xm-hm-bar-guide") : [];
@@ -2735,7 +2735,34 @@
     }
     return i;
   }
-  function compareLineHtml(chart) {
+  function homeLiveAxis(minimum, maximum, yAt, height, slots, rate, hasData) {
+    var values = "";
+    var grid = "";
+    if (hasData) {
+      var format = new Intl.NumberFormat("zh-CN", rate
+        ? { style: "percent", maximumFractionDigits: 1 }
+        : { notation: "compact", maximumFractionDigits: 1 });
+      var targetStep = (maximum - minimum) / 4;
+      var magnitude = Math.pow(10, Math.floor(Math.log10(targetStep)));
+      var step = [1, 2, 2.5, 5, 10].find(function (candidate) { return candidate * magnitude >= targetStep; }) * magnitude;
+      for (var tick = Math.floor(maximum / step + 1e-9); tick >= Math.ceil(minimum / step - 1e-9); tick--) {
+        var y = yAt(tick * step);
+        values += '<span style="top:' + (y / height * 100).toFixed(4) + '%">' + escapeHtml(format.format(tick * step)) + '</span>';
+        grid += '<line class="xm-hm-dashboard-grid' + (tick === 0 ? ' is-zero' : '') +
+          '" x1="10" x2="630" y1="' + y + '" y2="' + y + '"></line>';
+      }
+    }
+    var hours = [0, 6, 12, 18, 23].map(function (hour) {
+      var x = hourX(slots === 48 ? hour * 2 + 1 : hour, slots);
+      return '<span style="left:' + (x / 640 * 100).toFixed(4) + '%">' + hour + '</span>';
+    }).join("");
+    return {
+      values: '<div class="xm-hm-dashboard-axis-values" aria-hidden="true">' + values + '</div>',
+      hours: '<div class="xm-hm-dashboard-axis-hours" aria-hidden="true">' + hours + '</div>',
+      grid: grid
+    };
+  }
+  function compareLineHtml(chart, dashboard) {
     var width = 640;
     var height = Number(chart && chart.height) > 160 ? Number(chart.height) : 184;
     var padTop = 12;
@@ -2762,12 +2789,20 @@
         })
         .join(" ");
     }
-    function lines(list, color) {
+    function lines(list, color, areaId) {
       if (!chart || !chart.preserveGaps) return list.length ? '<polyline fill="none" stroke="' + color + '" stroke-width="2.2" points="' + pts(list) + '"></polyline>' : "";
       var output = [], run = [];
       function flush() {
         if (run.length === 1) output.push('<circle cx="' + run[0][0] + '" cy="' + run[0][1] + '" r="2" fill="' + color + '"></circle>');
-        if (run.length > 1) output.push('<polyline fill="none" stroke="' + color + '" stroke-width="2.2" points="' + run.map(function (p) { return p.join(","); }).join(" ") + '"></polyline>');
+        if (run.length > 1) {
+          var points = run.map(function (p) { return p.join(","); }).join(" ");
+          if (areaId) {
+            var baseline = height - padBot;
+            output.push('<polygon class="xm-hm-dashboard-area" fill="url(#' + areaId + ')" points="' + points + " " +
+              run[run.length - 1][0] + "," + baseline + " " + run[0][0] + "," + baseline + '"></polygon>');
+          }
+          output.push('<polyline fill="none" stroke="' + color + '" stroke-width="2.2" points="' + points + '"></polyline>');
+        }
         run = [];
       }
       list.forEach(function (n, i) {
@@ -2795,14 +2830,20 @@
       }
       return out.join("");
     }
-    return (
+    var scale = dashboard ? homeLiveAxis(lo, hi, yAt, height, slots, dashboard.unit === "rate",
+      yest.concat(today).some(function (value) { return value != null && value !== "" && Number.isFinite(Number(value)); })) : null;
+    var areaId = dashboard ? "xm-hm-dashboard-area-" + escapeHtml(dashboard.key) : "";
+    var svg = (
       '<svg class="xm-hm-line" viewBox="0 0 ' +
       width +
       " " +
       height +
       '" preserveAspectRatio="none">' +
+      (scale ? '<defs><linearGradient id="' + areaId + '" x1="0%" x2="0%" y1="0%" y2="100%">' +
+        '<stop offset="0%" stop-opacity=".28"></stop><stop offset="100%" stop-opacity=".02"></stop>' +
+        '</linearGradient></defs><g aria-hidden="true">' + scale.grid + '</g>' : '') +
       lines(yest, "#91caff") +
-      lines(today, "#ffa39e") +
+      lines(today, "#ffa39e", areaId) +
       (slots === 24 || slots === 48
         ? '<line class="xm-hm-line-guide" x1="0" y1="' +
           padTop +
@@ -2810,9 +2851,10 @@
           (height - padBot) +
           '" stroke="#c0c4cc" stroke-dasharray="3 3" visibility="hidden"></line>'
         : "") +
-      axis() +
+      (scale ? "" : axis()) +
       "</svg>"
     );
+    return scale ? '<div class="xm-hm-dashboard-plot">' + scale.values + svg + scale.hours + '</div>' : svg;
   }
   function lineChartOf(chart) {
     if (chart && chart.serverHistory) return { yesterday: chart.yesterday, today: chart.today,
@@ -2848,7 +2890,7 @@
   function hoursAttr(hours) {
     return Number(hours) === 48 || Number(hours) === 24 ? ' data-hours="' + hours + '"' : "";
   }
-  function liveChartHtml(chart, hourlyHover) {
+  function liveChartHtml(chart, hourlyHover, dashboard) {
     var delta = chart && chart.delta;
     var hasDelta = delta != null && delta !== "";
     var n = hasDelta ? Number(delta) || 0 : 0;
@@ -2871,6 +2913,15 @@
     else if (chart && chart.comparisonEmpty) trendText = "环比 待采集";
     else if (chart && chart.zeroBaseline) trendText = "环比 昨日为0";
     else if (chart && chart.referenceComparison) trendText = trendText.replace("环比", "参考环比");
+    var value = chart && chart.value != null && chart.value !== "" ? chart.value : "—";
+    var note = chart.serverHistory ? chart.comparisonNote || "服务器历史 · 按已采集店铺汇总 · 悬停查看覆盖数" : "";
+    if (dashboard && note) {
+      var parts = note.split(" · ");
+      var sameShops = parts[0].match(/^环比按相同(\d+)家店铺计算，今日\s+(.+)$/);
+      if (sameShops && sameShops[2] === String(value)) parts.shift();
+      else if (sameShops) parts[0] = "同口径 " + sameShops[1] + " 家 · 今日 " + sameShops[2];
+      note = parts.join(" · ");
+    }
     return (
       '<article class="xm-hm-chart" data-chart="' +
       kind +
@@ -2881,9 +2932,11 @@
         coverage: chart.coverage, label: unit === "rate" ? "已采集店铺费比" : kind === "spend" ? "已采集店铺累计推广花费" : "已采集店铺累计成交金额" })) + '"' : '') +
       '><div class="xm-hm-card-head"><span>' +
       escapeHtml((chart && chart.label) || "实时指标") +
-      '</span><span class="xm-hm-legs"><i class="is-yest"></i>昨天<i class="is-today"></i>今天</span></div><div class="xm-hm-index-num">' +
-      escapeHtml(chart && chart.value != null && chart.value !== "" ? chart.value : "—") +
-      '</div><div class="xm-hm-yest-now">' + escapeHtml(chart.yestLabel || (chart.serverHistory ? "昨日同段" : "昨天")) + " " +
+      '</span><span class="xm-hm-legs"><i class="is-yest"></i>昨天<i class="is-today"></i>今天</span></div><div class="xm-hm-index-num"' +
+      (dashboard && value === "—" ? ' data-empty' : '') + '>' +
+      escapeHtml(value) +
+      '</div>' + (dashboard ? '<div class="xm-hm-dashboard-comparison">' : '') +
+      '<div class="xm-hm-yest-now">' + escapeHtml(chart.yestLabel || (chart.serverHistory ? "昨日同段" : "昨天")) + " " +
       escapeHtml((chart && chart.yestText) || "—") +
       (chart.comparisonCoverage ? ' <span>（' + chart.comparisonCoverage.count + '/' + chart.comparisonCoverage.total + '家）</span>' : "") +
       "</div>" +
@@ -2892,8 +2945,9 @@
       '">' +
       trendText +
       "</div>" +
-      compareLineHtml(line) +
-      (chart.serverHistory ? '<div class="xm-hm-line-caption">' + escapeHtml(chart.comparisonNote || "服务器历史 · 按已采集店铺汇总 · 悬停查看覆盖数") + '</div>' : "") +
+      (dashboard ? "</div>" : "") +
+      compareLineHtml(line, dashboard ? { key: kind, unit: unit } : null) +
+      (note ? '<div class="xm-hm-line-caption">' + escapeHtml(note) + '</div>' : "") +
       "</article>"
     );
   }
@@ -3112,7 +3166,8 @@
     }
     if (typeof liveScope !== "undefined" && liveScope === "live2") {
       if (row && row.platformLimited === true && !row.loginExpired) {
-        return { label: "平台限制", kind: "warn" };
+        return { label: row.platformLimitSource === "browser_identity" || row.platformLimitSource === "legacy_identity"
+          ? "身份核验受限" : "采集受限", kind: "limit" };
       }
       if (row && row.pendingCollect) {
         return { label: "待接入", kind: "wait" };
@@ -3213,6 +3268,24 @@
     }
     if (key === "liveOn") {
       var link = liveLinkOf(row);
+      if (link.kind === "limit") {
+        var retryAt = Number(row.platformRetryAt);
+        var next = Number.isFinite(retryAt) && retryAt > Date.now()
+          ? "最早 " + new Intl.DateTimeFormat("zh-CN", {
+            timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+          }).format(retryAt) + " 重试"
+          : "等待下一轮重试";
+        var detail = (row.offlineReason || "京东限制了服务器采集请求") + "；" + next;
+        if (row.checkedAt) detail += "；最近检查 " + row.checkedAt;
+        if (row.capturedAt) detail += "；保留 " + row.capturedAt + " 的采集数据";
+        var verify = link.label === "身份核验受限"
+          ? '<button type="button" class="xm-hm-login-link is-relogin" data-live-login="' +
+            escapeHtml(shop) + '" title="打开服务器京麦窗口，核对店铺ID">核对店铺</button>'
+          : "";
+        return '<td class="xm-hm-num is-fee-warm" title="' + escapeHtml(detail) + '">' +
+          '<span class="xm-hm-login-cell"><span>' + escapeHtml(link.label) + '</span>' + verify + '</span>' +
+          '<br><small>' + escapeHtml(next) + '</small></td>';
+      }
       if (link.kind === "off") {
         var reason = row && row.offlineReason ? String(row.offlineReason) : "";
         if (typeof liveScope !== "undefined" && liveScope === "live2" && row && row.loginExpired === true) {
@@ -3298,21 +3371,356 @@
       "</tr>"
     );
   }
-  function liveCardHtml(card, pick) {
+  function liveCardHtml(card, pick, dashboard) {
     var on = (card.key === "feeHot" && pick === "hot") || (card.key === "feeCold" && pick === "cold");
+    var filter = dashboard && (card.key === "feeHot" || card.key === "feeCold");
     return (
       '<article class="xm-hm-card' +
       (on ? " is-on" : "") +
       '" data-card="' +
       escapeHtml(card.key) +
-      '"><div class="xm-hm-card-head"><span>' +
+      '"' + (dashboard && card.key === "feeHot" && Number(card.value) > 0 ? ' data-has-warnings' : '') +
+      '><div class="xm-hm-card-head"><span>' +
       escapeHtml(card.label) +
-      "</span></div><div class=\"xm-hm-value\">" +
+      '</span></div>' +
+      (filter ? '<button type="button" class="xm-hm-dashboard-filter" aria-pressed="' + on + '" aria-label="' +
+        escapeHtml((on ? "清除筛选 · " : "筛选店铺 · ") + card.label) + '">' + (on ? "清除筛选" : "筛选店铺") + '</button>' : '') +
+      '<div class="xm-hm-value"' + (dashboard && card.value === "—" ? ' data-empty' : '') + '>' +
       escapeHtml(card.value) +
       "</div>" +
       (card.extra ? '<div class="xm-hm-trend">' + escapeHtml(card.extra) + "</div>" : "") +
       "</article>"
     );
+  }
+  function liveDashboardCss() {
+    return `
+#xm-hm.is-live2:has(.xm-hm-live-dashboard) { background: #f2f5fb; }
+html[data-theme="dark"] #xm-hm.is-live2:has(.xm-hm-live-dashboard) { background: #152238; }
+#xm-hm-live:has(.xm-hm-live-dashboard) { gap: 10px; }
+#xm-hm-live:has(.xm-hm-live-dashboard) .xm-hm-live-filter {
+  margin: 0;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+#xm-hm-live:has(.xm-hm-live-dashboard) .xm-hm-live-filter-right { gap: 8px; flex-wrap: wrap; }
+#xm-hm-live:has(.xm-hm-live-dashboard) [data-refresh-live2] {
+  min-height: 33px;
+  padding: 4px 15px;
+  border: 1px solid var(--xm-primary);
+  border-radius: 7px;
+  background: var(--xm-primary);
+  color: var(--xm-card);
+  font-weight: 650;
+}
+#xm-hm-live:has(.xm-hm-live-dashboard) [data-refresh-live2]:enabled:hover { background: var(--xm-primary-deep); }
+html[data-theme="dark"] #xm-hm-live .xm-hm-dashboard-status strong[data-ready] { color: #91dfb7; }
+#xm-hm-live .xm-hm-live-dashboard {
+  --live-ink: #12233d;
+  --live-muted: #4e607b;
+  --live-paper: #fff;
+  --live-soft: #e7eef9;
+  --live-line: #dce5f0;
+  --live-accent: #174eb7;
+  --live-warning: #a1414f;
+  --live-today: #de6658;
+  --live-yesterday: #538dcc;
+  --live-cost: #2455a1;
+  --live-ratio: #205b82;
+  --live-paid: #264e8a;
+  --live-roi: #1e5b7d;
+  --live-shops: #365d85;
+  --live-figures: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --live-dashboard-columns: minmax(0,1.4fr) repeat(2,minmax(0,1fr));
+  --live-dashboard-column-gap: 10px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin-top: 5px;
+  color: var(--live-ink);
+}
+html[data-theme="dark"] #xm-hm-live .xm-hm-live-dashboard {
+  --live-ink: #edf4ff;
+  --live-muted: #bbcee8;
+  --live-paper: #1b2c43;
+  --live-soft: #20334d;
+  --live-line: #365073;
+  --live-accent: #a2c6ff;
+  --live-warning: #ffb3b0;
+  --live-cost: #a1b6d7;
+  --live-ratio: #9fc1c9;
+  --live-paid: #a2b5cd;
+  --live-roi: #9ec2c7;
+  --live-shops: #a8b9cb;
+}
+#xm-hm-live .xm-hm-live-dashboard {
+  .xm-hm-dashboard-heading, .xm-hm-dashboard-meta, .xm-hm-dashboard-legend, .xm-hm-dashboard-status {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .xm-hm-dashboard-heading { justify-content: space-between; gap: 6px 12px; }
+  .xm-hm-dashboard-heading h2 { margin: 0; font-size: 17px; line-height: 1.35; }
+  .xm-hm-dashboard-meta {
+    gap: 6px 12px;
+    color: var(--live-muted);
+    font-size: 12px;
+  }
+  .xm-hm-dashboard-legend { gap: 12px; padding-right: 11px; border-right: 1px solid var(--live-line); }
+  .xm-hm-dashboard-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .xm-hm-dashboard-legend span::before { content: ""; width: 16px; border-top: 2px solid var(--live-today); }
+  .xm-hm-dashboard-legend span + span::before { border-top: 2px dashed var(--live-yesterday); }
+  .xm-hm-dashboard-status { gap: 6px; }
+  .xm-hm-dashboard-status strong {
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--live-soft);
+    color: var(--live-accent);
+    font-size: 11px;
+  }
+  .xm-hm-dashboard-status strong[data-ready] { background: #14885b1c; color: #166d4c; }
+  .xm-hm-live-charts, .xm-hm-live-cards {
+    grid-template-columns: var(--live-dashboard-columns);
+    column-gap: var(--live-dashboard-column-gap);
+  }
+  .xm-hm-live-charts {
+    display: grid;
+    row-gap: 3px;
+    margin: 0;
+  }
+  .xm-hm-chart {
+    --live-axis: var(--live-muted);
+    display: grid;
+    grid-row: span 5;
+    grid-template-rows: subgrid;
+    grid-template-areas: "head" "figure" "comparison" "plot" "note";
+    min-width: 0;
+    padding: 10px 13px 7px;
+    border: 1px solid var(--live-line);
+    border-radius: 14px;
+    background: var(--live-paper);
+    box-shadow: none;
+    color: var(--live-ink);
+  }
+  .xm-hm-chart[data-chart="fee"] {
+    background: color-mix(in srgb,var(--live-soft) 38%,var(--live-paper));
+  }
+  .xm-hm-chart[data-chart="jingmai"] {
+    --live-ink: #f8fbff;
+    --live-muted: #c0d6f5;
+    --live-line: #b9d3ff44;
+    --live-axis: #d4e2fa;
+    border-color: transparent;
+    background: radial-gradient(ellipse at 92% 0,#285187 0,transparent 61%),#112956;
+    box-shadow: 0 4px 12px #14294921;
+  }
+  .xm-hm-card-head { grid-area: head; min-width: 0; min-height: 20px; }
+  .xm-hm-chart .xm-hm-card-head > span:first-child { color: var(--live-ink); font-size: 15px; font-weight: 700; }
+  .xm-hm-legs { display: none; }
+  .xm-hm-index-num {
+    grid-area: figure;
+    align-self: baseline;
+    justify-self: start;
+    min-width: 0;
+    margin: 0;
+    color: var(--live-ink);
+    font: 700 38px/1 var(--live-figures);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.045em;
+    overflow-wrap: anywhere;
+  }
+  .xm-hm-chart[data-chart="jingmai"] .xm-hm-index-num { color: #d8efff; font-size: 46px; }
+  .xm-hm-chart[data-chart="spend"] .xm-hm-index-num { color: var(--live-cost); }
+  .xm-hm-chart[data-chart="fee"] .xm-hm-index-num { color: var(--live-ratio); }
+  .xm-hm-chart:not([data-unit="rate"]) .xm-hm-index-num:not([data-empty])::after,
+  .xm-hm-dashboard-delivery [data-card="livePay"] .xm-hm-value:not([data-empty])::after {
+    content: "元";
+    margin-inline-start: 5px;
+    color: var(--live-muted);
+    -webkit-text-fill-color: var(--live-muted);
+    font: 600 13px/1.2 var(--live-figures);
+    letter-spacing: normal;
+  }
+  .xm-hm-dashboard-comparison {
+    grid-area: comparison;
+    display: flex;
+    align-items: baseline;
+    gap: 3px 9px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .xm-hm-dashboard-comparison :is(.xm-hm-yest-now,.xm-hm-trend) {
+    margin: 0;
+    color: var(--live-axis);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .xm-hm-dashboard-comparison .xm-hm-trend {
+    padding-inline: 4px;
+    border-radius: 4px;
+    background: color-mix(in srgb,currentColor 9%,transparent);
+    font-weight: 620;
+  }
+  .xm-hm-line-caption {
+    grid-area: note;
+    margin: 0;
+    color: var(--live-axis);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .xm-hm-dashboard-plot {
+    grid-area: plot;
+    display: grid;
+    grid-template: "values plot" 82px ". hours" 16px / 38px minmax(0,1fr);
+    column-gap: 5px;
+    align-self: center;
+    min-width: 0;
+    margin-top: 2px;
+  }
+  .xm-hm-dashboard-plot .xm-hm-line {
+    grid-area: plot;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: 82px;
+    margin: 0;
+  }
+  .xm-hm-dashboard-axis-hours, .xm-hm-dashboard-axis-values {
+    position: relative;
+    color: var(--live-axis);
+    font: 560 12px/1.2 var(--live-figures);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .xm-hm-dashboard-axis-hours { grid-area: hours; }
+  .xm-hm-dashboard-axis-values { grid-area: values; }
+  .xm-hm-dashboard-axis-hours span { position: absolute; transform: translateX(-50%); }
+  .xm-hm-dashboard-axis-values span { position: absolute; right: 0; transform: translateY(-50%); white-space: nowrap; }
+  .xm-hm-dashboard-grid {
+    stroke: var(--live-line);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .xm-hm-dashboard-grid.is-zero { stroke: color-mix(in srgb,var(--live-axis) 48%,transparent); }
+  .xm-hm-dashboard-area { pointer-events: none; }
+  .xm-hm-dashboard-plot stop { stop-color: var(--live-today); }
+  .xm-hm-line [stroke="#ffa39e"] { stroke: var(--live-today); stroke-width: 2.35; vector-effect: non-scaling-stroke; }
+  .xm-hm-line [fill="#ffa39e"] { fill: var(--live-today); }
+  .xm-hm-line [stroke="#91caff"] {
+    stroke: var(--live-yesterday);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 5;
+    vector-effect: non-scaling-stroke;
+  }
+  .xm-hm-line [fill="#91caff"] { fill: var(--live-yesterday); }
+
+  .xm-hm-live-cards { row-gap: 4px; }
+  .xm-hm-live-cards > section {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    min-width: 0;
+    padding: 8px 11px 9px;
+    border: 1px solid var(--live-line);
+    border-radius: 13px;
+    background: var(--live-paper);
+  }
+  .xm-hm-live-cards .xm-hm-dashboard-delivery { background: linear-gradient(110deg,var(--live-soft),var(--live-paper)); }
+  .xm-hm-live-cards .xm-hm-dashboard-shops { grid-column: 2 / -1; }
+  .xm-hm-live-cards section > header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 3px 8px;
+  }
+  .xm-hm-live-cards h3 { margin: 0; font-size: 15px; line-height: 1.4; }
+  .xm-hm-dashboard-time { color: var(--live-muted); font-size: 13px; }
+  .xm-hm-dashboard-values {
+    display: grid;
+    grid-row: 2 / span 2;
+    grid-template-rows: subgrid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0,1fr);
+    gap: 4px 7px;
+  }
+  .xm-hm-dashboard-values > .xm-hm-card {
+    display: grid;
+    grid-row: 1 / span 2;
+    grid-template-rows: subgrid;
+    grid-template-areas: "label action" "value value";
+    grid-template-columns: minmax(0,1fr) auto;
+    align-items: baseline;
+    min-width: 0;
+    min-height: 0;
+    gap: 2px 7px;
+    padding: 5px 8px;
+    background: var(--live-soft);
+    border: 1px solid transparent;
+    border-radius: 9px;
+    box-shadow: none;
+    text-align: start;
+  }
+  .xm-hm-dashboard-values .xm-hm-card-head {
+    grid-area: label;
+    justify-content: start;
+  }
+  .xm-hm-dashboard-values .xm-hm-card-head span { color: var(--live-muted); font-size: 13px; text-align: start; }
+  .xm-hm-dashboard-values .xm-hm-value {
+    grid-area: value;
+    justify-self: start;
+    margin: 0;
+    color: var(--live-shops);
+    font: 690 26px/1.05 var(--live-figures);
+    letter-spacing: -.025em;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .xm-hm-dashboard-delivery .xm-hm-dashboard-values { column-gap: 0; border-top: 1px solid var(--live-line); }
+  .xm-hm-dashboard-delivery .xm-hm-card { padding-inline-start: 0; border-radius: 0; background: transparent; }
+  .xm-hm-dashboard-delivery .xm-hm-card + .xm-hm-card { padding-inline-start: 14px; border-inline-start-color: var(--live-line); }
+  .xm-hm-dashboard-delivery [data-card="livePay"] .xm-hm-value { color: var(--live-paid); }
+  .xm-hm-dashboard-delivery [data-card="roi"] .xm-hm-value { color: var(--live-roi); }
+  .xm-hm-dashboard-shops [data-has-warnings] {
+    border-color: color-mix(in srgb,var(--live-warning) 30%,transparent);
+    background: color-mix(in srgb,var(--live-warning) 9%,var(--live-paper));
+  }
+  .xm-hm-dashboard-shops [data-has-warnings] :is(.xm-hm-value,.xm-hm-dashboard-filter) { color: var(--live-warning); }
+  .xm-hm-dashboard-shops .xm-hm-card.is-on { border-color: var(--live-accent); }
+  .xm-hm-dashboard-filter {
+    grid-area: action;
+    padding: 0 1px 2px;
+    border: 0;
+    border-bottom: 1px solid transparent;
+    color: var(--live-accent);
+    background: transparent;
+    font: 640 12px/1.3 var(--live-figures);
+    cursor: pointer;
+  }
+  .xm-hm-dashboard-filter::after { content: "›" / ""; margin-inline-start: 3px; }
+  .xm-hm-dashboard-filter:hover { border-bottom-color: currentColor; }
+  .xm-hm-dashboard-filter:focus-visible { outline: 2px solid var(--live-accent); outline-offset: 2px; }
+}
+@supports (background-clip: text) {
+  @media (forced-colors: none) {
+    #xm-hm-live .xm-hm-live-dashboard .xm-hm-chart[data-chart="jingmai"] .xm-hm-index-num:not([data-empty]) {
+      background-image: linear-gradient(180deg,#f5fdff 7%,#baefff 44%,#69caff 95%);
+      background-clip: text;
+      color: transparent;
+      -webkit-text-fill-color: transparent;
+    }
+  }
+}
+.xm-hm-line-tip.is-dashboard i.is-yest { background: #538dcc; }
+.xm-hm-line-tip.is-dashboard i.is-today { background: #de6658; }
+@media (max-width: 875px) {
+  #xm-hm-live .xm-hm-live-dashboard .xm-hm-live-charts { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #xm-hm-live .xm-hm-live-dashboard .xm-hm-chart[data-chart="jingmai"] { grid-column: 1 / -1; }
+  #xm-hm-live .xm-hm-live-dashboard .xm-hm-live-cards { grid-template-columns: minmax(0,1fr); }
+  #xm-hm-live .xm-hm-live-dashboard .xm-hm-live-cards .xm-hm-dashboard-shops { grid-column: auto; }
+}
+
+`;
   }
   function cssText() {
     return (
@@ -3654,7 +4062,7 @@
     }).join("");
     return (
       '<style id="xm-home-css">' +
-      cssText() +
+      cssText() + liveDashboardCss() +
       "</style>" +
       '<div class="xm-hm" id="xm-hm">' +
       '<div class="xm-hm-bar">' +
@@ -3925,6 +4333,8 @@
         partialData: hit.partialData === true,
         dataUnavailable: hit.dataUnavailable === true,
         platformLimited: hit.platformLimited === true,
+        platformLimitSource: hit.platformLimitSource || "",
+        platformRetryAt: Number(hit.platformRetryAt) || 0,
         checkedAt: hit.checkedAt || "",
         dealFailed: hit.dealFailed === true,
         dealReason: hit.dealReason || "",
@@ -4200,6 +4610,38 @@
   function live2HistorySignature(pack) {
     return JSON.stringify(((pack && pack.records) || []).map(function (row) { return [row.shop, row.overviewHistory]; }));
   }
+  function wantsHomeLiveDashboard() {
+    return window.matchMedia("(min-width: 721px)").matches;
+  }
+  function liveDashboardHtml(trio, cards, state) {
+    var paid = "";
+    var shops = "";
+    var updatedAt = "";
+    cards.forEach(function (card) {
+      if (card.key === "liveAt") {
+        updatedAt = '<span class="xm-hm-dashboard-time">' + escapeHtml(card.label + " " + card.value) + '</span>';
+      } else if (card.key === "livePay" || card.key === "roi") {
+        paid += liveCardHtml(card, liveFeePick, true);
+      } else {
+        shops += liveCardHtml(card, liveFeePick, true);
+      }
+    });
+    var pack = state.live2Pack;
+    var hint = state.live2Hint || "";
+    var running = (pack && pack.running) || /正在读取/.test(hint);
+    var ready = !running && !hint && pack && pack.updatedAt;
+    var status = running ? "读取中" : hint ? "需留意" : ready ? "数据已就绪" : "等待采集";
+    return '<section class="xm-hm-live-dashboard" aria-labelledby="xm-hm-live-title">' +
+      '<header class="xm-hm-dashboard-heading"><h2 id="xm-hm-live-title">实时经营指标</h2>' +
+      '<div class="xm-hm-dashboard-meta"><div class="xm-hm-dashboard-legend" aria-label="趋势图图例">' +
+      '<span>今天</span><span>昨天</span></div><div class="xm-hm-dashboard-status" role="status">' +
+      '<span>实时采集</span><strong' + (ready ? ' data-ready' : '') + '>' + status + '</strong></div></div></header>' +
+      '<div class="xm-hm-live-charts">' + trio + '</div><div class="xm-hm-live-cards">' +
+      '<section class="xm-hm-dashboard-delivery"><header><h3>投放成效</h3></header>' +
+      '<div class="xm-hm-dashboard-values">' + paid + '</div></section>' +
+      '<section class="xm-hm-dashboard-shops"><header><h3>店铺监控</h3>' + updatedAt + '</header>' +
+      '<div class="xm-hm-dashboard-values">' + shops + '</div></section></div></section>';
+  }
   function live2PanelHtml(state) {
     var pack = state && state.live2Pack;
     var roster = adaptLive2Shops(pack && pack.records);
@@ -4207,26 +4649,24 @@
     var scoped = live2ScopeShops(packed, state);
     var shops = filterLiveShops(packed, state);
     var charts = live2Charts(packed, scoped);
-    var trio = liveChartHtml(charts.hero, true) + liveChartHtml(charts.paid, true) + liveChartHtml(charts.fee, true);
+    var dashboard = wantsHomeLiveDashboard();
+    var trio = liveChartHtml(charts.hero, true, dashboard) + liveChartHtml(charts.paid, true, dashboard) +
+      liveChartHtml(charts.fee, true, dashboard);
     var cards = live2Cards(scoped, shops, roster.length ? pack.updatedAt : "");
     shops = sortLiveShops(feePickShops(shops, liveFeePick));
     var cardMap = {};
     cards.forEach(function (card) {
       cardMap[card.key] = card;
     });
+    var ordered = orderedLive2Cards().map(function (card) { return cardMap[card.key] || card; });
+    var indicators = dashboard ? liveDashboardHtml(trio, ordered, state) :
+      '<div class="xm-hm-live-charts">' + trio + '</div><div class="xm-hm-live-cards">' +
+      ordered.map(function (card) { return liveCardHtml(card, liveFeePick); }).join("") + '</div>';
     liveBoardSlot = "";
     return (
       liveDeskHtml(state) +
       live2FilterHtml(roster, state) +
-      '<div class="xm-hm-live-charts">' +
-      trio +
-      '</div><div class="xm-hm-live-cards">' +
-      orderedLive2Cards()
-        .map(function (card) {
-          return liveCardHtml(cardMap[card.key] || card, liveFeePick);
-        })
-        .join("") +
-      "</div>" +
+      indicators +
       liveSearchHtml() +
       '<div class="xm-hm-panel">' +
       '<table class="xm-hm-table" style="min-width:' +
@@ -7106,9 +7546,14 @@
         if (liveFeeCard) {
           var feeKey = liveFeeCard.getAttribute("data-card");
           if (feeKey === "feeHot" || feeKey === "feeCold") {
+            var focusFilter = document.activeElement && document.activeElement.matches(".xm-hm-dashboard-filter");
             var nextPick = feeKey === "feeHot" ? "hot" : "cold";
             liveFeePick = liveFeePick === nextPick ? "" : nextPick;
             paint(root, state);
+            if (focusFilter) {
+              var filterButton = root.querySelector('.xm-hm-live-cards [data-card="' + feeKey + '"] .xm-hm-dashboard-filter');
+              if (filterButton) filterButton.focus({ preventScroll: true });
+            }
             return;
           }
         }
@@ -7245,6 +7690,7 @@
           var values = JSON.parse(hourlyValues);
           var hour = hourFromEvent(svg, event, slots);
           var hourlyTip = lineTipNode();
+          hourlyTip.classList.toggle("is-dashboard", !!chartEl.closest(".xm-hm-live-dashboard"));
           hourlyTip.innerHTML = hourlyCompareTipHtml(hour, (values.yesterday || [])[hour], (values.today || [])[hour], values);
           hourlyTip.classList.add("is-on");
           placeLineTip(hourlyTip, event);
@@ -7300,7 +7746,9 @@
           guide.setAttribute("visibility", "visible");
         }
       }
-      function onTipScroll() {
+      function onTipScroll(event) {
+        if (event && event.type === "resize" && state.view === "live2" &&
+            wantsHomeLiveDashboard() !== !!root.querySelector(".xm-hm-live-dashboard")) paint(root, state);
         hideShopSalesTip();
         hideLineTip(root);
         placeCardPop(root);

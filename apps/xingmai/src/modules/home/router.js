@@ -565,6 +565,7 @@ export function homeRouter(deps = {}) {
   const router = Router();
   const liveBoard = deps.getLive2Board || getLive2Board;
   const liveStart = deps.startLive2Round || startLive2Round;
+  const erpKpis = deps.getHomeErpKpis || getHomeErpKpis;
 
   router.get("/client.js", (_req, res) => {
     res.setHeader("Cache-Control", "private, no-store");
@@ -573,16 +574,18 @@ export function homeRouter(deps = {}) {
   });
 
   router.get("/erp-kpis", async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
     try {
-      const data = await getHomeErpKpis(req.query || {});
+      const data = await erpKpis(req.query || {}, { user: req.user });
       if (!data.ok) {
         return res.status(503).json(data);
       }
       return res.json(data);
     } catch (err) {
-      return res.status(Number(err.statusCode) || 502).json({
+      const status = Number(err.statusCode) || 502;
+      return res.status(status).json({
         ok: false,
-        error: err.message || "星脉 ERP 调用失败"
+        error: status === 401 ? "请先登录" : "星脉 ERP 或店铺责权暂时无法读取，请重试"
       });
     }
   });
