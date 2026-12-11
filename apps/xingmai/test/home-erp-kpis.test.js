@@ -99,6 +99,7 @@ test("older ERP daily archives contribute only their saved fields, and date gaps
       if (sql.includes("report_day BETWEEN")) return [[
         { day: day3, payload: gzipSync(JSON.stringify({ records: [{ shopId: "1", payAmount: 80, jdOrders: 3, orderCount: 5 }] })) }
       ]];
+      if (sql.includes("FROM data_bi_archive")) return [[]];
       assert.match(sql, /FROM data_erp_shop_days/);
       assert.deepEqual(params, [[day1, day2]]);
       return [[
@@ -121,6 +122,38 @@ test("older ERP daily archives contribute only their saved fields, and date gaps
   assert.equal(result.dutyTotals.orderCount, 7);
   assert.equal(result.dutyTotals.jdOrders, null);
   assert.equal(result.dutyTotals.jdRatio, null);
+});
+
+test("recovers yesterday from the existing Xingmai ERP archive while the order report is pending", async () => {
+  const day = "2026-12-10";
+  const shop = { storeId: "1", storeName: "运营店" };
+  const shop2 = { storeId: "2", storeName: "其他店" };
+  const db = {
+    dbMode: () => "mysql",
+    getPool: async () => ({ async query(sql, params) {
+      if (sql.startsWith("CREATE TABLE")) return [];
+      if (sql.includes("report_day BETWEEN")) return [[]];
+      assert.match(sql, /FROM data_bi_archive WHERE dataset = 'channel'/);
+      assert.deepEqual(params, [[day]]);
+      return [[{ day, payload: gzipSync(JSON.stringify({ list: [
+        { shopId: 1, metrics: { salesAmount: 662833.74, totalPromotionCost: 311995.85,
+          refundAmount: 158718.66, orderCount: 3610, profit: 143020.26 } },
+        { shopId: 2, metrics: { salesAmount: 5000, orderCount: 10 } }
+      ] })) }]];
+    } })
+  };
+  const result = await getHomeArchivedKpis({ from: day, to: day }, {
+    getDutyStores: async () => ({ stores: [shop, shop2], allowed: [shop] }),
+    archive: createHomeKpiArchive({ loadDb: async () => db }),
+    queue: days => assert.deepEqual(days, [day]),
+    now: () => new Date("2026-12-11T01:00:00Z")
+  });
+  assert.equal(result.dutyInfo.availableDays, 1);
+  assert.equal(result.dutyTotals.payAmount, 662833.74);
+  assert.equal(result.dutyTotals.orderCount, 3610);
+  assert.equal(result.dutyTotals.profit, 143020.26);
+  assert.equal(result.dutyTotals.jdOrders, null);
+  assert.equal(Math.round(result.dutyTotals.promotionRate * 100), 47);
 });
 
 test("the background collector prioritizes today's snapshot and fills older requests independently", async () => {

@@ -13,6 +13,13 @@ const schema = `CREATE TABLE IF NOT EXISTS home_erp_kpi_archive (
   saved_at BIGINT UNSIGNED NOT NULL
 ) ENGINE=InnoDB`;
 
+function optionalArchive(result) {
+  return result.catch(error => {
+    if (error.code === "ER_NO_SUCH_TABLE") return [[]];
+    throw error;
+  });
+}
+
 export function createHomeKpiArchive({ loadDb = () => import("../profile/auth.js") } = {}) {
   let ready;
   async function pool() {
@@ -42,8 +49,19 @@ export function createHomeKpiArchive({ loadDb = () => import("../profile/auth.js
 
     const missing = ymdList(from, to).filter(day => !days.has(day));
     if (!missing.length) return { names, days };
-    // The original daily archive has a subset of the order report's columns.
-    const [legacy] = await db.query(
+    // The data center collects this channel snapshot directly from Xingmai ERP.
+    const [channel] = await optionalArchive(db.query(
+      "SELECT report_day AS day, payload FROM data_bi_archive WHERE dataset = 'channel' AND report_day IN (?)",
+      [missing]
+    ));
+    for (const row of channel) {
+      const data = JSON.parse((await unzip(row.payload)).toString("utf8"));
+      if (Array.isArray(data.list)) days.set(row.day, { channelRows: data.list });
+    }
+    const remaining = missing.filter(day => !days.has(day));
+    if (!remaining.length) return { names, days };
+
+    const [legacy] = await optionalArchive(db.query(
       `SELECT CAST(d.day AS CHAR) AS day, d.shop_id AS shopId, d.shop_name AS shopName,
               d.pay_amount AS payAmount, d.refund_amount AS refundAmount,
               d.order_count AS orderCount, d.net_order_count AS netOrderCount,
@@ -52,11 +70,8 @@ export function createHomeKpiArchive({ loadDb = () => import("../profile/auth.js
          FROM data_erp_shop_days d
         WHERE d.day IN (?)
         ORDER BY d.day, d.pulled_at`,
-      [missing]
-    ).catch(error => {
-      if (error.code === "ER_NO_SUCH_TABLE") return [[]];
-      throw error;
-    });
+      [remaining]
+    ));
     const grouped = new Map();
     for (const { day, ...row } of legacy) {
       if (!grouped.has(day)) grouped.set(day, new Map());
@@ -137,7 +152,7 @@ export function createHomeKpiCollector({ archive, loadDirectory, collectDay, now
     for (const day of requested) {
       if (inventory.has(day)) requested.delete(day);
     }
-    const days = new Set([...normal.slice(0, 3), ...requested, ...normal]);
+    const days = new Set([normal[1], normal[2], normal[0], ...requested, ...normal]);
     const recent = new Map([[normal[0], 5 * MINUTE], [normal[1], 30 * MINUTE], [normal[2], 60 * MINUTE]]);
     const due = [...days].filter(day => {
       const lastSaved = inventory.get(day);
@@ -152,8 +167,8 @@ export function createHomeKpiCollector({ archive, loadDirectory, collectDay, now
         retries.delete(day);
         requested.delete(day);
       } catch (error) {
-        retries.set(day, now().getTime() + 15 * MINUTE);
-        console.warn("[home-erp-archive] 日报稍后重试", day, error.statusCode || error.code || "采集失败");
+        retries.set(day, now().getTime() + (recent.has(day) ? MINUTE : 15 * MINUTE));
+        console.warn("[home-erp-archive] 日报稍后重试", day, error.statusCode || error.code || "", error.message);
       }
       await sleep(350);
     }

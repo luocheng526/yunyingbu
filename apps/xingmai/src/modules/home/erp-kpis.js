@@ -246,6 +246,28 @@ export async function fetchAllShopPages(erp, range, pageSize = 200, shopIds = []
   return { ...(merged || {}), records };
 }
 
+function channelShopRow(row) {
+  const fields = { ...row, ...row.metrics };
+  return {
+    shopId: row.shopId,
+    shopName: row.shopName,
+    payAmount: firstNum(fields, ["salesAmount", "payAmount"]),
+    totalPromotionCost: firstNum(fields, ["totalPromotionCost", "promotionCost"]),
+    refundAmount: firstNum(fields, ["refundAmount"]),
+    profit: firstNum(fields, ["profit"]),
+    orderCount: firstNum(fields, ["orderCount"]),
+    netOrderCount: firstNum(fields, ["netOrderCount", "netOrderCnt"]),
+    platformCost: firstNum(fields, ["platformCost"]),
+    salesCost: firstNum(fields, ["salesCost"]),
+    totalProductCost: firstNum(fields, ["totalProductCost", "productCost"]),
+    invalidAmount: firstNum(fields, ["invalidAmount"]),
+    netAmount: firstNum(fields, ["netAmount", "netSalesAmount"]),
+    jdStoreOrderCount: firstNum(fields, ["jdStoreOrderCount", "jdStoreOrderCnt"]),
+    netSkuNum: firstNum(fields, ["netSkuNum", "netSalesQty"]),
+    totalNetProductCost: firstNum(fields, ["totalNetProductCost", "netProductCost"])
+  };
+}
+
 async function fetchDutyShopReport(erp, range, shopIds) {
   try {
     return await fetchAllShopPages(erp, range, 200, shopIds);
@@ -261,30 +283,7 @@ async function fetchDutyShopReport(erp, range, shopIds) {
     }).catch(() => null);
     if (!Array.isArray(report?.list)) throw error;
 
-    return {
-      records: report.list.filter(row => row?.shopId != null).map(row => {
-        const fields = { ...row, ...row.metrics };
-        // Recalculate ratios from the underlying totals because the channel API returns percentages.
-        return {
-          shopId: row.shopId,
-          shopName: row.shopName,
-          payAmount: firstNum(fields, ["salesAmount", "payAmount"]),
-          totalPromotionCost: firstNum(fields, ["totalPromotionCost", "promotionCost"]),
-          refundAmount: firstNum(fields, ["refundAmount"]),
-          profit: firstNum(fields, ["profit"]),
-          orderCount: firstNum(fields, ["orderCount"]),
-          netOrderCount: firstNum(fields, ["netOrderCount", "netOrderCnt"]),
-          platformCost: firstNum(fields, ["platformCost"]),
-          salesCost: firstNum(fields, ["salesCost"]),
-          totalProductCost: firstNum(fields, ["totalProductCost", "productCost"]),
-          invalidAmount: firstNum(fields, ["invalidAmount"]),
-          netAmount: firstNum(fields, ["netAmount", "netSalesAmount"]),
-          jdStoreOrderCount: firstNum(fields, ["jdStoreOrderCount", "jdStoreOrderCnt"]),
-          netSkuNum: firstNum(fields, ["netSkuNum", "netSalesQty"]),
-          totalNetProductCost: firstNum(fields, ["totalNetProductCost", "netProductCost"])
-        };
-      })
-    };
+    return { records: report.list.filter(row => row?.shopId != null).map(channelShopRow) };
   }
 }
 
@@ -440,17 +439,27 @@ const homeKpiCollector = createHomeKpiCollector({
   },
   async collectDay(day, shopIds) {
     const erp = await loadErp();
-    const report = await fetchAllShopPages({
+    const source = {
       async erpPost(path, body) {
-        const page = await erp.erpPost(path, body, { signal: globalThis.AbortSignal.timeout(20_000) });
-        if (!Array.isArray(page?.records ?? page?.list)) throw new Error("星脉 ERP 店铺日报格式异常");
+        const page = await erp.erpPost(path, body, { signal: globalThis.AbortSignal.timeout(60_000) });
+        if (path === "/product/jd/order/shop/page" && !Array.isArray(page?.records ?? page?.list)) {
+          throw new Error("星脉 ERP 店铺日报格式异常");
+        }
         return page;
       }
-    }, payRange({ from: day, to: day }), 200, shopIds);
-    if (Number(report.total ?? report.totalCount) > report.records.length) {
-      throw new Error("星脉 ERP 店铺日报页数不完整");
+    };
+    const range = payRange({ from: day, to: day });
+    const records = [];
+    for (let offset = 0; offset < shopIds.length; offset += 48) {
+      const ids = shopIds.slice(offset, offset + 48);
+      const report = await fetchAllShopPages(source, range, 100, ids);
+      records.push(...filterRecordsByShopIds(report.records, new Set(ids)));
     }
-    return report.records.map(publicShopRow).filter(row => row?.shopId);
+    const normalized = records.map(publicShopRow).filter(row => row?.shopId);
+    if (day >= shanghaiYmd(-2) && !normalized.some(row => row.payAmount != null)) {
+      throw new Error("星脉 ERP 近期店铺订单日报尚未返回支付金额");
+    }
+    return normalized;
   }
 });
 
@@ -481,7 +490,10 @@ const SUPPLEMENT_FIELDS = ["platformFee", "saleFee", "goodsCost", "jdOrders", "n
 function sumArchivedStores(snapshots, scope) {
   const stores = new Map();
   for (const snapshot of snapshots) {
-    for (const row of filterRecordsByShopIds(snapshot.records, scope.allowIds, scope.denyIds)) {
+    const rows = snapshot.channelRows
+      ? snapshot.channelRows.filter(row => row?.shopId != null).map(row => publicShopRow(channelShopRow(row)))
+      : snapshot.records;
+    for (const row of filterRecordsByShopIds(rows, scope.allowIds, scope.denyIds)) {
       const store = stores.get(row.shopId) ?? {
         shopId: row.shopId,
         shopName: scope.shops.get(row.shopId)?.storeName || row.shopName,
@@ -491,7 +503,11 @@ function sumArchivedStores(snapshots, scope) {
         const value = asNum(row[key]);
         if (value != null) store[key] = (store[key] ?? 0) + value;
       }
-      if (snapshot.legacy) SUPPLEMENT_FIELDS.forEach(key => store.missing.add(key));
+      if (snapshot.legacy || snapshot.channelRows) {
+        for (const key of SUPPLEMENT_FIELDS) {
+          if (row[key] == null) store.missing.add(key);
+        }
+      }
       stores.set(row.shopId, store);
     }
   }
@@ -535,9 +551,12 @@ export async function getHomeArchivedKpis(query = {}, {
   const count = scope.allowIds.size;
   const { records, summary } = sumArchivedStores(snapshots, scope);
   const today = shanghaiYmd(0, now());
-  const legacyDays = snapshots.filter(snapshot => snapshot.legacy).length;
+  const legacyDays = snapshots.filter(snapshot => snapshot.legacy || snapshot.channelRows).length;
   if (count) {
-    queue(selected.filter(day => day <= today && (!saved.days.has(day) || saved.days.get(day).legacy)));
+    queue(selected.filter(day => {
+      const snapshot = saved.days.get(day);
+      return day <= today && (!snapshot || snapshot.legacy || snapshot.channelRows);
+    }));
   }
   return {
     ok: true, source: "mysql-xingmai-erp", range, records, summary, dutyTotals: summary,
