@@ -484,6 +484,7 @@ function createWindow(initialUrl) {
 
 ipcMain.on('xm:window', (event, action) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !allowedUrl(event.senderFrame.url, origin)) return;
+  if (action === 'show-published-notice' && !mainWindowIsLogin) openMain();
   if (action === 'minimize') mainWindow.minimize();
   if (action === 'maximize') mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();
   if (action === 'close') mainWindow.close();
