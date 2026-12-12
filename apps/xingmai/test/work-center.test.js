@@ -106,7 +106,7 @@ test('task screenshots upload in retryable chunks, bind to their task and remain
   });
   const token=randomUUID(), bytes=Buffer.alloc(DAILY_IMAGE_CHUNK_BYTES+100000,7);
   Buffer.from('89504e470d0a1a0a','hex').copy(bytes);
-  const upload=(part,user=users.assistant)=>request(user,`center/tasks/${task.id}/image?upload=${token}&part=${part}&last=${part}`,
+  const upload=(part,user=users.assistant)=>request(user,`center?taskImage=${task.id}&upload=${token}&part=${part}&last=${part}`,
     part?bytes.subarray(DAILY_IMAGE_CHUNK_BYTES):bytes.subarray(0,DAILY_IMAGE_CHUNK_BYTES),'image/png');
   try {
     assert.equal((await upload(0,users.manager)).status,403);

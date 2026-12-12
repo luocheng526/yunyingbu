@@ -120,8 +120,11 @@
     for (var start = entry.uploadedBytes || 0; start < file.size; start = entry.uploadedBytes) {
       var end = Math.min(start + dailyImageChunkBytes, file.size);
       var last = end === file.size;
-      var query = new URLSearchParams({ upload: entry.upload, part: start / dailyImageChunkBytes, last: last ? '1' : '0' });
-      var response = await fetch(endpoint + '?' + query, {
+      var url = new URL(endpoint, location.origin);
+      url.searchParams.set('upload', entry.upload);
+      url.searchParams.set('part', start / dailyImageChunkBytes);
+      url.searchParams.set('last', last ? '1' : '0');
+      var response = await fetch(url, {
         method: 'POST', credentials: 'same-origin', signal: signal,
         headers: { 'Content-Type': file.type }, body: file.slice(start, end)
       }).catch(function () { throw new Error(uploadError); });
@@ -257,7 +260,7 @@
     var daily = form.dataset.form === 'daily';
     var serial = 0;
     var taskSubmission = form.dataset.form === 'taskAction' && form.dataset.kind === 'submit';
-    var uploadEndpoint = daily ? '/api/work/center/daily/image' : taskSubmission ? '/api/work/center/tasks/' + encodeURIComponent(form.dataset.id) + '/image' : '';
+    var uploadEndpoint = daily ? '/api/work/center/daily/image' : taskSubmission ? '/api/work/center?taskImage=' + encodeURIComponent(form.dataset.id) : '';
     var uploads = uploadEndpoint ? new AbortController() : null;
     if (uploads) form.closest('dialog')?.addEventListener('close', function () {
       uploads.abort();

@@ -449,15 +449,17 @@ centerRouter.get('/export',wrap(async(req,res)=>{
   res.send(exportWorkCenter(data));
 }));
 const imageChunkBody = raw({ type: 'image/*', limit: DAILY_IMAGE_CHUNK_BYTES, inflate: false });
-centerRouter.post(['/daily/image','/tasks/:id/image'], (req,res,next)=>{
-  if(!permissionsFor(req.user,'work').can(req.params.id?'execute':'reports','edit'))return res.status(403).json({ok:false,error:'组织中心未授予此操作权限'});
+centerRouter.post(['/daily/image','/'], (req,res,next)=>{
+  const taskUpload=req.path==='/';
+  if(taskUpload&&(typeof req.query.taskImage!=='string'||!req.query.taskImage))return res.status(400).json({ok:false,error:'任务编号无效'});
+  if(!permissionsFor(req.user,'work').can(taskUpload?'execute':'reports','edit'))return res.status(403).json({ok:false,error:'组织中心未授予此操作权限'});
   if(!req.is('image/*'))return res.status(415).json({ok:false,error:'请上传图片文件'});
   imageChunkBody(req,res,error=>{
     if(error)return res.status(error.status||400).json({ok:false,error:'图片分片接收失败，请重试'});
     next();
   });
 },wrap(async req=>{
-  const taskId=req.params.id;
+  const taskId=req.path==='/'?req.query.taskImage:'';
   const ctx=await access(req.user);
   if(taskId){
     const [task]=await reminderTasks(taskId);
