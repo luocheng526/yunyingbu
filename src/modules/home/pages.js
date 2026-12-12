@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as profileShell from "../profile/middleware.js";
 import { NAV_ITEMS, isHrDesk, orgNavFlags } from "./nav-items.js";
+import { productsRouter } from "../operations-products/router.js";
+import { topGoodsRouter } from "../operations-products/top-goods.js";
 import { hrRouter } from "../hr/router.js";
 import { workRouter } from "../work/router.js";
 import { feedbackRouter } from "../feedback/router.js";
@@ -84,11 +86,11 @@ function bounceOtherCenter(req, res, dest) {
     return false;
   }
   if (dest === "shen" && !flags.shen) {
-    res.redirect(302, flags.han ? "/han/selection" : "/home");
+    res.redirect(302, flags.han ? "/han/new-products" : "/home");
     return true;
   }
   if (dest === "han" && !flags.han) {
-    res.redirect(302, flags.shen ? "/shen/product" : "/home");
+    res.redirect(302, flags.shen ? "/shen/new-products" : "/home");
     return true;
   }
   return false;
@@ -113,6 +115,8 @@ function bounceHrDesk(req, res) {
 }
 
 export function registerPageRoutes(app) {
+  app.use("/api/operations-products", productsRouter());
+  app.use("/api/operations-top-goods", topGoodsRouter());
   app.use("/api/hr", hrRouter);
   app.use("/api/work", workRouter);
   app.use("/api/feedback", feedbackRouter);
@@ -152,7 +156,7 @@ export function registerPageRoutes(app) {
       return;
     }
     if ((method === "GET" || method === "HEAD") && path === "/shen") {
-      res.redirect(302, "/shen/product");
+      res.redirect(302, "/shen/new-products");
       return;
     }
     if ((method === "GET" || method === "HEAD") && path === "/shen/selection") {
@@ -180,7 +184,7 @@ export function registerPageRoutes(app) {
     res.redirect(302, "/home");
   });
   app.get("/shen", (_req, res) => {
-    res.redirect(302, "/shen/product");
+    res.redirect(302, "/shen/new-products");
   });
   app.get("/shen/selection", (_req, res) => {
     res.redirect(302, "/shen/product");
@@ -192,7 +196,7 @@ export function registerPageRoutes(app) {
     res.redirect(302, "/shen/recharge-rules");
   });
   app.get("/han", (_req, res) => {
-    res.redirect(302, "/han/selection");
+    res.redirect(302, "/han/new-products");
   });
   for (const href of ["/academy/courses", "/academy/exams", "/academy/handbook"]) {
     app.get(href, (req, res) => {
