@@ -92,27 +92,29 @@ export function createValue(input) {
   return { ok: true, item: clone(row) };
 }
 
-export function listNotices(filter = {}) {
+export function listNotices(filter = {}, visible = () => true) {
   const status = typeof filter.status === "string" ? filter.status.trim() : "";
-  return notices
+  return notices.filter(visible)
     .filter((row) => (status === "active" ? row.status === "active" : true))
     .map(clone);
 }
 
-export function noticeStats() {
+export function noticeStats(visible = () => true) {
+  const items = notices.filter(visible);
   return {
-    active: notices.filter((row) => row.status === "active").length,
-    total: notices.length
+    active: items.filter((row) => row.status === "active").length,
+    total: items.length
   };
 }
 
-export function createNotice(input, actor) {
+export function createNotice(input, actor, audience) {
   const title = typeof input.title === "string" ? input.title.trim() : "";
   const body = typeof input.body === "string" ? input.body.trim() : "";
   if (!title || !body) {
     return { ok: false, statusCode: 400, error: "标题和正文为必填" };
   }
   const row = {
+    ...audience,
     id: nextNoticeId++,
     title,
     body,

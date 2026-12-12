@@ -144,7 +144,10 @@
       let filter = "active";
       let mode = "list";
       let current = null;
+      const listeners = new AbortController();
       let dead = false;
+      let canCreate = false;
+      let publishScope = "";
 
       async function api(path, options) {
         const res = await fetch(path, Object.assign({ credentials: "same-origin" }, options || {}));
@@ -176,7 +179,7 @@
           '<header class="notice-hero">' +
           '<div class="notice-hero-main"><div class="notice-mark" aria-hidden="true">公</div>' +
           "<div><p class=\"notice-kicker\">ANNOUNCEMENT CENTER</p><h1>公告中心</h1>" +
-          '<p class="notice-lead">集中发布和管理全员公告，登录后可弹窗提醒，首页公告栏同步最新内容。</p></div></div>' +
+          '<p class="notice-lead">查看全员公告和本团队的公告，首页公告栏同步展示最新内容。</p></div></div>' +
           '<div class="notice-kpis" id="notice-kpis"></div></header>' +
           '<section class="notice-panel" id="notice-panel"></section></main>';
       }
@@ -188,6 +191,7 @@
           "<h2>" +
           (row.id ? "编辑公告" : "发布公告") +
           "</h2>" +
+          (row.id ? "" : '<p class="notice-meta">发布范围：' + escapeHtml(publishScope) + "</p>") +
           '<input name="title" required placeholder="标题" value="' +
           escapeHtml(row.title || "") +
           '" />' +
@@ -269,13 +273,15 @@
           escapeHtml(item.author || "—") +
           "</p>" +
           '<div class="notice-actions"><button type="button" id="notice-back">返回列表</button>' +
-          '<button type="button" class="primary" id="notice-edit">编辑</button></div></div>'
+          (item.canEdit ? '<button type="button" class="primary" id="notice-edit">编辑</button>' : "") +
+          (item.canDelete ? '<button type="button" id="notice-delete">删除公告</button>' : "") +
+          "</div></div>"
         );
       }
 
       function listHtml(items) {
         if (!items.length) {
-          return '<p class="notice-empty">这一档还没有公告。点右上角发布。</p>';
+          return '<p class="notice-empty">当前筛选下没有公告。</p>';
         }
         return items
           .map(function (item) {
@@ -383,7 +389,7 @@
           const items = (data && data.items) || [];
           panel.innerHTML =
             '<div class="notice-toolbar"><div><h2>价值观践行</h2><p class="notice-lead">记录谁在践行哪一条。</p></div>' +
-            '<div class="notice-actions"><button type="button" class="primary" id="notice-create">+ 发布践行</button></div></div>' +
+            '<div class="notice-actions">' + (canCreate ? '<button type="button" class="primary" id="notice-create">+ 发布践行</button>' : "") + '</div></div>' +
             (items.length
               ? '<table class="notice-table"><thead><tr><th>标题</th><th>摘要</th><th>发布人</th></tr></thead><tbody>' +
                 items
@@ -406,14 +412,14 @@
                   })
                   .join("") +
                 "</tbody></table>"
-              : '<p class="notice-empty">还没有价值观践行记录。点右上角发布。</p>');
+              : '<p class="notice-empty">还没有价值观践行记录。</p>');
           return;
         }
         const heading = tab === "daily" ? "日常公告" : "进行中的公告";
         panel.innerHTML =
           '<div class="notice-toolbar"><div><h2>' +
           heading +
-          '</h2><p class="notice-lead">按重要程度和类型筛选。后续可在这里增改。</p></div>' +
+          '</h2><p class="notice-lead">查看当前分类下的公告。</p></div>' +
           '<div class="notice-actions">' +
           '<button type="button" data-filter="active"' +
           (filter === "active" ? ' class="is-on"' : "") +
@@ -421,14 +427,16 @@
           '<button type="button" data-filter="all"' +
           (filter === "all" ? ' class="is-on"' : "") +
           ">全部</button>" +
-          '<button type="button" class="primary" id="notice-create">+ 发布公告</button></div></div>' +
+          (canCreate ? '<button type="button" class="primary" id="notice-create">+ 发布公告</button>' : "") + '</div></div>' +
           listHtml((data && data.items) || []);
       }
 
+      let loadSequence = 0;
       function load() {
+        const sequence = ++loadSequence;
         if (tab === "board") {
           return api("/api/people/org/board").then(function (result) {
-            if (dead) {
+            if (dead || sequence !== loadSequence) {
               return;
             }
             paintPanel(result.data && result.data.ok ? result.data : { people: [], teams: [] });
@@ -438,9 +446,11 @@
         const catId = tab === "all" || EXTRA_TABS[tab] ? "" : tab;
         const cat = catId ? (query ? "&" : "") + "category=" + encodeURIComponent(catId) : "";
         return api("/api/notices" + (query || cat ? "?" + query + cat : "")).then(function (result) {
-          if (dead) {
+          if (dead || sequence !== loadSequence) {
             return;
           }
+          canCreate = result.res.ok && result.data.canCreate === true;
+          publishScope = result.data.publishScope || "";
           paintPanel(result.data);
         });
       }
@@ -463,7 +473,7 @@
           load();
           return;
         }
-        if (event.target.closest("#notice-create")) {
+        if (event.target.closest("#notice-create") && canCreate) {
           mode = "form";
           current = {
             popup: false,
@@ -480,9 +490,25 @@
           load();
           return;
         }
-        if (event.target.closest("#notice-edit") && current) {
+        if (event.target.closest("#notice-edit") && current?.canEdit) {
           mode = "form";
           paintPanel();
+          return;
+        }
+        const deleteButton = event.target.closest("#notice-delete");
+        if (deleteButton && current?.canDelete) {
+          if (!window.confirm("确认删除《" + current.title + "》？")) return;
+          const item = current;
+          deleteButton.disabled = true;
+          api("/api/notices/" + encodeURIComponent(item.id), { method: "DELETE" }).then(function (result) {
+            if (!result.res.ok || !result.data.ok) throw new Error(result.data.error || "删除失败");
+            if (dead || current !== item) return;
+            current = null;
+            mode = "list";
+            load();
+          }).catch(function (error) {
+            if (!dead) window.alert(error.message || "删除失败");
+          }).finally(function () { deleteButton.disabled = false; });
           return;
         }
         const row = event.target.closest(".notice-row");
@@ -496,12 +522,12 @@
             paintPanel();
           });
         }
-      });
+      }, { signal: listeners.signal });
       root.addEventListener("change", function (event) {
         if (event.target && event.target.name === "displayMode") {
           syncDisplayDates(root);
         }
-      });
+      }, { signal: listeners.signal });
       root.addEventListener("submit", function (event) {
         const form = event.target.closest("#notice-form");
         if (!form) {
@@ -548,10 +574,11 @@
           current = null;
           load();
         }).catch(function (error) { if (!dead) window.alert(error.message || "保存失败"); });
-      });
+      }, { signal: listeners.signal });
       load();
       return function unmount() {
         dead = true;
+        listeners.abort();
         const css = document.getElementById("xm-notices-css");
         if (css) {
           css.remove();

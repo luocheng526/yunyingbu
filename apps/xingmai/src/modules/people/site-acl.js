@@ -1,3 +1,4 @@
+import { publicationScope } from "../notices/audience.js";
 import { NAV_MAIN, NAV_FOOT } from '../home/nav-items.js';
 import { WORK_FEATURES, migrateFeatureCap } from './work-permissions.js';
 import { stateSync } from "./state-sync.js";
@@ -236,6 +237,16 @@ export function navVisibility(name) {
     const cap = parent.features?.[feature] || emptyCap();
     paths[href] = { see: parent.see && cap.see, enter: parent.enter && cap.enter, edit: parent.edit && cap.edit };
   });
+  // The embedded notice tab is rendered as people.notices by the shell.
+  // Mirror its rights in the navigation view while preserving every other
+  // feature's effective rights and the separate /people route permission.
+  const people = sheet.modules.people;
+  const notice = paths["/notices"];
+  for (const right of ["see", "enter", "edit"]) {
+    for (const cap of Object.values(people.features)) cap[right] = people[right] && cap[right];
+    people.features["people.notices"][right] = notice[right];
+    people[right] ||= notice[right];
+  }
   const fields = ["id", "name", "username", "role", "status", "board", "center", "department", "director", "lineManager", "supervisor", "reserve", "operator", "assistant", "visibleShops"];
   const organization = listPeople().map(person => fields.map(key => person[key] ?? ""));
   const revision = createHash("sha256").update(JSON.stringify(organization)).digest("hex").slice(0, 20);
@@ -576,6 +587,11 @@ export function effectiveSiteAcl(name, actorStores = []) {
   } else {
     modules = fillModules(saved?.modules, blankModules());
   }
+  // The notice center is readable by every signed-in user. Individual posts
+  // are filtered by reporting line in the notice router.
+  const noticeCap = { see: Boolean(who), enter: Boolean(who), edit: Boolean(publicationScope(who, canonicalPerson(name))) };
+  Object.assign(modules.notices, noticeCap);
+  for (const feature of Object.keys(modules.notices.features)) modules.notices.features[feature] = { ...noticeCap };
   const stores = Object.fromEntries(Object.entries(saved?.stores || {}).map(([id, cap]) => [id, normalizeCap(cap)]));
   if (actorStores?.length) {
     const scope = scopeOf(who);

@@ -1,5 +1,7 @@
 import { Router } from "express";
-import { permissionsFor, noticeFeature } from "../people/feature-policy.js";
+import { currentUser } from "../profile/auth.js";
+import { hydratePeopleRoster } from "../people/store.js";
+import { noticeAccess } from "./audience.js";
 import {
   bannerNotices,
   getNotice,
@@ -14,58 +16,16 @@ export const noticesRouter = Router();
 
 noticesRouter.use(async (req, res, next) => {
   try {
-    if (["/banner", "/popup"].includes(req.path)) return next();
-    const user = await resolveUser(req);
-    const policy = permissionsFor(user, "notices");
-    if (!policy.configured) return next();
-    await hydrateNotices();
-    const write = !["GET", "HEAD"].includes(req.method);
-    const right = write ? "edit" : "enter";
-    const existing = req.path !== "/" ? getNotice(req.path.slice(1)) : null;
-    const permitted = category => policy.can("all", right) || policy.can(noticeFeature(category), right);
-    if (!policy.any(right) || (existing && !permitted(existing.category)) || (write && !permitted(req.body?.category || existing?.category))) return res.status(403).json({ ok: false, error: "未授予此公告分类的权限" });
-    const json = res.json.bind(res);
-    res.json = body => {
-      if (Array.isArray(body?.items)) {
-        body = { ...body, items: body.items.filter(item => permitted(item.category)) };
-        if (body.stats) body.stats = { ...body.stats, active: body.items.filter(item => item.status === "active").length };
-        if (body.categories) body.categories = body.categories.filter(item => permitted(item.id));
-      }
-      return json(body);
-    };
+    const user = req.user?.username ? req.user : currentUser(req);
+    if (!user?.username) return res.status(401).json({ ok: false, error: "未登录" });
+    await Promise.all([hydratePeopleRoster(), hydrateNotices()]);
+    res.set("Cache-Control", "private, no-store");
+    res.locals.noticeAccess = noticeAccess(user.username);
     next();
-  } catch (err) { next(err); }
+  } catch (error) { next(error); }
 });
 
 const mountedOn = new WeakSet();
-
-async function resolveUser(req) {
-  if (req.user && req.user.username) {
-    return req.user;
-  }
-  try {
-    const auth = await import("../profile/auth.js");
-    if (typeof auth.currentUser === "function") {
-      const user = auth.currentUser(req);
-      if (user && user.username) {
-        return user;
-      }
-      return null;
-    }
-  } catch {
-    /* local repo has no profile/auth.js */
-  }
-  return { username: "罗成", displayName: "罗成" };
-}
-
-async function requireUser(req, res) {
-  const user = await resolveUser(req);
-  if (!user) {
-    res.status(401).json({ ok: false, error: "未登录" });
-    return null;
-  }
-  return user;
-}
 
 export function attachNoticesBeside(app, peoplePath = "/api/people") {
   if (!app || typeof app.use !== "function") {
@@ -88,81 +48,63 @@ export function attachNotices(app) {
   return attachNoticesBeside(app, "/api/people");
 }
 
-noticesRouter.get("/", async (req, res) => {
-  if (!(await requireUser(req, res))) {
-    return;
-  }
-  await hydrateNotices();
-  res.json(listNotices(req.query || {}));
+noticesRouter.get("/", (req, res) => {
+  const access = res.locals.noticeAccess;
+  res.json({
+    ...listNotices(req.query, access.visible),
+    canCreate: Boolean(access.scope),
+    publishScope: access.scope === "team" ? "本人及所属团队" : "全员"
+  });
 });
 
-noticesRouter.get("/banner", async (req, res) => {
-  if (!(await requireUser(req, res))) {
-    return;
-  }
-  await hydrateNotices();
-  res.json({ ok: true, items: bannerNotices() });
+noticesRouter.get("/banner", (_req, res) => {
+  res.json({ ok: true, items: bannerNotices(undefined, res.locals.noticeAccess.visible) });
 });
 
-noticesRouter.get("/popup", async (req, res) => {
-  if (!(await requireUser(req, res))) {
-    return;
-  }
-  await hydrateNotices();
-  res.json({ ok: true, item: popupNotice() });
+noticesRouter.get("/popup", (_req, res) => {
+  res.json({ ok: true, item: popupNotice(undefined, res.locals.noticeAccess.visible) });
 });
 
-noticesRouter.get("/:id", async (req, res) => {
-  if (!(await requireUser(req, res))) {
-    return;
+noticesRouter.param("id", (req, res, next, id) => {
+  const item = getNotice(id);
+  if (!item || !res.locals.noticeAccess.visible(item)) {
+    return res.status(404).json({ ok: false, error: "公告不存在" });
   }
-  await hydrateNotices();
-  const item = getNotice(req.params.id);
-  if (!item) {
-    res.status(404).json({ ok: false, error: "公告不存在" });
-    return;
-  }
-  res.json({ ok: true, item });
+  res.locals.notice = item;
+  next();
 });
 
-noticesRouter.post("/", async (req, res) => {
-  const user = await requireUser(req, res);
-  if (!user) {
-    return;
-  }
+noticesRouter.get("/:id", (_req, res) => {
+  const { notice: item, noticeAccess: access } = res.locals;
+  res.json({ ok: true, item: { ...item, canEdit: access.canEdit(item), canDelete: access.canDelete(item) } });
+});
+
+function forbidden(res) {
+  return res.status(403).json({ ok: false, error: "没有管理此公告的权限" });
+}
+
+noticesRouter.post("/", async (req, res, next) => {
+  const access = res.locals.noticeAccess;
+  if (!access.scope) return forbidden(res);
   try {
-    const result = await upsertNotice({ ...req.body, author: req.body?.author || user.displayName || user.username });
+    const result = await upsertNotice({ ...req.body, id: undefined, author: access.author, ...access.audience });
     res.status(result.ok ? 201 : result.statusCode || 400).json(result);
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message || "保存失败" });
-  }
+  } catch (error) { next(error); }
 });
 
-noticesRouter.put("/:id", async (req, res) => {
-  const user = await requireUser(req, res);
-  if (!user) {
-    return;
-  }
-  await hydrateNotices();
-  if (!getNotice(req.params.id)) {
-    res.status(404).json({ ok: false, error: "公告不存在" });
-    return;
-  }
+noticesRouter.put("/:id", async (req, res, next) => {
+  const { notice: item, noticeAccess: access } = res.locals;
+  if (!access.canEdit(item)) return forbidden(res);
   try {
-    const result = await upsertNotice(
-      { ...req.body, author: req.body?.author || user.displayName || user.username },
-      req.params.id
-    );
+    const result = await upsertNotice({ ...req.body, author: item.author, audience: item.audience, managerId: item.managerId }, item.id);
     res.status(result.ok ? 200 : result.statusCode || 400).json(result);
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message || "保存失败" });
-  }
+  } catch (error) { next(error); }
 });
 
-noticesRouter.delete("/:id", async (req, res) => {
-  if (!(await requireUser(req, res))) {
-    return;
-  }
-  const result = await removeNotice(req.params.id);
-  res.status(result.ok ? 200 : result.statusCode || 400).json(result);
+noticesRouter.delete("/:id", async (req, res, next) => {
+  if (!res.locals.noticeAccess.canDelete(res.locals.notice)) return forbidden(res);
+  try {
+    const result = await removeNotice(req.params.id);
+    res.status(result.ok ? 200 : result.statusCode || 400).json(result);
+  } catch (error) { next(error); }
 });

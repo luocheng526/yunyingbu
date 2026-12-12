@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -230,6 +231,8 @@ function publicItem(item) {
     category: item.category,
     categoryLabel: item.categoryLabel || CATEGORIES[item.category] || "公告",
     author: item.author || "",
+    audience: item.audience,
+    managerId: item.managerId,
     images: Number(item.images) || 0,
     popup: Boolean(item.popup),
     banner: Boolean(item.banner),
@@ -243,12 +246,13 @@ function publicItem(item) {
 }
 
 function nextId() {
-  return `n-${Date.now().toString(36)}`;
+  return `n-${randomUUID()}`;
 }
 
-export function listNotices(query = {}) {
+export function listNotices(query = {}, visible = () => true) {
   const doc = getDoc();
-  let items = doc.items.map(publicItem);
+  const accessible = doc.items.filter(visible);
+  let items = accessible.map(publicItem);
   const status = String(query.status || "").trim();
   const category = String(query.category || "").trim();
   if (status && status !== "all") {
@@ -258,7 +262,7 @@ export function listNotices(query = {}) {
     items = items.filter((item) => item.category === category);
   }
   items.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
-  const active = doc.items.filter((item) => item.status === "active");
+  const active = accessible.filter((item) => item.status === "active");
   return {
     ok: true,
     items,
@@ -272,9 +276,9 @@ export function listNotices(query = {}) {
   };
 }
 
-export function bannerNotices(today = todayStamp()) {
+export function bannerNotices(today = todayStamp(), visible = () => true) {
   return getDoc()
-    .items.filter((item) => item.status === "active" && item.banner && inDisplayWindow(item, today))
+    .items.filter((item) => visible(item) && item.status === "active" && item.banner && inDisplayWindow(item, today))
     .map(publicItem)
     .slice(0, 5);
 }
@@ -283,8 +287,8 @@ export function selectPopupNotice(items = [], today = todayStamp()) {
   return items.find((item) => item.status === "active" && item.popup === true && inDisplayWindow(item, today)) || null;
 }
 
-export function popupNotice(today = todayStamp()) {
-  return selectPopupNotice(getDoc().items.map(publicItem), today);
+export function popupNotice(today = todayStamp(), visible = () => true) {
+  return selectPopupNotice(getDoc().items.filter(visible).map(publicItem), today);
 }
 
 export function getNotice(id) {
@@ -311,7 +315,8 @@ export async function upsertNotice(input = {}, existingId) {
   const doc = getDoc();
   const id = String(existingId || input.id || "").trim() || nextId();
   const prev = doc.items.find((item) => item.id === id);
-  const category = CATEGORIES[input.category] ? input.category : prev?.category || "general";
+  if (existingId && !prev) return { ok: false, statusCode: 404, error: "公告不存在" };
+  const category = Object.hasOwn(CATEGORIES, input.category) ? input.category : prev?.category || "general";
   const item = {
     id,
     title,
@@ -322,6 +327,8 @@ export async function upsertNotice(input = {}, existingId) {
     category,
     categoryLabel: CATEGORIES[category],
     author: String(input.author || prev?.author || "").trim(),
+    audience: prev ? prev.audience : input.audience,
+    managerId: prev ? prev.managerId : input.managerId,
     images: Math.max(0, Number(input.images) || prev?.images || 0),
     popup: input.popup == null ? Boolean(prev?.popup) : Boolean(input.popup),
     banner: input.banner == null ? (prev ? Boolean(prev.banner) : true) : Boolean(input.banner),
@@ -352,6 +359,6 @@ export async function removeNotice(id) {
     return { ok: false, statusCode: 404, error: "公告不存在" };
   }
   doc.items = next;
-  await persistDoc(doc);
+  if (!(await persistDoc(doc))) return { ok: false, statusCode: 500, error: "删除公告失败" };
   return { ok: true };
 }

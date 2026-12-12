@@ -1,6 +1,8 @@
 import express, { Router } from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { currentUser } from "../profile/auth.js";
+import { noticeAccess } from "../notices/audience.js";
 import { attachNoticesBeside, noticesRouter } from "../notices/router.js";
 import {
   CENTERS,
@@ -369,16 +371,32 @@ peopleRouter.post("/org/values", (req, res) => {
   sendResult(res, createValue(req.body || {}), true);
 });
 
-peopleRouter.get("/org/notices", (req, res) => {
+async function legacyNoticeAccess(req, res) {
+  const username = req.user?.username || currentUser(req)?.username;
+  if (!username) {
+    res.status(401).json({ ok: false, error: "未登录" });
+    return null;
+  }
+  await hydratePeopleRoster();
+  res.set("Cache-Control", "private, no-store");
+  return noticeAccess(username);
+}
+
+peopleRouter.get("/org/notices", async (req, res) => {
+  const access = await legacyNoticeAccess(req, res);
+  if (!access) return;
   res.json({
     ok: true,
-    stats: noticeStats(),
-    items: listNotices(req.query || {})
+    stats: noticeStats(access.visible),
+    items: listNotices(req.query || {}, access.visible)
   });
 });
 
 peopleRouter.post("/org/notices", async (req, res) => {
-  sendResult(res, createNotice(req.body || {}, await resolveActor(req)), true);
+  const access = await legacyNoticeAccess(req, res);
+  if (!access) return;
+  if (!access.scope) return res.status(403).json({ ok: false, error: "没有发布公告的权限" });
+  sendResult(res, createNotice(req.body || {}, access.author, access.audience), true);
 });
 
 peopleRouter.get("/shops", (_req, res) => {
