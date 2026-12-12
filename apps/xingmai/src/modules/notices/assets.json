@@ -12,7 +12,7 @@
   "modnet.onnx": {
     "key": "92e49898c3e05a6d",
     "bytes": 6632188,
-    "parts": 5
+    "parts": 47
   },
   "ort-wasm-simd.wasm": {
     "key": "6783fcd6647ce1b4",
