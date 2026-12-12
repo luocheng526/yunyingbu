@@ -131,7 +131,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-team-column',mount(root,loadPlanner){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-batch-review',mount(root,loadPlanner){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let plans,planRequest,planSeed,planError=false,planDestination;
     let planPeriod='week';
@@ -1825,12 +1825,12 @@
         (!event.changes.assignees||!event.changes.assignees.before.some(id=>event.changes.assignees.after.includes(id))));
       return events.slice(assignment+1);
     }
-    function taskExecution(task){
+    function taskExecution(task,reviewActions){
       const current=currentTaskEvents(task);
       const progress=current.findLast(event=>event.action==='更新进度');
       const outcome=current.findLast(event=>event.action==='提交检查');
       const show=(label,event)=>event?`<div class="wc-task-execution"><h4>${label}</h4><div class="wc-small">${esc(when(event.at))}</div>${taskEventContent(task,event)}${replyForm(task,event)}</div>`:'';
-      return card('执行内容与成果',`<div class="wc-small">执行人 · ${esc(outcome?.actor_name||progress?.actor_name||task.assigneeName)}</div>${progress||outcome?show('最近执行进度',progress)+show('提交成果',outcome):'<p class="wc-muted">暂未记录执行内容或提交成果</p>'}`);
+      return card('执行内容与成果',`<div class="wc-small">执行人 · ${esc(outcome?.actor_name||progress?.actor_name||task.assigneeName)}</div>${progress||outcome?show('最近执行进度',progress)+show('提交成果',outcome):'<p class="wc-muted">暂未记录执行内容或提交成果</p>'}`,reviewActions);
     }
     function taskHistoryProgress(task){
       const events=currentTaskEvents(task);
@@ -1881,9 +1881,20 @@
         const replyContext=quoted?`<div class="wc-task-reply-context"><span class="wc-small">回复 ${esc(quoted.actor_name||name(quoted.actor))} · ${esc(quoted.action)}</span>${quoted.note?`<span class="wc-task-reply-quote">${esc(quoted.note)}</span>`:''}</div>`:'';
         return `<div class="wc-event" data-task-event="${esc(event.id||'')}" tabindex="-1"><div class="wc-small">${esc(when(event.at))} · ${esc(actor)}</div><b>${esc(event.action)}</b>${replyContext}${taskEventContent(task,event)}${changes}${replyForm(task,event)}</div>`;
       });
-      return card('操作历史',`${taskHistoryProgress(task)}<div class="wc-timeline">${events.join('')}</div>`);
+      const heading=task.batch_id?`个人操作历史 · ${task.assigneeName}`:'操作历史';
+      return card(heading,`${taskHistoryProgress(task)}<div class="wc-timeline">${events.join('')}</div>`);
     }
-    async function taskDetail(requestedId,eventId){
+    function taskBatchProgress(batch,currentId){
+      const pending=batch.members.filter(member=>member.state==='待验收').length;
+      const summary=`<div class="wc-badges">${status(batch.state)}<span>已提交 ${batch.submitted} / ${batch.total} 人 · 待验收 ${pending} 人</span></div>`;
+      const members=table(['负责人','个人状态','提交时间'],batch.members.map(member=>[
+        member.id===currentId?`<span aria-current="true">${esc(member.name)}（当前查看）</span>`:link(member.name,'task',member.id),
+        status(member.state)+(member.overdue?badge('已逾期','red'):''),
+        esc(when(member.submittedAt))+(member.state==='待验收'?`<div><button type="button" class="wc-link" data-action="taskSubmission" data-id="${esc(member.id)}" aria-label="查看 ${esc(member.name)} 的成果">查看成果</button></div>`:'')
+      ]));
+      return card('批次进度',summary+'<p class="wc-small">每人提交后可单独验收。</p>'+members);
+    }
+    async function taskDetail(requestedId,eventId,{showSubmission=false}={}){
       let detail;
       try{detail=await api('center/tasks/'+encodeURIComponent(requestedId));}
       catch(e){notify(e.message,true);return;}
@@ -1894,26 +1905,28 @@
       const bodyImages=new Set([...(task.description_doc||[]),...(task.criteria_doc||[])].filter(node=>node.type==='image').map(node=>node.fileId));
       const attachments=taskFiles((task.files||[]).filter(file=>!bodyImages.has(file.id)));
       const labels={start:'开始执行',progress:'更新进度',submit:'提交成果',approve:'验收通过',return:'退回修改',edit:'修改 / 延期',cancel:'取消任务',review:'管理复核',split:'拆分子任务',confirmTeam:'确认历史团队'};
-      const actions=task.actions.map(action=>btn(labels[action],'taskAction',['submit','approve','start'].includes(action)?'primary':action==='cancel'?'danger':'',`data-id="${esc(id)}" data-kind="${action}"`)).join('');
+      const actionButton=action=>btn(labels[action],'taskAction',['submit','approve','start'].includes(action)?'primary':action==='cancel'?'danger':'',`data-id="${esc(id)}" data-kind="${action}"`);
+      const isBatchReview=action=>task.batch_id&&['approve','return'].includes(action);
+      const reviewActions=task.actions.filter(isBatchReview).map(actionButton).join('');
+      const actions=task.actions.filter(action=>!isBatchReview(action)).map(actionButton).join('');
       const metadata=[['负责人',ownerNames(task)],['实际发布人',task.publisherName],['验收人',task.reviewerName],
         ['归属团队',task.team_name||'历史归属待确认'],['计划开始',when(task.start_at)],['截止时间',when(task.due_at)],
         ['原截止时间',when(task.original_due_at||task.due_at)],['首次提交',when(task.first_submitted_at)],['验收完成',when(task.completed_at)]];
-      const batchProgress=batch?card('批次进度',
-        `<div class="wc-badges">${status(batch.state)}<span>已提交 ${batch.submitted} / ${batch.total} 人</span></div>`+
-        table(['负责人','个人状态','提交时间'],batch.members.map(member=>[
-          member.id===id?esc(member.name):link(member.name,'task',member.id),
-          status(member.state)+(member.overdue?badge('已逾期','red'):''),
-          esc(when(member.submittedAt))
-        ]))):'';
       modal(task.title,`<div class="wc-badges" style="margin-bottom:16px">${status(task.state)}${task.overdue?badge('已逾期','red'):''}${task.returned?badge('退回 '+task.return_count+' 次','orange'):''}${badge(task.priority||'普通')}${task.parent_id?link('查看父任务','task',task.parent_id):badge('独立任务','blue')}</div>
         <div class="wc-detail-grid">${metadata.map(([label,value])=>`<div><small>${label}</small>${esc(value)}</div>`).join('')}</div>
         <section class="wc-task-section"><h3>任务说明</h3><div class="wc-rich">${taskBody(task,'description')}</div></section>
         <section class="wc-task-section"><h3>验收要求</h3><div class="wc-rich">${taskBody(task,'criteria')}</div></section>
         ${attachments?`<section class="wc-task-section"><h3>任务附件</h3>${attachments}</section>`:''}
-        ${taskExecution(task)}${batchProgress}${children.length?card('子任务',taskTable(children)):''}
+        <div data-task-execution>${taskExecution(task,reviewActions)}</div>
+        ${batch?taskBatchProgress(batch,id):''}${children.length?card('子任务',taskTable(children)):''}
         <div class="wc-actions" style="margin:18px 0">${actions}${btn('反馈问题','newIssue','',`data-id="${esc(id)}"`)}</div>
         ${taskHistory(task)}`);
-      if(eventId){
+      if(showSubmission){
+        const heading=dialog.querySelector('[data-task-execution] h2');
+        heading.tabIndex=-1;
+        heading.focus({preventScroll:true});
+        heading.scrollIntoView({block:'center'});
+      }else if(eventId){
         const record=[...dialog.querySelectorAll('[data-task-event]')].find(node=>node.dataset.taskEvent===eventId);
         record?.focus({preventScroll:true});
         record?.scrollIntoView({block:'nearest'});
@@ -2369,6 +2382,10 @@
       preview.querySelector('[data-task-image-fallback]').hidden=false;
     },{capture:true,signal:abort.signal});
     root.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el||!root.contains(el))return;const action=el.dataset.action,id=el.dataset.id;if(!actionAllowed(action,id,el.dataset.kind)){notify('组织中心未授予此操作权限',true);return;}if(action==='previewComposer'){window.XmWorkRich.preview(dialog||root,el.dataset.src,'图片');return;}if(action==='close'){dismissDialog();return;}
+      if(action==='taskSubmission'){
+        await taskDetail(id,null,{showSubmission:true});
+        return;
+      }
       if(action==='refresh'){
         await reload({refreshPlanData:tab==='overview'});
         return;
