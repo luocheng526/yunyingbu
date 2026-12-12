@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
+import { recentDesktopVersions } from "./desktop-release-history.mjs";
 
 const repo = "luocheng526/yunyingbu";
 const apiRoot = "https://api.github.com/repos/" + repo;
@@ -273,6 +274,7 @@ export async function publishMacRelease({
   assert.equal(mode, "build", "Expected Mac release still needs a build");
   assert.equal(source, await macBuildSource(api, version), "Mac artifact source must match the approved Windows release");
   const { manifest, files } = await signFiles(directory, version, privateKeyBase64, pinnedPublicKey, approval);
+  manifest.recentVersions = await recentDesktopVersions(version, "mac", api.request);
   const manifestData = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
   const manifestFile = path.join(directory, manifestName);
   writeFileSync(manifestFile, manifestData);

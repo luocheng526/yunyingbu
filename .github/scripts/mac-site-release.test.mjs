@@ -158,10 +158,15 @@ test("signs only the checked installer, stages all assets, then publishes and ad
   const key = pair.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
   sim.versionReleases.set("desktop-mac-v" + next, { id: 1, tag_name: "desktop-mac-v" + next,
     draft: true, target_commitish: source, assets: [{ id: 40, name: image(next), state: "starter" }] });
+  sim.versionReleases.set("desktop-mac-v" + current, { id: 2, tag_name: "desktop-mac-v" + current,
+    published_at: "2026-12-10T03:20:00Z", draft: false, prerelease: true,
+    assets: [{ name: "desktop-update-mac.json", state: "uploaded" }] });
   await publishMacRelease(options(sim, { directory: dir, privateKeyBase64: key, pinnedPublicKey: pin }));
   assert.deepEqual(sim.posted, [image(next), image(next) + ".blockmap", "desktop-update-mac.json"]);
   assert.deepEqual(sim.controls, ["delete draft asset", "publish", "channel"]);
-  const result = JSON.parse(sim.bytesByName.get("desktop-update-mac.json")).platforms["darwin-universal"];
+  const manifest = JSON.parse(sim.bytesByName.get("desktop-update-mac.json"));
+  assert.deepEqual(manifest.recentVersions, [next, current]);
+  const result = manifest.platforms["darwin-universal"];
   assert.ok(verify(null, dmg, createPublicKey(pair.privateKey), Buffer.from(result.edSignature, "base64")));
   assert.equal(sim.channelVersion(), next);
   assert.deepEqual(await planMacRelease(options(sim)), { version: nextAfter, mode: "build", source: updatedSource });

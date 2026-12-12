@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, createReadStream, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { recentDesktopVersions } from "./desktop-release-history.mjs";
 
 const repository = "luocheng526/yunyingbu";
 const github = "https://api.github.com/repos/" + repository;
@@ -94,7 +95,16 @@ export async function manageWindowsRelease({
     }
   }
 
-  async function publish(release, expected) {
+  async function publish(release, expected, manifest) {
+    // Earlier queued releases can become public between prebuild and approval.
+    const recentVersions = await recentDesktopVersions(version, "windows", api);
+    const body = Buffer.from(JSON.stringify({ ...manifest, recentVersions }, null, 2) + "\n");
+    const finalManifest = {
+      name: "desktop-update.json", body, size: body.length,
+      digest: "sha256:" + createHash("sha256").update(body).digest("hex")
+    };
+    await assertApproval();
+    await uploadAsset(release, finalManifest);
     await assertApproval();
     const result = await api("/releases/" + release.id, {
       method: "PATCH",
@@ -102,8 +112,28 @@ export async function manageWindowsRelease({
     });
     assert.equal(result.draft, false);
     assert.equal(result.tag_name, finalTag);
-    assert.ok(expected.every(file => assetMatches(result.assets.find(asset => asset.name === file.name), file)));
+    assert.ok([...expected, finalManifest]
+      .every(file => assetMatches(result.assets.find(asset => asset.name === file.name), file)));
     return true;
+  }
+
+  async function uploadAsset(release, file) {
+    const existing = release.assets.find(asset => asset.name === file.name);
+    if (assetMatches(existing, file)) return;
+    if (existing) {
+      assert.ok(["uploaded", "starter"].includes(existing.state));
+      await api("/releases/assets/" + existing.id, { method: "DELETE", status: 204 });
+    }
+    const url = new URL(release.upload_url.split("{", 1)[0]);
+    assert.equal(url.origin, "https://uploads.github.com");
+    url.searchParams.set("name", file.name);
+    const response = await fetchImpl(url, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/octet-stream", "Content-Length": String(file.size) },
+      body: file.body ?? createReadStream(file.filename), duplex: "half", signal: AbortSignal.timeout(220_000)
+    });
+    if (response.status !== 201) throw new Error(file.name + " 上传失败 HTTP " + response.status);
+    assert.ok(assetMatches(await response.json(), file), file.name + " 上传校验失败");
   }
 
   if (mode !== "prebuild") await assertApproval();
@@ -122,7 +152,7 @@ export async function manageWindowsRelease({
         !Number.isSafeInteger(manifestAsset.size) || manifestAsset.size < 1 || manifestAsset.size > 65_536 ||
         !manifestAsset.digest?.startsWith("sha256:")) return false;
 
-    let expected;
+    let expected, manifest;
     try {
       const response = await fetchImpl(github + "/releases/assets/" + manifestAsset.id, {
         headers: { ...headers, Accept: "application/octet-stream" },
@@ -132,14 +162,13 @@ export async function manageWindowsRelease({
       const data = Buffer.from(await response.arrayBuffer());
       const digest = "sha256:" + createHash("sha256").update(data).digest("hex");
       if (data.length !== manifestAsset.size || digest !== manifestAsset.digest) return false;
-      expected = [...manifestAssets(JSON.parse(data.toString("utf8")), version), {
-        name: manifestAsset.name, size: data.length, digest
-      }];
+      manifest = JSON.parse(data.toString("utf8"));
+      expected = manifestAssets(manifest, version);
     } catch {
       return false;
     }
     if (!expected.every(file => assetMatches(staged.assets.find(asset => asset.name === file.name), file))) return false;
-    return publish(staged, expected);
+    return publish(staged, expected, manifest);
   }
 
   const manifestFile = path.join(desktopRoot, "../xingmai/public/shared/app/desktop-update.json.js");
@@ -147,7 +176,7 @@ export async function manageWindowsRelease({
   const files = manifestAssets(manifest, version).map(info => ({
     ...info, filename: path.join(desktopRoot, "dist", info.name)
   }));
-  files.push({ name: "desktop-update.json", filename: manifestFile });
+  if (mode === "prebuild") files.push({ name: "desktop-update.json", filename: manifestFile });
   for (const file of files) {
     const size = statSync(file.filename).size;
     const hash = createHash("sha256");
@@ -174,28 +203,9 @@ export async function manageWindowsRelease({
   }
   assert.ok(release.draft && release.tag_name === tag && release.target_commitish === commit,
     "同标签已有其他源码提交的发布或草稿");
-  const uploadRoot = new URL(release.upload_url.split("{", 1)[0]);
-  assert.equal(uploadRoot.origin, "https://uploads.github.com");
-
-  for (const file of files) {
-    const existing = release.assets.find(asset => asset.name === file.name);
-    if (assetMatches(existing, file)) continue;
-    if (existing) {
-      assert.ok(["uploaded", "starter"].includes(existing.state));
-      await api("/releases/assets/" + existing.id, { method: "DELETE", status: 204 });
-    }
-    const url = new URL(uploadRoot);
-    url.searchParams.set("name", file.name);
-    const response = await fetchImpl(url, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/octet-stream", "Content-Length": String(file.size) },
-      body: createReadStream(file.filename), duplex: "half", signal: AbortSignal.timeout(220_000)
-    });
-    if (response.status !== 201) throw new Error(file.name + " 上传失败 HTTP " + response.status);
-    assert.ok(assetMatches(await response.json(), file), file.name + " 上传校验失败");
-  }
+  for (const file of files) await uploadAsset(release, file);
   if (mode === "prebuild") return true;
-  return publish(release, files);
+  return publish(release, files, manifest);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
