@@ -781,6 +781,39 @@ test('submission is pending until designated reviewer accepts; return keeps hist
   t=await act(users.manager,t,'return');assert.equal(t.status,'进行中');assert.equal(t.return_count,1);assert.equal(t.returned,true);
   t=await act(users.assistant,t,'submit');t=await act(users.manager,t,'approve');assert.equal(t.status,'已完成');assert.ok(t.completed_at);assert.equal(t.events.filter(e=>e.action==='提交检查').length,2);
 });
+test('assignee corrects pending evidence and review uses the latest revision',async()=>{
+  let task=await act(users.assistant,await create(),'progress',{progress:45});
+  task=await act(users.assistant,task,'submit',{note:'第一版',links:['https://example.org/old'],
+    files:[{name:'保留.txt',data:'YQ=='},{name:'旧版.txt',data:'Yg=='}]});
+  const original=task.events.at(-1), revision=task.revision, first=task.first_submitted_at;
+  const correction={id:task.id,revision,action:'submit',submissionId:original.id,note:'修订版',
+    links:['https://example.org/new'],keepFileIds:[original.files[0].id],files:[{name:'新版.txt',data:'Yw=='}]};
+  const actions=async user=>(await centerData(user)).tasks.find(row=>row.id===task.id).actions;
+  assert.ok((await actions(users.assistant)).includes('submit'));
+  assert.ok(!(await actions(users.manager)).includes('submit'));
+  assert.equal((await actTask(users.manager,correction)).statusCode,403);
+  assert.equal((await actTask(users.assistant,{...correction,submissionId:'old'})).statusCode,409);
+  assert.equal((await actTask(users.assistant,{...correction,keepFileIds:['unrelated']})).statusCode,400);
+  const saved=await actTask(users.assistant,correction);
+  assert.ok(saved.ok,saved.error);
+  task=saved.task;
+  const latest=task.events.at(-1);
+  assert.deepEqual(task.events.at(-2),original);
+  assert.equal(latest.revises,original.id);
+  assert.equal(latest.note,'修订版');
+  assert.deepEqual(latest.changes.links,correction.links);
+  assert.deepEqual(latest.files.map(file=>file.name).sort(),['保留.txt','新版.txt'].sort());
+  assert.equal(task.first_submitted_at,first);
+  assert.equal(task.status,'待检查');
+  assert.equal((await actTask(users.manager,{id:task.id,revision,action:'approve'})).statusCode,409);
+  assert.equal((await actTask(users.assistant,correction)).statusCode,409);
+  task=await act(users.manager,task,'return');
+  assert.equal(task.progress,45);
+  task=await act(users.assistant,task,'submit');
+  task=await act(users.manager,task,'approve');
+  assert.equal((await actTask(users.assistant,{...correction,revision:task.revision})).statusCode,403);
+  assert.ok(!(await actions(users.assistant)).includes('submit'));
+});
 test('task publishing needs no category and submission accepts optional attachments even with past rules',async()=>{
   const previous=await settings();
   await writeRecord('settings','settings',{...previous,requiredAttachmentCategories:['商品优化']},previous.revision);

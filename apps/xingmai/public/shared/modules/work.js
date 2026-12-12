@@ -3422,7 +3422,7 @@
   workScripts.set(src, pending);
   return pending;
  }
- const centerScriptVersion = 'work-assistant-performance-one-page';
+ const centerScriptVersion = 'work-task-submission-corrections';
  const planAssetsVersion = 'work-plan-incomplete-rollover';
  function loadPlanner() {
   const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;

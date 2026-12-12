@@ -69,6 +69,7 @@ function actionOptions(ctx,t) {
     if(['待执行','已退回'].includes(t.status))actions.push('start');
     actions.push('progress','submit');
   }
+  if(isTaskAssignee(t,ctx.me.id)&&t.status==='待检查')actions.push('submit');
   if(t.reviewer===ctx.me.id&&t.status==='待检查')actions.push('approve','return');
   if(canEditTask(ctx,t)&&!terminal(t))actions.push('edit','cancel');
   if((ctx.director||ctx.manager&&managedRecord(ctx,t)||isTaskAssignee(t,ctx.me.id))&&!terminal(t)&&t.status!=='待检查'&&ctx.active.some(p=>canAssign(ctx,p)))actions.push('split');

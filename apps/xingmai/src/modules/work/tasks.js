@@ -478,7 +478,7 @@ export async function actTask(user, input) {
     const note=clip(input?.note,2000); const now=shanghaiStamp();
     const terminal=['已完成','已取消'].includes(task.status); const editor=canEditTask(ctx,task);
     const actor=isTaskAssignee(task,me.id); const reviewer=task.reviewer===me.id;
-    const changed={}; let stored=[], replyTo;
+    const changed={}; let stored=[], retainedFiles=[], previousSubmission, replyTo;
     const requireNote=()=>{if(!note) fault('请填写说明或原因');};
     if(action==='start') {
       if(!actor || !['待执行','已退回'].includes(task.status)) return fail('当前状态不能开始执行',403);
@@ -493,7 +493,15 @@ export async function actTask(user, input) {
       }
       task.blocked=Boolean(input?.blocked); task.status='进行中';
     } else if(action==='submit') {
-      if(!actor || !['待执行','进行中','已退回'].includes(task.status)) return fail('无权提交此任务',403);
+      if(!actor || !['待执行','进行中','已退回','待检查'].includes(task.status)) return fail('无权提交此任务',403);
+      if(task.status==='待检查'){
+        previousSubmission=task.events.findLast(event=>event.action==='提交检查');
+        if(!previousSubmission || previousSubmission.id!==input.submissionId) return fail('请重新打开任务，修改最新提交的成果',409);
+        const files=previousSubmission.files||[];
+        const keep=input.keepFileIds??files.map(file=>file.id);
+        if(!Array.isArray(keep)||keep.some(id=>!files.some(file=>file.id===id)))return fail('请选择本次成果中的附件');
+        retainedFiles=files.filter(file=>keep.includes(file.id));
+      }else if(input.submissionId)return fail('任务状态已变更，请重新打开任务',409);
       requireNote();
       if([...tasks.values()].some(t=>t.parent_id===id&&!['已完成','已取消'].includes(t.status))) return fail('请先完成所有子任务的验收');
       const packed=takeFiles(input); if(!packed.ok)return packed;
@@ -501,7 +509,7 @@ export async function actTask(user, input) {
       const links=Array.isArray(input?.links)?input.links:[];
       if(links.some(link=>!/^https?:\/\//i.test(String(link)))) return fail('成果链接必须使用 http 或 https');
       changed.links=links.map(link=>String(link).slice(0,1000));
-      task.execution_progress=task.progress||0;
+      if(!previousSubmission)task.execution_progress=task.progress||0;
       task.status='待检查'; task.first_submitted_at ||= now; task.submitted_at=now; task.progress=100; task.blocked=false; task.returned=false;
     } else if(action==='approve' || action==='return') {
       if(!reviewer || task.status!=='待检查') return fail('只有指定验收人可以处理待验收任务',403);
@@ -568,8 +576,19 @@ export async function actTask(user, input) {
       changed.team_id={before:'',after:lead.teamId};task.team_id=lead.teamId;task.team_name=lead.teamName;task.supervisor_id=lead.id;
       task.scope_ids=[lead.id,...lead.scopeIds];task.manager_ids=[...lead.managerIds];task.team_leader_id=lead.id;task.department=lead.department;task.board=lead.board;
     } else return fail('不支持此操作');
-    const composerImages=action==='reply'?[]:await saveComposerImages(input.composerImages,action==='edit'?['description','criteria','note']:['note'],action==='edit'?task.composerImages||[]:[],me.id);
-    if(stored.length+composerImages.length>3||stored.reduce((n,f)=>n+f.bytes.length,0)+composerImages.reduce((n,f)=>n+f.size,0)>3*1024*1024)return fail('图片和附件合计最多 3 个、3 MB');
+    const previousImages=action==='edit'?task.composerImages:previousSubmission?.composerImages;
+    const composerImages=action==='reply'?[]:await saveComposerImages(input.composerImages,action==='edit'?['description','criteria','note']:['note'],previousImages||[],me.id);
+    const eventFiles=stored.map(f=>({id:f.id,name:f.name,mime:f.mime,size:f.bytes.length}));
+    for(const file of retainedFiles){
+      let size=file.size??fileBytes.get(file.id)?.length;
+      if(size==null&&dbMode()==='mysql'){
+        const [rows]=await query('SELECT OCTET_LENGTH(bytes) AS size FROM work_report_task_file WHERE id = ?',[file.id]);
+        size=rows[0]?.size;
+      }
+      if(size==null)return fail('原附件无法读取，请移除后重新上传');
+      eventFiles.push({...file,size});
+    }
+    if(eventFiles.length+composerImages.length>3||eventFiles.reduce((n,f)=>n+f.size,0)+composerImages.reduce((n,f)=>n+f.size,0)>3*1024*1024)return fail('图片和附件合计最多 3 个、3 MB');
     if(action==='edit'&&input.composerImages!==undefined) {
       for(const key of ['description','criteria']) {changed[key] ||= {before:task[key]||'',after:task[key]||''};changed[key].beforeDoc ||= copy(original[key+'_doc']||null);task[key+'_doc']=[{type:'text',text:task[key]||''}];}
       changed.composerImages={before:copy(task.composerImages||[]),after:composerImages.filter(i=>i.field!=='note')};
@@ -578,7 +597,7 @@ export async function actTask(user, input) {
     const labels={start:'开始执行',progress:'更新进度',submit:'提交检查',approve:'检查通过',return:'退回修改',edit:'修改任务',reply:'回复进度',cancel:'取消任务',review:me.role+'复核',confirmTeam:'确认历史归属'};
     task.revision++;
     if(action!=='reply')task.updated_at=now;
-    task.events.push({id:randomUUID(),action:labels[action],actor:me.id,actor_name:me.name,at:now,note,composerImages,changes:changed,files:stored.map(f=>({id:f.id,name:f.name,mime:f.mime})),...(replyTo?{replyTo:replyTo.id}:{})});
+    task.events.push({id:randomUUID(),action:labels[action],actor:me.id,actor_name:me.name,at:now,note,composerImages,changes:changed,files:eventFiles,...(previousSubmission?{revises:previousSubmission.id}:{}),...(replyTo?{replyTo:replyTo.id}:{})});
     const notices = taskNoticePlan(action, task, original, task.events.at(-1), ctx);
     await saveTaskBatch([task],stored,revision,notices);
     await dispatchNotices(notices,ctx);

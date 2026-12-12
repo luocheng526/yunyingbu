@@ -131,7 +131,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-assistant-performance-one-page',mount(root,loadPlanner){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-submission-corrections',mount(root,loadPlanner){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let plans,planRequest,planSeed,planError=false,planDestination;
     let planPeriod='week';
@@ -1883,7 +1883,7 @@
           `<div class="wc-small">${esc(labels[key]||key)}：${esc(displayChange(key,value?.before))} → ${esc(displayChange(key,value?.after))}</div>`).join('');
         const quoted=byId.get(event.replyTo);
         const replyContext=quoted?`<div class="wc-task-reply-context"><span class="wc-small">回复 ${esc(quoted.actor_name||name(quoted.actor))} · ${esc(quoted.action)}</span>${quoted.note?`<span class="wc-task-reply-quote">${esc(quoted.note)}</span>`:''}</div>`:'';
-        return `<div class="wc-event" data-task-event="${esc(event.id||'')}" tabindex="-1"><div class="wc-small">${esc(when(event.at))} · ${esc(actor)}</div><b>${esc(event.action)}</b>${replyContext}${taskEventContent(task,event)}${changes}${replyForm(task,event)}</div>`;
+        return `<div class="wc-event" data-task-event="${esc(event.id||'')}" tabindex="-1"><div class="wc-small">${esc(when(event.at))} · ${esc(actor)}</div><b>${event.revises?'修改成果':esc(event.action)}</b>${replyContext}${taskEventContent(task,event)}${changes}${replyForm(task,event)}</div>`;
       });
       const heading=task.batch_id?`个人操作历史 · ${task.assigneeName}`:'操作历史';
       return card(heading,`${taskHistoryProgress(task)}<div class="wc-timeline">${events.join('')}</div>`);
@@ -1908,7 +1908,7 @@
       children.forEach(child=>taskCache.set(child.id,child));
       const bodyImages=new Set([...(task.description_doc||[]),...(task.criteria_doc||[])].filter(node=>node.type==='image').map(node=>node.fileId));
       const attachments=taskFiles((task.files||[]).filter(file=>!bodyImages.has(file.id)));
-      const labels={start:'开始执行',progress:'更新进度',submit:'提交成果',approve:'验收通过',return:'退回修改',edit:'修改 / 延期',cancel:'取消任务',review:'管理复核',split:'拆分子任务',confirmTeam:'确认历史团队'};
+      const labels={start:'开始执行',progress:'更新进度',submit:task.status==='待检查'?'修改成果':'提交成果',approve:'验收通过',return:'退回修改',edit:'修改 / 延期',cancel:'取消任务',review:'管理复核',split:'拆分子任务',confirmTeam:'确认历史团队'};
       const actionButton=action=>btn(labels[action],'taskAction',['submit','approve','start'].includes(action)?'primary':action==='cancel'?'danger':'',`data-id="${esc(id)}" data-kind="${action}"`);
       const isBatchReview=action=>task.batch_id&&['approve','return'].includes(action);
       const reviewActions=task.actions.filter(isBatchReview).map(actionButton).join('');
@@ -1941,7 +1941,8 @@
       if(!t)return;
       if(kind==='split'){publish(t);return;}
       if(kind==='start'){mutate('tasks/action',{id,action:kind,revision:t.revision});return;}
-      const title=({progress:'更新进度',submit:'提交成果',approve:'验收通过',return:'退回修改',edit:'修改任务 / 申请延期',cancel:'取消任务',review:'管理复核',confirmTeam:'确认历史任务团队'})[kind];
+      const previous=kind==='submit'&&t.status==='待检查'?currentTaskEvents(t).findLast(event=>event.action==='提交检查'):null;
+      const title=({progress:'更新进度',submit:previous?'修改成果':'提交成果',approve:'验收通过',return:'退回修改',edit:'修改任务 / 申请延期',cancel:'取消任务',review:'管理复核',confirmTeam:'确认历史任务团队'})[kind];
       let body='';
       if(kind==='progress'){
         body=select('执行情况','blocked',[{id:'false',name:'正常执行'},{id:'true',name:'遇到阻碍'}],String(Boolean(t.blocked)),null)+
@@ -1955,11 +1956,19 @@
       }
       if(kind==='confirmTeam')body=select('任务当时所属主管','supervisor_id',data.options.people.filter(p=>p.role==='主管'));
       const noteLabel={progress:'执行说明 *',submit:'执行内容与成果说明 *',return:'退回原因 *',edit:'修改原因 *'}[kind]||'说明 / 验收意见';
-      body+=field(noteLabel,'note','textarea','',true,kind==='approve'?'':'required');
-      if(kind==='submit')body+=field('成果链接（每行一个 https / http 链接）','links','textarea','',true)+fileInput();
-      modal(title,`<form data-form="taskAction" data-id="${esc(id)}" data-kind="${kind}" data-revision="${t.revision}" class="wc-form">${body}${formEnd(title)}</form>`);
+      body+=field(noteLabel,'note','textarea',previous?.note||'',true,kind==='approve'?'':'required');
+      if(kind==='submit'){
+        body+=field('成果链接（每行一个 https / http 链接）','links','textarea',(previous?.changes?.links||[]).join('\n'),true);
+        if(previous?.files?.length)body+=`<fieldset class="wc-field full"><legend>保留的附件</legend>${previous.files.map(file=>`<label><input type="checkbox" name="keepFileIds" value="${esc(file.id)}" checked> ${esc(file.name)}</label>`).join('')}</fieldset>`;
+        body+=fileInput();
+      }
+      modal(title,`<form data-form="taskAction" data-id="${esc(id)}" data-kind="${kind}" data-revision="${t.revision}" class="wc-form">${body}${formEnd(previous?'保存修改':title)}</form>`);
       const form=dialog.querySelector('form');
       if(kind==='submit')setupFiles(form);
+      if(previous){
+        form.dataset.submissionId=previous.id;
+        hydrateImages(form,{id:t.id,composerImages:previous.composerImages},true);
+      }
       if(kind==='edit'){bindTaskPeople(form,t);hydrateImages(form,t,true);}
     }
 
@@ -2572,6 +2581,10 @@
         body={id:form.dataset.id,action:'reply',revision:Number(form.dataset.revision),note:values.note,replyTo:form.dataset.replyTo};
       }
       if(kind==='taskAction'&&form.dataset.kind==='edit')body.assignees=form._taskAssignees();if(kind==='work'){path='center/work';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(kind==='issue'){path='center/issue';body={...values,taskId:form.dataset.task,escalated:values.escalated==='true'};}if(kind==='resolveIssue'){path='center/issue';body={...values,id:form.dataset.id,revision:Number(form.dataset.revision)};}if(['policy','reportTemplates','reminders'].includes(kind)){path='center/settings';method='PUT';body={revision:data.settings.revision||0};if(kind==='reminders')Object.assign(body,{taskReminders:values.taskReminders==='true',dailyReminders:values.dailyReminders==='true',dueSoonMinutes:Number(values.dueSoonMinutes),repeatReminderAt:values.repeatReminderAt,reason:'调整自动钉钉提醒'});if(kind==='policy')Object.assign(body,{deadline:values.deadline,reviewHours:Number(values.reviewHours),staleHours:Number(values.staleHours),allowLate:values.allowLate==='true',reportRoles:fd.getAll('reportRoles'),weekdays:fd.getAll('weekdays').map(Number),restDays:values.restDays.split(/[,，\s]+/).filter(Boolean)});if(kind==='reportTemplates'){body.revision=Number(form.dataset.templateRevision);body.sourceScope=form.dataset.templateSource;body.diaryTeamId=form.dataset.diaryTeamId;body.reportFields=Object.fromEntries(Object.entries(values).map(([k,v])=>[k.replace('fields_',''),v.split('\n').map(s=>s.trim()).filter(Boolean)]));}}
+      if(kind==='taskAction'&&form.dataset.submissionId){
+        body.submissionId=form.dataset.submissionId;
+        body.keepFileIds=fd.getAll('keepFileIds');
+      }
       if(form._wtComposerPayload&&kind!=='publish'&&kind!=='taskReply')body.composerImages=form._wtComposerPayload();
       if(form._files){const rich=kind==='publish'&&form._wtRichPayload?form._wtRichPayload():null;if(rich)Object.assign(body,rich.fields);const files=await Promise.all((rich?rich.files:form._files()).map(f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({name:f.name,mime:f.type||'application/octet-stream',data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(new Error('附件读取失败'));reader.readAsDataURL(f);})));body.files=files;}
       const result=await api(path,body,method);
