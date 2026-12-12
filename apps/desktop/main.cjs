@@ -264,13 +264,14 @@ function openUpdates() {
     },
   });
   updateWindow = panel;
+  reminders?.clearRelease();
   panel.webContents.setWindowOpenHandler(() => ({action:'deny'}));
   panel.webContents.on('will-navigate', event => event.preventDefault());
   panel.once('ready-to-show', () => panel.show());
   panel.once('closed', () => {
     updateWindow = null;
     const notice = updateNotice(updater.snapshot());
-    if (!quitting && !confirmingUpdate && notice?.today) {
+    if (!quitting && !confirmingUpdate && notice) {
       try { reminders?.defer(notice, Date.now() + 30 * 60000); }
       catch (error) { console.error('无法保留更新提醒', error.message); }
     }
@@ -314,9 +315,9 @@ function setupUpdates() {
     installer:installedWindows, mac, baseFile,
     cacheDir, fetch:fetchUpdate, fetchFallback:fallback,
     onState:state=>{
-      const notice = updateNotice(state);
-      if (notice) reminders?.offer(notice);
-      else if (state.status === 'current') reminders?.clearRelease();
+      const notice = updateWindow ? null : updateNotice(state);
+      if (notice && !quitting) reminders?.offer(notice);
+      else reminders?.clearRelease();
       const contents=mainWindow?.webContents;
       if(contents && !contents.isDestroyed() && allowedUrl(contents.getURL(),origin)) contents.send('xm:update-state',state);
       if (updateWindow && !updateWindow.isDestroyed()) updateWindow.webContents.send('xm:update-state',state);
@@ -328,10 +329,6 @@ function setupUpdates() {
       try { fs.renameSync(updater.cachedPath(result), baseFile); }
       catch (error) { console.error('无法保留 Mac 更新包', error.message); }
     }
-    if(result.status==='installed' && result.version===app.getVersion()) reminders?.offer({
-      key:'update:installed:'+result.version, category:'软件更新', title:'已更新到 '+result.version,
-      text:'可以继续使用甄选未来。', button:'查看版本', update:true,
-    });
     fs.rmSync(path.join(cacheDir,'last-result.json'), { force: true });
   } catch {}
   if (updater.snapshot().supported) {

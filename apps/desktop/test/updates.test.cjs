@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
-const {validateManifest,newerVersion,allowedDownloadRedirect,FEED_URL} = require('../update-policy.cjs');
+const {validateManifest,newerVersion,allowedDownloadRedirect,hasMissedReleaseThreshold,FEED_URL} = require('../update-policy.cjs');
 const {UpdateService} = require('../update-service.cjs');
 const {makeReplacementConfig} = require('../portable-update.cjs');
 const bytes=Buffer.concat([Buffer.from('MZ'),Buffer.alloc(2048,7)]);
@@ -31,6 +31,27 @@ test('release ordering handles multi-digit versions and rejects prereleases or m
   bad.platforms['win32-x64']=manifest().platforms['win32-x64'];bad.platforms['win32-x64'].sha256='bad';assert.throws(()=>validateManifest(bad));
   assert.equal(allowedDownloadRedirect('https://release-assets.githubusercontent.com/a?token=public-download'),true);
   for(const url of ['http://github.com/luocheng526/yunyingbu/releases/download/a','https://github.com/another/repo/releases/download/a','file:///C:/update.exe','https://release-assets.githubusercontent.com.evil.example/a','https://user:pass@objects.githubusercontent.com/a']) assert.equal(allowedDownloadRedirect(url),false);
+});
+test('update reminders require ten actual releases and tolerate older manifests', () => {
+  const feed = manifest();
+  const windows = feed.platforms['win32-x64'];
+  const mac = { ...windows, url: 'https://github.com/luocheng526/yunyingbu/releases/download/desktop-mac-v0.2.3/ZhenxuanFuture-0.2.3-mac-universal.dmg', edSignature: 'a'.repeat(86) + '==' };
+  feed.platforms['darwin-universal'] = mac;
+  const history = ['0.2.3', '0.2.2', '0.2.1', '0.1.10', '0.1.8', '0.1.7', '0.1.6', '0.1.5', '0.1.4', '0.1.2'];
+  for (const options of [{}, { mac: true }]) {
+    feed.recentVersions = history;
+    const validated = validateManifest(feed, options);
+    assert.equal(hasMissedReleaseThreshold('0.1.1', validated), true);
+    assert.equal(hasMissedReleaseThreshold('0.1.2', validated), false);
+    assert.equal(hasMissedReleaseThreshold('0.2.3', validated), false);
+    for (const invalidHistory of [
+      undefined, history.slice(0, 9), [...history.slice(0, 9), history[8]],
+      [history[1], history[0], ...history.slice(2)], [...history.slice(0, 9), 'invalid'],
+    ]) {
+      feed.recentVersions = invalidHistory;
+      assert.equal(hasMissedReleaseThreshold('0.1.1', validateManifest(feed, options)), false);
+    }
+  }
 });
 test('checking is deduplicated and never downloads or installs without an explicit action',async t=>{
   let calls=0;

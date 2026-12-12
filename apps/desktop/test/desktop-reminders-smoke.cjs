@@ -37,7 +37,9 @@ require.cache[api].exports.UpdateService = class {
     };
   }
   check() {
-    if (publishedRelease && !updateState.update) update({status:'available',update:publishedRelease});
+    if (publishedRelease && publishedRelease.version !== updateState.update?.version) {
+      update({status:'available',update:publishedRelease,progress:0});
+    }
     return this.snapshot();
   }
   async download() { downloads++; return this.emit({status:'downloading'}); }
@@ -55,7 +57,7 @@ const replacement = require.resolve('../portable-update.cjs');
 require(replacement);
 require.cache[replacement].exports.startReplacement = async args => {
   assert.equal(path.basename(args.staged), 'verified.exe');
-  assert.equal(args.update.version, '0.2.11');
+  assert.equal(args.update.version, '0.2.20');
   replacementCount++;
   return {cancel() {}};
 };
@@ -64,7 +66,7 @@ const macUpdate = require.resolve('../mac-update.cjs');
 require(macUpdate);
 require.cache[macUpdate].exports.prepareMacUpdate = async args => {
   assert.equal(path.basename(args.file), 'verified.dmg');
-  assert.equal(args.update.version, '0.2.11');
+  assert.equal(args.update.version, '0.2.20');
   replacementCount++;
   app.quit();
 };
@@ -165,17 +167,37 @@ server.listen(0, '127.0.0.1', async () => {
     await waitFor(() => !main.isVisible(), 'workspace closes to background');
     await waitFor(() => releaseConnected, 'release stream connected');
     assert.equal(downloads, 0);
-    publishedRelease = {version:'0.2.11',notes:['版本说明']};
-    writeManifest(manifest + '.next', publishedRelease.version);
-    fs.renameSync(manifest + '.next', manifest);
+    function publish(version) {
+      const revision = Number(version.split('.').at(-1));
+      const recentVersions = Array.from({ length: 10 }, (_, index) => '0.2.' + (revision - index));
+      publishedRelease = { version, recentVersions, notes: ['版本说明'] };
+      writeManifest(manifest + '.next', version);
+      fs.renameSync(manifest + '.next', manifest);
+    }
+    const findUpdateWindow = () => BrowserWindow.getAllWindows().find(w =>
+      w.getTitle() === '甄选未来 · 版本更新' && w.isVisible());
+    const findReleaseReminder = () => BrowserWindow.getAllWindows().find(w =>
+      w.getTitle() === '甄选未来 · 更新提醒' && w.isVisible());
+    publish('0.2.19');
+    await waitFor(() => downloads === 1, 'nine releases behind downloads in the background');
+    update({ status:'ready', progress:100 });
+    assert.equal(findReleaseReminder(), undefined);
+    main.show();
+    await main.webContents.executeJavaScript("document.querySelector('#xd-update-entry').click()");
+    const manualPanel = await waitFor(findUpdateWindow, 'toolbar opens updates nine releases behind');
+    const manualReady = () => manualPanel.webContents.executeJavaScript(
+      "document.querySelector('#next-version').textContent === 'v0.2.19' && document.querySelector('#primary').textContent === '更新并重启'");
+    await waitFor(manualReady, 'manual update is ready to install');
+    manualPanel.close();
+    main.close();
+    publish('0.2.20');
     const publishedAt = Date.now();
-    await waitFor(() => downloads === 1, 'download triggered by server push');
-    const releasePopup = await waitFor(() => BrowserWindow.getAllWindows().find(w =>
-      w !== main && w !== popup && w.isVisible()), 'separate update alert');
+    await waitFor(() => downloads === 2, 'download triggered by tenth release');
+    const releasePopup = await waitFor(findReleaseReminder, 'separate update alert after ten releases');
     const releaseTitle = () => releasePopup.webContents.executeJavaScript("document.querySelector('h1').textContent");
     await waitFor(async () => await releaseTitle() === '发现新版', 'immediate publication alert');
     assert.ok(Date.now() - publishedAt < 5000, 'Release alert arrives before a polling interval');
-    assert.equal(downloads,1);
+    assert.equal(downloads,2);
     assert.equal(updateState.status,'downloading');
     const alertBounds = releasePopup.getBounds();
     assert.ok(alertBounds.y + alertBounds.height < popup.getBounds().y);
@@ -198,7 +220,7 @@ server.listen(0, '127.0.0.1', async () => {
     await waitFor(() => releasePopup.webContents.executeJavaScript("document.querySelector('.notice-brand img').naturalWidth > 0"), 'update popup shows the company logo');
     assert.equal(releasePopup.isAlwaysOnTop(), true);
     assert.equal(releasePopup.getBounds().height,116);
-    assert.equal(await releasePopup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.11');
+    assert.equal(await releasePopup.webContents.executeJavaScript("document.querySelector('#version').textContent"),'v0.2.20');
     await releasePopup.webContents.executeJavaScript("document.querySelector('[data-action=today]').click()");
     await waitFor(() => !releasePopup.isVisible(), 'today button hides the update alert');
     update({ status:'error', phase:'download', message:'连接中断' });
@@ -214,7 +236,7 @@ server.listen(0, '127.0.0.1', async () => {
       chrome:!document.querySelector('#window-bar').hidden,
     })`);
     await waitFor(async () => (await versionUI()).title === '新版已就绪', 'version window reads ready state');
-    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.11',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true,chrome:true});
+    assert.deepEqual(await versionUI(),{title:'新版已就绪',version:'v0.2.20',status:'安装包已校验',notes:'版本说明',button:'更新并重启',fits:true,chrome:true});
     const activityUI = () => versionWindow.webContents.executeJavaScript(`({
       visible: !document.querySelector('#update-sweep').hidden,
       reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,

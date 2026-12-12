@@ -146,23 +146,21 @@ async function main() {
 
     activeVersion = newVersion;
     for (const client of clients) client.write('event: release\ndata: ' + JSON.stringify({ version: newVersion }) + '\n\n');
-    const notice = await waitFor('right-corner notification shows 发现新版', async () => {
-      const target = await find('/reminder.html');
-      if (target && await evaluate(target, 'document.visibilityState === "visible" && document.querySelector("h1")?.textContent') === '发现新版') return target;
-    });
-    console.log('PASS: version push displayed the Windows-style 发现新版 notification');
     serveArchive = true;
     for (const send of hold.splice(0)) send();
-    await waitFor('background download verified and popup shows 新版已就绪', async () =>
-      await evaluate(notice, 'document.visibilityState === "visible" && document.querySelector("h1")?.textContent') === '新版已就绪');
+    const workspace = await waitFor('toolbar shows the verified update', async () => {
+      const target = await find('/home');
+      if (target && await evaluate(target, 'document.querySelector("#xd-update-entry")?.textContent') === '新版已就绪') return target;
+    });
+    assert.ok(!(await find('/reminder.html')), 'A single missed release must not open a reminder');
     assert.ok(archiveRequests > 0);
-    await evaluate(notice, 'document.querySelector("[data-action=open]").click()');
+    await evaluate(workspace, 'document.querySelector("#xd-update-entry").click()');
 
     const panel = await waitFor('version window shows 更新并重启', async () => {
       const target = await find('/update-window.html');
       if (target && await evaluate(target, 'document.visibilityState === "visible" && document.querySelector("#primary")?.textContent') === '更新并重启') return target;
     });
-    console.log('PASS: archive downloaded and popup opened the shared version window');
+    console.log('PASS: archive downloaded and the toolbar opened the shared version window');
     await evaluate(panel, 'setTimeout(() => document.querySelector("#primary").click(), 30)');
     await waitFor('Sparkle installed and relaunched the new version', () => booted.includes(newVersion), 125_000);
     const installedVersion = run('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleShortVersionString',
@@ -176,7 +174,7 @@ async function main() {
     const next = zip;
     const report = path.join(scratch, 'Sparkle-QA.txt');
     fs.writeFileSync(report, '0.3.1758 → 0.3.1759\n' +
-      'Verified: notification, download, one click, replacement and app relaunch.\n' +
+      'Verified: manual update, download, one click, replacement and app relaunch.\n' +
       'CI-only test key. No employee distribution.\n');
     makeDmg(oldApp, path.join(dist, 'ZhenxuanFuture-Sparkle-QA-mac-universal.dmg'), [next, report]);
   } catch (error) {

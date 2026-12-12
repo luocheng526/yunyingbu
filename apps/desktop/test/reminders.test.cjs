@@ -10,6 +10,10 @@ const origin = 'https://zx.xingmaierp.cc';
 const task = { id: 'event:one', title: '新任务', text: '准备日报', taskId: '42', url: origin + '/work?tab=taskMine&task=42' };
 const report = { id: 'reminder:one', title: '今天的日报还没提交', workDate: '2026-12-05' };
 const read = (data, status = 200) => Response.json(data, { status });
+function release(revision) {
+  const recentVersions = Array.from({ length: 10 }, (_, index) => '0.2.' + (revision - index));
+  return { version: recentVersions[0], recentVersions };
+}
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-reminders-'));
@@ -107,15 +111,15 @@ test('snoozing an update brings it back without dismissing or acknowledging a wo
   const state = fixture(t);
   const client = state.setup();
   await client.poll();
-  const discovery = updateNotice({ status: 'available', update: { version: '0.2.7' } });
+  const discovery = updateNotice({ status: 'available', currentVersion: '0.2.7', update: release(17) });
   client.offer(discovery);
   assert.equal(state.latest().id, task.id);
   assert.equal(state.latestUpdate().title, '发现新版');
-  const update = updateNotice({ status: 'ready', update: { version: '0.2.7', notes: ['新版说明'] } });
+  const update = updateNotice({ status: 'ready', currentVersion: '0.2.7', update: release(17) });
   client.offer(update);
   assert.equal(discovery.key, update.key);
   assert.equal(state.latestUpdate().title, '新版已就绪');
-  assert.equal(state.latestUpdate().version, '0.2.7');
+  assert.equal(state.latestUpdate().version, '0.2.17');
   client.act(update.key, 'later');
   assert.equal(state.latestUpdate(), null);
   assert.equal(state.latest().id, task.id);
@@ -130,18 +134,19 @@ test('today dismissal survives new releases, download failures and restarts unti
   const client = state.setup();
   const start = new Date(2026, 11, 5, 23, 40).getTime();
   state.advance(start - 100);
-  const update = updateNotice({ status: 'available', update: { version: '0.2.8' } });
+  const installed = { currentVersion: '0.2.8' };
+  const update = updateNotice({ status: 'available', ...installed, update: release(18) });
   client.offer(update);
   client.act(update.key, 'today');
   assert.equal(state.latestUpdate(), null);
-  const nextRelease = { version: '0.2.9' };
-  client.offer(updateNotice({ status: 'available', update: nextRelease }));
+  const nextRelease = release(19);
+  client.offer(updateNotice({ status: 'available', ...installed, update: nextRelease }));
   assert.equal(state.latestUpdate(), null);
-  client.offer(updateNotice({ status: 'error', phase: 'download', update: nextRelease }));
+  client.offer(updateNotice({ status: 'error', phase: 'download', ...installed, update: nextRelease }));
   assert.equal(state.latestUpdate(), null);
 
   const restarted = state.setup();
-  const ready = updateNotice({ status: 'ready', update: nextRelease });
+  const ready = updateNotice({ status: 'ready', ...installed, update: nextRelease });
   restarted.offer(ready);
   assert.equal(state.latestUpdate(), null);
   await restarted.poll();
@@ -152,6 +157,19 @@ test('today dismissal survives new releases, download failures and restarts unti
   state.advance(1);
   await restarted.poll();
   assert.equal(state.latestUpdate()?.key, ready.key);
+});
+
+test('acknowledging a version reminder persists until the installed version changes', t => {
+  const state = fixture(t);
+  const client = state.setup();
+  const notice = updateNotice({ status: 'ready', currentVersion: '0.2.100', update: release(110) });
+  client.offer(notice);
+  client.act(notice.key, 'open');
+  const restarted = state.setup();
+  restarted.offer(updateNotice({ status: 'ready', currentVersion: '0.2.100', update: release(111) }));
+  assert.equal(state.latestUpdate(), null);
+  restarted.offer(updateNotice({ status: 'ready', currentVersion: '0.2.101', update: release(111) }));
+  assert.equal(state.latestUpdate()?.version, '0.2.111');
 });
 
 test('keeps work navigation on the company work route and the window inside the Windows work area', () => {

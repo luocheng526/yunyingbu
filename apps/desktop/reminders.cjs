@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { hasMissedReleaseThreshold } = require('./update-policy.cjs');
 
 const BASE = '/api/work/center';
 const POLL_MS = 15000;
@@ -200,10 +201,8 @@ class Reminders {
   }
 
   clearRelease() {
-    for (const [key, item] of this.items) {
-      if (item.update && item.today) this.items.delete(key);
-    }
-    this.render();
+    const release = [...this.items.values()].find(item => item.update);
+    if (release && this.items.delete(release.key)) this.render();
   }
 
   defer(item, until) {
@@ -256,16 +255,12 @@ class Reminders {
 
 function updateNotice(state) {
   const version = state.update?.version;
-  if (version && ['available', 'downloading', 'ready'].includes(state.status)) {
-    return { key: 'update:ready:' + version, category: '软件更新',
-      title: state.status === 'ready' ? '新版已就绪' : '发现新版',
-      version, text: '', button: '查看版本', update: true, today: true };
-  }
-  if (state.status === 'error' && ['download', 'install'].includes(state.phase)) {
-    return { key: 'update:error:' + (version || state.currentVersion), category: '软件更新',
-      title: '更新未完成', text: state.message || '打开 App 更新重试。', button: '查看更新', update: true };
-  }
-  return null;
+  if (!version || !['available', 'downloading', 'ready', 'error'].includes(state.status) ||
+      !hasMissedReleaseThreshold(state.currentVersion, state.update)) return null;
+  const title = state.status === 'error' ? '更新未完成' : state.status === 'ready' ? '新版已就绪' : '发现新版';
+  // Acknowledging the reminder applies until the installed version changes.
+  return { key: 'update:behind:' + state.currentVersion, category: '软件更新',
+    title, version, text: '', button: '查看版本', update: true, today: true };
 }
 
 function reminderBounds(area, compact = false, bottomOffset = 0) {

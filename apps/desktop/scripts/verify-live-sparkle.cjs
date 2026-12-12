@@ -98,21 +98,23 @@ async function main() {
     await new Promise(resolve => probe.close(resolve));
     run('/usr/bin/open', ['-n', '-a', install, '--stdout', log, '--stderr', log, '--args', '--remote-debugging-port=' + debugPort]);
     const before = await waitFor('old app process', () => pids()[0], 20_000);
-    async function find(suffix, expression) {
+    async function find(matchesUrl, expression) {
       try {
         const response = await fetch('http://127.0.0.1:' + debugPort + '/json/list', { signal: AbortSignal.timeout(2500) });
         const targets = await response.json();
-        const target = targets.find(entry => entry.type === 'page' && entry.url.split('?')[0].endsWith(suffix));
+        const target = targets.find(entry => entry.type === 'page' && matchesUrl(entry.url));
         if (target && await evaluate(target, expression)) return target;
       } catch {}
     }
 
-    const notice = await waitFor('verified update alert from the official release', () =>
-      find('/reminder.html', 'document.visibilityState === "visible" && document.querySelector("h1")?.textContent === "新版已就绪"'), 160_000);
-    console.log('PASS: the actual company release feed and GitHub download displayed 新版已就绪 for ' + version);
-    await evaluate(notice, 'document.querySelector("[data-action=open]").click()');
+    const companyOrigin = new URL(FEED_URL).origin;
+    const workspace = await waitFor('toolbar shows verified update from the official release', () =>
+      find(url => url.startsWith(companyOrigin + '/'), 'document.querySelector("#xd-update-entry")?.textContent === "新版已就绪"'), 160_000);
+    console.log('PASS: the company release feed and GitHub download displayed 新版已就绪 in the toolbar for ' + version);
+    await evaluate(workspace, 'document.querySelector("#xd-update-entry").click()');
     const panel = await waitFor('update and restart button', () =>
-      find('/update-window.html', 'document.visibilityState === "visible" && document.querySelector("#primary")?.textContent === "更新并重启"'));
+      find(url => url.split('?')[0].endsWith('/update-window.html'),
+        'document.visibilityState === "visible" && document.querySelector("#primary")?.textContent === "更新并重启"'));
     await evaluate(panel, 'setTimeout(() => document.querySelector("#primary").click(), 30)');
     const after = await waitFor('same installed bundle replaced and relaunched', () => {
       if (installedVersion() !== version) return false;

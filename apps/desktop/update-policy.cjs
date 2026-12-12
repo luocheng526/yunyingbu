@@ -4,6 +4,7 @@ const DOWNLOAD_ROOT = 'https://github.com/luocheng526/yunyingbu/releases/downloa
 const MAX_DOWNLOAD = 350 * 1024 * 1024;
 const { edSignature } = require('./mac-update.cjs');
 const MAX_BLOCKMAP = 2 * 1024 * 1024;
+const UPDATE_REMINDER_THRESHOLD = 10;
 
 function versionParts(value) {
   if (typeof value !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)) throw new Error('更新版本号无效');
@@ -15,6 +16,18 @@ function newerVersion(next, current) {
   const a = versionParts(next), b = versionParts(current);
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return false;
+}
+function recentPublishedVersions(versions, latest) {
+  if (!Array.isArray(versions) || versions.length > UPDATE_REMINDER_THRESHOLD || versions[0] !== latest) return [];
+  try {
+    return versions.every((version, index) => index === 0 || newerVersion(versions[index - 1], version)) ? versions : [];
+  } catch {
+    return [];
+  }
+}
+function hasMissedReleaseThreshold(current, update) {
+  const versions = recentPublishedVersions(update.recentVersions, update.version);
+  return versions.length === UPDATE_REMINDER_THRESHOLD && newerVersion(versions.at(-1), current);
 }
 function releaseAssetUrl(version, installer, mac = false) {
   versionParts(version);
@@ -35,6 +48,8 @@ function validateManifest(manifest, { installer = false, mac = false } = {}) {
   if (!Number.isSafeInteger(artifact.size) || artifact.size < 1024 || artifact.size > MAX_DOWNLOAD) throw new Error('更新包大小无效');
   if (!Array.isArray(manifest.notes) || manifest.notes.length > 20 || manifest.notes.some(n => typeof n !== 'string' || n.length > 500)) throw new Error('更新说明格式无效');
   const result = { version: manifest.version, notes: manifest.notes, publishedAt: String(manifest.publishedAt || '').slice(0,40), url:artifact.url, sha256:artifact.sha256, size:artifact.size };
+  const recentVersions = recentPublishedVersions(manifest.recentVersions, manifest.version);
+  if (recentVersions.length) result.recentVersions = recentVersions;
   if (mac) {
     if (!edSignature.test(artifact.edSignature || '')) throw new Error('Mac 更新包签名信息无效');
     result.edSignature = artifact.edSignature;
@@ -54,4 +69,4 @@ function allowedDownloadRedirect(value) {
        (u.hostname === 'github.com' && u.pathname.startsWith('/luocheng526/yunyingbu/releases/download/')));
   } catch { return false; }
 }
-module.exports = { FEED_URL, MAC_CHANNEL_URL, MAX_DOWNLOAD, MAX_BLOCKMAP, newerVersion, releaseAssetUrl, macManifestUrl, validateManifest, allowedDownloadRedirect };
+module.exports = { FEED_URL, MAC_CHANNEL_URL, MAX_DOWNLOAD, MAX_BLOCKMAP, newerVersion, hasMissedReleaseThreshold, releaseAssetUrl, macManifestUrl, validateManifest, allowedDownloadRedirect };
