@@ -207,6 +207,7 @@ class Reminders {
 
   defer(item, until) {
     const key = this.dispositionKey(item);
+    if (this.dispositions[key]?.dismissed) return;
     this.record(key, { until: Math.max(until, this.dispositions[key]?.until || 0) });
     this.offer(item);
   }

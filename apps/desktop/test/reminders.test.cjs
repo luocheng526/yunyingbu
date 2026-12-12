@@ -165,6 +165,8 @@ test('acknowledging a version reminder persists until the installed version chan
   const notice = updateNotice({ status: 'ready', currentVersion: '0.2.100', update: release(110) });
   client.offer(notice);
   client.act(notice.key, 'open');
+  client.defer(notice, 30 * 60000);
+  state.advance(30 * 60000);
   const restarted = state.setup();
   restarted.offer(updateNotice({ status: 'ready', currentVersion: '0.2.100', update: release(111) }));
   assert.equal(state.latestUpdate(), null);
