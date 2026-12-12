@@ -158,6 +158,9 @@
     "/data/goods": "data",
     "/data/paid": "data",
     "/shen": "shen",
+    "/shen/new-products": "operations-center",
+    "/shen/new-stores": "operations-center",
+    "/shen/top100-products": "operations-center",
     "/shen/product": "shen",
     "/shen/selection": "shen",
     "/shen/growth": "shen",
@@ -168,6 +171,9 @@
     "/shen/tasks": "shen",
     "/shen/jingcang": "shen",
     "/han": "han",
+    "/han/new-products": "operations-center",
+    "/han/new-stores": "operations-center",
+    "/han/top100-products": "operations-center",
     "/han/selection": "han",
     "/han/goods": "han",
     "/han/paid": "han",
@@ -199,19 +205,14 @@
     { href: "/data/goods", label: "商品总览" }
   ];
   const SHEN_CHILDREN = [
-    { href: "/shen/jingcang", label: "京仓管理" },
-    { href: "/shen/product", label: "产品中心" },
-    { href: "/shen/paid", label: "付费中心" },
-    { href: "/shen/recharge-rules", label: "充值规则" },
-    { href: "/shen/training", label: "培训系统" },
-    { href: "/shen/tasks", label: "任务管理" }
+    { href: "/shen/new-products", label: "新品管理" },
+    { href: "/shen/new-stores", label: "新店管理" },
+    { href: "/shen/top100-products", label: "TOP150商品" }
   ];
   const HAN_CHILDREN = [
-    { href: "/han/selection", label: "选品数据" },
-    { href: "/han/goods", label: "商品数据" },
-    { href: "/han/paid", label: "实时付费" },
-    { href: "/han/recharge-rules", label: "充值规则", attrs: { "data-han-center": "rules" } },
-    { href: "/han/training", label: "培训系统" }
+    { href: "/han/new-products", label: "新品管理" },
+    { href: "/han/new-stores", label: "新店管理" },
+    { href: "/han/top100-products", label: "TOP150商品" }
   ];
   const STAFF_NAV = { "/releases": 1, "/people": 1, "/hr": 1 };
   const STAFF_NAV_NAMES = { "罗成": 1, "韩梦凯": 1, "沈子晗": 1, luocheng: 1 };
@@ -1265,8 +1266,8 @@
     "/bound": "/bound/overview",
     "/data": "/data/overview",
     "/data/paid": "/home",
-    "/shen": "/shen/product",
-    "/han": "/han/selection"
+    "/shen": "/shen/new-products",
+    "/han": "/han/new-products"
   };
   const unmounts = {};
   let openTabs = [];
@@ -3753,10 +3754,10 @@
       return "/hr";
     }
     if (orgFlags.shen && !orgFlags.han) {
-      return "/shen/product";
+      return "/shen/new-products";
     }
     if (orgFlags.han && !orgFlags.shen) {
-      return "/han/selection";
+      return "/han/new-products";
     }
     return "/home";
   }

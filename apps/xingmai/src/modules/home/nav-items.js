@@ -12,20 +12,15 @@ export const DATA_CHILDREN = [
 ];
 
 export const SHEN_CHILDREN = [
-  { href: "/shen/jingcang", label: "京仓管理" },
-  { href: "/shen/product", label: "产品中心" },
-  { href: "/shen/paid", label: "付费中心" },
-  { href: "/shen/recharge-rules", label: "充值规则" },
-  { href: "/shen/training", label: "培训系统" },
-  { href: "/shen/tasks", label: "任务管理" }
+  { href: "/shen/new-products", label: "新品管理" },
+  { href: "/shen/new-stores", label: "新店管理" },
+  { href: "/shen/top100-products", label: "TOP150商品" }
 ];
 
 export const HAN_CHILDREN = [
-  { href: "/han/selection", label: "选品数据" },
-  { href: "/han/goods", label: "商品数据" },
-  { href: "/han/paid", label: "实时付费" },
-  { href: "/han/recharge-rules", label: "充值规则", attrs: { "data-han-center": "rules" } },
-  { href: "/han/training", label: "培训系统" }
+  { href: "/han/new-products", label: "新品管理" },
+  { href: "/han/new-stores", label: "新店管理" },
+  { href: "/han/top100-products", label: "TOP150商品" }
 ];
 
 const STAFF_NAV_HREFS = new Set(["/releases", "/people", "/hr"]);
