@@ -3418,7 +3418,7 @@
   workScripts.set(src, pending);
   return pending;
  }
- const centerScriptVersion = 'work-plan-incomplete-rollover';
+ const centerScriptVersion = 'work-task-team-column';
  const planAssetsVersion = 'work-plan-incomplete-rollover';
  function loadPlanner() {
   const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;

@@ -131,7 +131,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-plan-incomplete-rollover',mount(root,loadPlanner){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-team-column',mount(root,loadPlanner){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let plans,planRequest,planSeed,planError=false,planDestination;
     let planPeriod='week';
@@ -982,12 +982,12 @@
       return `<button type="button" class="wc-task-open ${className}" data-action="task" data-id="${esc(id)}" title="查看任务详情"><span>${esc(label)}</span></button>`;
     }
     function taskTable(rows,presentation){
-      return table(['负责人 / 团队','优先级','任务','任务说明','发布时间','截止时间','进度','状态','实际发布人','操作'],rows.map(t=>{
+      return table(['负责人','优先级','任务','任务说明','发布时间','截止时间','进度','状态','实际发布人','归属团队','操作'],rows.map(t=>{
         const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
         const names=owners(t).map(person=>person.name).filter(Boolean);
         const assignees=names.map((name,index)=>`<span>${esc(name)}${index<names.length-1?'、':''}</span>`).join('<wbr>');
         return [
-          `<div class="wc-task-assignees" title="${esc(names.join('、'))}">${assignees||'—'}</div><div class="wc-small">${esc(t.team_name||'团队待确认')}</div>`,
+          `<div class="wc-task-assignees" title="${esc(names.join('、'))}">${assignees||'—'}</div>`,
           taskPriorityBadge(t.priority),
           `${taskListButton(t.title,t.id,'wc-task-list-title')}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}`,
           taskListPreview(t),
@@ -996,6 +996,7 @@
           progress(t.progress||0,taskProgress(t)),
           `<div class="wc-badges">${t.batch?badge('个人 · '+t.state):status(t.state)}${t.overdue?badge('已逾期','red'):''}${t.returned?badge('已退回','orange'):''}${t.blocked?badge('有阻碍','red'):''}${t.delayed?badge('已延期','purple'):''}</div>${t.batch?`<div class="wc-small">批次 · ${esc(t.batch.state)} · 已交 ${t.batch.submitted}/${t.batch.total}</div>`:''}`,
           `<div>${esc(t.publisherName)}</div><div class="wc-small">${esc(t.source||'历史任务')}</div>`,
+          esc(taskTeamOption(t)[1]),
           taskListButton('查看详情',t.id,'wc-task-list-action')
         ];
       }),false,'wc-task-table',presentation);
@@ -1011,7 +1012,7 @@
     let taskShortcutOrder;
     let taskShortcutDrag = null;
     let suppressTaskShortcutClick = false;
-    const taskColumnSelections = { ownership: null, priority: null, status: null, publisher: null };
+    const taskColumnSelections = { assignee: null, priority: null, status: null, publisher: null, team: null };
     const taskPeriods = [['today', '今天'], ['week', '近7天'], ['yesterday', '昨天'], ['30days', '近30天'], ['month', '本月'], ['lastmonth', '上月'], ['custom', '自定义日期']];
 
     function taskPeriodRange(period) {
@@ -1100,43 +1101,43 @@
       return [task.publisher == null || task.publisher === '' ? `name:${label}` : `id:${task.publisher}`, label];
     }
 
-    function taskOwnershipOptions(task) {
-      const people = owners(task).filter(person => person.name).map(person => [
-        person.id ? `person:id:${person.id}` : `person:name:${person.name}`, person.name
+    function taskAssigneeOptions(task) {
+      return owners(task).filter(person => person.name).map(person => [
+        person.id ? `id:${person.id}` : `name:${person.name}`, person.name
       ]);
-      const team = task.team_name || '团队待确认';
-      return [...people, [task.team_id ? `team:id:${task.team_id}` : `team:name:${team}`, team]];
+    }
+
+    function taskTeamOption(task) {
+      const label = task.team_name || '团队待确认';
+      return [task.team_id ? `id:${task.team_id}` : `name:${label}`, label];
     }
 
     function filteredTaskRows(filter = mode, ignoreSearch = false) {
-      const { ownership, priority, status, publisher } = taskColumnSelections;
+      const { assignee, priority, status, publisher, team } = taskColumnSelections;
       return tasksForMode(filter, ignoreSearch).filter(task =>
-        (!ownership || taskOwnershipOptions(task).some(([value]) => value === ownership.value)) &&
+        (!assignee || taskAssigneeOptions(task).some(([value]) => value === assignee.value)) &&
         (!priority || taskPriorityLabel(task.priority) === priority.value) &&
         (!status || taskStatusLabels(task).includes(status.value)) &&
-        (!publisher || taskPublisherOption(task)[0] === publisher.value)
+        (!publisher || taskPublisherOption(task)[0] === publisher.value) &&
+        (!team || taskTeamOption(task)[0] === team.value)
       );
     }
 
-    function taskColumnFilter(key, label, allLabel, options, groups) {
+    function taskColumnFilter(key, label, allLabel, options) {
       const selected = taskColumnSelections[key];
       if (selected) options.set(selected.value, selected.label);
       const value = selected?.value || '';
-      const entries = [...options];
-      const choices = groups ? Object.entries(groups).map(([prefix, group]) => {
-        const items = entries.filter(([id]) => id.startsWith(prefix + ':'));
-        return items.length ? `<optgroup label="${esc(group)}">${optionsMarkup(items, value)}</optgroup>` : '';
-      }).join('') : optionsMarkup(entries, value);
+      const choices = optionsMarkup([['', allLabel], ...options], value);
       return `<label class="wc-task-ui-column-filter${selected ? ' is-filtered' : ''}" title="${selected ? esc(label + ' · ' + selected.label) : '筛选' + label}">
         <span class="wc-task-ui-column-filter-caption"><span>${label}</span>${taskControlIcon('funnel')}</span>
         ${selected ? `<span class="wc-task-ui-column-filter-value">${esc(selected.label)}</span>` : ''}
-        <select aria-label="筛选${label}" data-task-column-filter="${key}">${optionsMarkup([['', allLabel]], value)}${choices}</select>
+        <select aria-label="筛选${label}" data-task-column-filter="${key}">${choices}</select>
       </label>`;
     }
 
     function taskFilterHeading(label) {
-      if (label === '负责人 / 团队') {
-        return taskColumnFilter('ownership', label, '全部负责人和团队', new Map(data.tasks.flatMap(taskOwnershipOptions)), { person: '负责人', team: '团队' });
+      if (label === '负责人') {
+        return taskColumnFilter('assignee', label, '全部负责人', new Map(data.tasks.flatMap(taskAssigneeOptions)));
       }
       if (label === '优先级') {
         return taskColumnFilter('priority', label, '全部优先级', new Map([...taskPriorityTones.keys()].map(priority => [priority, priority])));
@@ -1146,6 +1147,7 @@
         return taskColumnFilter('status', label, '全部状态', new Map(statuses.map(state => [state, state])));
       }
       if (label === '实际发布人') return taskColumnFilter('publisher', label, '全部发布人', new Map(data.tasks.map(taskPublisherOption)));
+      if (label === '归属团队') return taskColumnFilter('team', label, '全部团队', new Map(data.tasks.map(taskTeamOption)));
       return esc(label);
     }
 
