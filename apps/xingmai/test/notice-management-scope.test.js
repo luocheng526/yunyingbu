@@ -99,6 +99,52 @@ test("公告管理与团队可见范围", async t => {
     assert.equal((await api("manager-a", "/" + team.id, "DELETE")).status, 200);
     assert.equal((await api("manager-a", "/" + team.id)).status, 404);
   });
+  await t.test("发布时只向可见团队推送，新建普通公告和编辑均不推送", async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    async function subscribe(user, stopAt) {
+      const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/notices/events", {
+        headers: { "x-test-user": Buffer.from(user).toString("base64") }, signal: controller.signal
+      });
+      assert.equal(response.status, 200);
+      return async () => {
+        let text = "";
+        for await (const bytes of response.body) {
+          text += Buffer.from(bytes).toString();
+          const ids = [...text.matchAll(/^data: (.+)$/gm)].map(match => JSON.parse(match[1]));
+          if (ids.includes(stopAt())) return ids;
+        }
+        throw Error("事件流提前结束");
+      };
+    }
+    let last;
+    try {
+      const [inside, outside] = await Promise.all(["member-b", "manager-a"].map(user => subscribe(user, () => last)));
+      await api("manager-b", "", "POST", notice("仅登录弹窗"));
+      const sent = await api("manager-b", "", "POST", { title:"团队即时通知", publishPopup:true });
+      assert.equal(sent.data.item.publishPopup, true);
+      assert.equal(sent.data.item.popup, false);
+      await api("manager-b", "/" + sent.data.item.id, "PUT", {title:"更新正文"});
+      last = (await api("罗成", "", "POST", {title:"全员即时通知", publishPopup:true})).data.item.id;
+      assert.deepEqual(await inside(), [sent.data.item.id, last]);
+      assert.deepEqual(await outside(), [last]);
+    } finally {
+      clearTimeout(timeout);
+      controller.abort();
+    }
+  });
+  await t.test("首页海报按组织和展示日期过滤，旧版编辑保留合刊", async () => {
+    const presentation = {type:"people",people:[{kind:"welcome",name:"新人",department:"运营部",role:"运营助理",photo:""}]};
+    const published = await api("manager-b","","POST",{title:"本期人事",homePopup:true,presentation});
+    assert.equal(published.status,201);
+    const id = published.data.item.id;
+    assert.deepEqual((await api("member-b","/home-popup")).data.item.presentation,presentation);
+    assert.equal((await api("manager-a","/home-popup")).data.item,null);
+    assert.deepEqual((await api("member-b")).data.items.find(row=>row.id===id).presentation,{type:"people"});
+    assert.equal((await api("manager-b","/"+id,"PUT",{title:"修订",presentation:{type:"image",image:"invalid"}})).status,400);
+    assert.deepEqual((await api("manager-b","/"+id,"PUT",{title:"修订",alwaysShow:false,startOn:"2000-01-01",endOn:"2000-01-02"})).data.item.presentation,presentation);
+    assert.equal((await api("member-b","/home-popup")).data.item,null);
+  });
   await t.test("旧组织公告入口遵守团队范围", async () => {
     const path = "/api/people/org/notices";
     assert.equal((await api("member-a", path, "POST", notice("无权"))).status, 403);

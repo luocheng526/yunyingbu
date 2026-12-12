@@ -3,25 +3,42 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { navMarkup } from "../home/nav-items.js";
-import { currentUser, publicProfile } from "./auth.js";
+import { currentUser, publicProfile, resolveDesk } from "./auth.js";
 import { APP_ICON_PNG } from "./app-icon-png.js";
+import { PWA_ICONS } from "./app-pwa-icons.js";
 
 // xm-upgrade-mask 0.1.52  必须和 home/pages.js 成套发，禁止只换本文件。
-// xm-fast-shell 0.1.772-feedback
+// xm-fast-shell 0.1.787-acadleaf
 // login.html 不走 HTML 内存缓存；login.css 禁止 immutable。必须和 home/pages.js 成套发。
 
-export const SHELL_ASSET_VER = "0.1.772-feedback";
+export const SHELL_ASSET_VER = "0.1.1361-glass-app";
+// Navigation changes independently of the shell release. Revalidate it on each
+// page load, including in the persistent cache retained by desktop App updates.
+export const NAV_SCRIPT_URL = "/shared/nav.js";
 export const WEB_MANIFEST = {
-  name: "星脉甄选运营中心",
-  short_name: "星脉甄选",
-  start_url: "/home",
-  scope: "/",
-  display: "standalone",
-  background_color: "#f0f2f5",
-  theme_color: "#1677ff",
-  icons: [
-    { src: `/apple-touch-icon.png?v=${SHELL_ASSET_VER}`, sizes: "180x180", type: "image/png", purpose: "any" },
-    { src: `/shared/tab-icon.png?v=${SHELL_ASSET_VER}`, sizes: "32x32", type: "image/png", purpose: "any" }
+  "id": "/home",
+  "name": "星脉甄选运营中心",
+  "short_name": "星脉甄选",
+  "description": "甄选未来员工工作台，与网站共用账号、业务和数据。",
+  "lang": "zh-CN",
+  "start_url": "/home?app=glass",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#d8c8b5",
+  "theme_color": "#d8c8b5",
+  "icons": [
+    {
+      "src": "/shared/app/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/shared/app/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
   ]
 };
 const PHONE_HEAD =
@@ -33,6 +50,7 @@ const PHONE_HEAD =
   `    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=${SHELL_ASSET_VER}" />\n` +
   '    <link rel="manifest" href="/manifest.webmanifest" />\n';
 const APP_ICON_PATHS = new Set([
+  ...Object.keys(PWA_ICONS),
   "/apple-touch-icon.png",
   "/apple-touch-icon-precomposed.png",
   "/apple-touch-icon-180x180.png",
@@ -52,6 +70,9 @@ const TAB_ICON_ICO = Buffer.from(
 );
 export const APP_MODULES = {
   "/home": "home",
+  "/bound": "bound",
+  "/bound/overview": "bound",
+  "/bound/market": "bound",
   "/data": "data",
   "/data/overview": "data",
   "/data/shops": "data",
@@ -83,6 +104,7 @@ export const APP_MODULES = {
   "/academy/handbook": "academy",
   "/agents": "agents",
   "/work": "work",
+  "/meeting": "meeting",
   "/feedback": "feedback",
   "/releases": "releases",
   "/me": "me",
@@ -90,7 +112,10 @@ export const APP_MODULES = {
 };
 const SHELL_TITLES = {
   "/home": "首页",
-  "/data": "数据中心",
+  "/bound": "边界数据中心",
+  "/bound/overview": "经营数据",
+  "/bound/market": "边界市场分析",
+  "/data": "星脉数据中心",
   "/data/overview": "数据总揽",
   "/data/shops": "店铺数据",
   "/data/goods": "商品数据",
@@ -121,6 +146,7 @@ const SHELL_TITLES = {
   "/academy/handbook": "运营手册",
   "/agents": "甄选智能体",
   "/work": "工作汇报",
+  "/meeting": "月度大会",
   "/feedback": "需求与反馈",
   "/releases": "版本发布中心",
   "/me": "个人中心",
@@ -135,12 +161,48 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
+const WATERMARK_CELLS = 80;
+
+export function watermarkLabel(user) {
+  const name = String((user && (user.displayName || user.username)) || "").trim();
+  return name ? `甄选：${name}` : "";
+}
+
+export function injectWatermark(html, user) {
+  const text = String(html || "");
+  const label = watermarkLabel(user);
+  if (!label || isLoginHtml(text) || text.includes('class="xm-watermark"')) {
+    return text;
+  }
+  const safe = escapeHtml(label);
+  const cells = Array.from({ length: WATERMARK_CELLS }, () => `<span>${safe}</span>`).join("");
+  const block =
+    `<div class="xm-watermark" data-xm-watermark="${safe}" aria-hidden="true">` +
+    `<div class="xm-watermark-sheet">${cells}</div></div>\n`;
+  if (text.includes("</body>")) {
+    return text.replace("</body>", `${block}  </body>`);
+  }
+  return text + block;
+}
+
+function bootProfile(user) {
+  const profile = publicProfile(user);
+  if (!profile) {
+    return profile;
+  }
+  profile.prefs =
+    user.prefs && typeof user.prefs === "object"
+      ? user.prefs
+      : { theme: "light", siderCollapsed: false, tabs: { hrefs: [], active: "" } };
+  return profile;
+}
+
 export function injectBootUser(html, user) {
   const text = String(html || "");
   if (!user || !user.username || text.includes("__xmBootUser")) {
     return text;
   }
-  const tag = `    <script>window.__xmBootUser=${JSON.stringify(publicProfile(user))};</script>\n`;
+  const tag = `    <script>window.__xmBootUser=${JSON.stringify(bootProfile(user))};</script>\n`;
   if (text.includes("</head>")) {
     return text.replace("</head>", tag + "  </head>");
   }
@@ -157,7 +219,7 @@ export function renderAppShell(href, user) {
       : "";
   const boot =
     user && user.username
-      ? `    <script>window.__xmBootUser=${JSON.stringify(publicProfile(user))};</script>\n`
+      ? `    <script>window.__xmBootUser=${JSON.stringify(bootProfile(user))};</script>\n`
       : "";
   const userName = escapeHtml((user && (user.displayName || user.username)) || "用户");
   return withSharedShell(`<!DOCTYPE html>
@@ -169,8 +231,10 @@ export function renderAppShell(href, user) {
 ${PHONE_HEAD}
     <link rel="icon" type="image/png" sizes="32x32" href="${TAB_ICON}" />
     <link rel="shortcut icon" href="/favicon.ico?v=${SHELL_ASSET_VER}" />
-${css}    <link rel="preload" href="/shared/modules/${id}.js?v=${SHELL_ASSET_VER}" as="script" />
-${boot}    <script src="/shared/modules/${id}.js?v=${SHELL_ASSET_VER}" defer data-xm-mod="${key}"></script>
+${css}    <link rel="stylesheet" href="/shared/xm-ui.css?v=${SHELL_ASSET_VER}" />
+    <script src="/shared/xm-ui.js?v=${SHELL_ASSET_VER}"></script>
+    <link rel="preload" href="/shared/modules/${id}.js" as="script" />
+${boot}    <script src="/shared/modules/${id}.js" defer data-xm-mod="${key}"></script>
   </head>
   <body class="xm-app xm-app-shell">
     <div class="xm-shell">
@@ -215,6 +279,8 @@ const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..
 const SHELL_ASSET_FILES = {
   "/shared/nav.js": "shared/nav.js",
   "/shared/layout.css": "shared/layout.css",
+  "/shared/xm-ui.css": "shared/xm-ui.css",
+  "/shared/xm-ui.js": "shared/xm-ui.js",
   "/login.css": "login.css",
   "/releases.css": "releases.css"
 };
@@ -262,28 +328,16 @@ function attachGzip(req, res) {
     return send(gz);
   };
 }
-const HAN_API_CACHE_MS = 2500;
-const HAN_API_PATHS = new Set([
-  "/api/han/tasks",
-  "/api/han/brief",
-  "/api/data/overview",
-  "/api/shen/tasks",
-  "/api/shen/brief",
-  "/api/people",
-  "/api/auth/me",
-  "/api/releases",
-  "/api/releases/queue",
-  "/api/releases/lock",
-  "/api/releases/versions",
-  "/api/releases/readyz"
-]);
-const hanApiCache = new Map();
+// Authenticated API responses depend on the current account, permissions and
+// query. Never reuse a response by pathname before the route's access checks.
 
 function versionShellAssets(text) {
   return String(text || "")
     .replace(/\/shared\/layout\.css(?:\?[^"'>\s]*)?/g, `/shared/layout.css?v=${SHELL_ASSET_VER}`)
-    .replace(/\/shared\/nav\.js(?:\?[^"'>\s]*)?/g, `/shared/nav.js?v=${SHELL_ASSET_VER}`)
-    .replace(/\/shared\/modules\/([a-z]+)\.js(?:\?[^"'>\s]*)?/g, `/shared/modules/$1.js?v=${SHELL_ASSET_VER}`)
+    .replace(/\/shared\/nav\.js(?:\?[^"'>\s]*)?/g, NAV_SCRIPT_URL)
+    .replace(/\/shared\/xm-ui\.css(?:\?[^"'>\s]*)?/g, `/shared/xm-ui.css?v=${SHELL_ASSET_VER}`)
+    .replace(/\/shared\/xm-ui\.js(?:\?[^"'>\s]*)?/g, `/shared/xm-ui.js?v=${SHELL_ASSET_VER}`)
+    .replace(/\/shared\/modules\/([a-z][a-z0-9-]*)\.js(?:\?[^"'>\s]*)?/g, `/shared/modules/$1.js`)
     .replace(/\/releases\.css(?:\?[^"'>\s]*)?/g, `/releases.css?v=${SHELL_ASSET_VER}`);
 }
 
@@ -318,15 +372,18 @@ export function isPublicRequest(req) {
 }
 
 const THEME_BOOT =
+  '    <script>try{var u=window.__xmBootUser;var t=u&&u.prefs&&u.prefs.theme;if(t!=="dark"&&t!=="light"&&t!=="pink")t="light";document.documentElement.setAttribute("data-theme",t);document.documentElement.style.colorScheme=t==="dark"?"dark":"light";}catch(e){}</script>\n';
+const LOGIN_THEME_BOOT =
   '    <script>try{var t=localStorage.getItem("xm-theme");if(t==="dark"||t==="light"||t==="pink"){document.documentElement.setAttribute("data-theme",t);document.documentElement.style.colorScheme=t==="dark"?"dark":"light";}}catch(e){}</script>\n';
 
 export function withThemeBoot(html) {
   const text = String(html || "");
-  if (text.includes('localStorage.getItem("xm-theme")')) {
+  if (text.includes('localStorage.getItem("xm-theme")') || text.includes("u&&u.prefs&&u.prefs.theme")) {
     return text;
   }
+  const boot = isLoginHtml(text) ? LOGIN_THEME_BOOT : THEME_BOOT;
   if (text.includes("</head>")) {
-    return text.replace("</head>", THEME_BOOT + "  </head>");
+    return text.replace("</head>", boot + "  </head>");
   }
   return text;
 }
@@ -373,24 +430,41 @@ export function isLoginHtml(html) {
   );
 }
 
+export function isUiShowcaseHtml(html) {
+  return /xm-ui-showcase/.test(String(html || ""));
+}
+
 export function withSharedShell(html) {
   const text = String(html || "");
   if (isLoginHtml(text)) {
     return versionShellAssets(withThemeBoot(applyPhoneHead(applyTabIcon(text))));
   }
+  if (isUiShowcaseHtml(text)) {
+    return versionShellAssets(applyPhoneHead(applyTabIcon(text)));
+  }
   let out = applyPhoneHead(text);
   if (out.includes("</head>")) {
     const extras = [];
+    if (!out.includes("/shared/notice-templates.js")) {
+      extras.push('<link rel="stylesheet" href="/shared/notice-templates.css">','<script src="/shared/notice-templates.js" defer></script>',
+        '<script src="/shared/notice-template-editor.js" defer></script>','<script src="/shared/notice-live.js" defer></script>');
+    }
+    if (!out.includes("/shared/xm-ui.css")) {
+      extras.push(`    <link rel="stylesheet" href="/shared/xm-ui.css?v=${SHELL_ASSET_VER}" />`);
+    }
+    if (!out.includes("/shared/xm-ui.js")) {
+      extras.push(`    <script src="/shared/xm-ui.js?v=${SHELL_ASSET_VER}"></script>`);
+    }
     if (!out.includes("/shared/layout.css")) {
       extras.push(`    <link rel="stylesheet" href="/shared/layout.css?v=${SHELL_ASSET_VER}" />`);
     } else if (!out.includes('rel="preload" href="/shared/layout.css')) {
       extras.push(`    <link rel="preload" href="/shared/layout.css?v=${SHELL_ASSET_VER}" as="style" />`);
     }
     if (!out.includes("/shared/nav.js")) {
-      extras.push(`    <link rel="preload" href="/shared/nav.js?v=${SHELL_ASSET_VER}" as="script" />`);
-      extras.push(`    <script src="/shared/nav.js?v=${SHELL_ASSET_VER}" defer></script>`);
+      extras.push(`    <link rel="preload" href="${NAV_SCRIPT_URL}" as="script" />`);
+      extras.push(`    <script src="${NAV_SCRIPT_URL}" defer></script>`);
     } else if (!out.includes('rel="preload" href="/shared/nav.js')) {
-      extras.push(`    <link rel="preload" href="/shared/nav.js?v=${SHELL_ASSET_VER}" as="script" />`);
+      extras.push(`    <link rel="preload" href="${NAV_SCRIPT_URL}" as="script" />`);
     }
     if (!/rel=["']icon["']/.test(out)) {
       extras.push(`    ${tabIconTag()}`);
@@ -402,7 +476,7 @@ export function withSharedShell(html) {
     }
     out = out.replace(/<title>[^<]*<\/title>/, `<title>${TAB_TITLE}</title>`);
   } else if (!out.includes("/shared/nav.js") && out.includes("</body>")) {
-    out = out.replace("</body>", `    <script src="/shared/nav.js?v=${SHELL_ASSET_VER}"></script>\n  </body>`);
+    out = out.replace("</body>", `    <script src="${NAV_SCRIPT_URL}"></script>\n  </body>`);
   }
   return versionShellAssets(withThemeBoot(out));
 }
@@ -439,13 +513,14 @@ export function injectHtmlShell(req, res, next) {
       res.setHeader("Cache-Control", "private, no-store");
       let html = body;
       if (
-        !html.includes(`/shared/nav.js?v=${SHELL_ASSET_VER}`) &&
+        !html.includes(`src="${NAV_SCRIPT_URL}"`) &&
         !isLoginHtml(html)
       ) {
         html = withSharedShell(html);
       }
       if (req.user) {
         html = injectBootUser(html, req.user);
+        html = injectWatermark(html, req.user);
       }
       return send(html);
     }
@@ -483,8 +558,8 @@ function shellAssetRel(pathname) {
   if (SHELL_ASSET_FILES[pathname]) {
     return SHELL_ASSET_FILES[pathname];
   }
-  const match = String(pathname || "").match(/^\/shared\/modules\/([a-z]+)\.js$/);
-  if (match && Object.values(APP_MODULES).includes(match[1])) {
+  const match = String(pathname || "").match(/^\/shared\/modules\/([a-z][a-z0-9-]*)\.js$/);
+  if (match && fs.existsSync(path.join(publicDir, "shared/modules", match[1] + ".js"))) {
     return `shared/modules/${match[1]}.js`;
   }
   return "";
@@ -498,10 +573,13 @@ function serveShellAsset(req, res) {
   if (!rel) {
     return false;
   }
-  const versioned = Boolean(req.query && req.query.v);
+  // Business modules are published independently of the fixed shell version.
+  // Revalidate old ?v URLs as well as new unversioned module URLs.
+  const versioned = rel !== "shared/nav.js" && !rel.startsWith("shared/modules/") && Boolean(req.query && req.query.v);
+  const noStore = rel === "login.css" || rel === "shared/modules/me.js";
   res.setHeader(
     "Cache-Control",
-    rel === "login.css"
+    noStore
       ? "private, no-store"
       : versioned
         ? "public, max-age=86400, immutable"
@@ -556,7 +634,7 @@ function serveAppIcon(req, res) {
   const versioned = Boolean(req.query && req.query.v);
   res.setHeader("Cache-Control", versioned ? "public, max-age=86400, immutable" : "no-cache");
   res.type("png");
-  res.send(APP_ICON_PNG);
+  res.send(PWA_ICONS[dest] || APP_ICON_PNG);
   return true;
 }
 
@@ -598,48 +676,90 @@ async function attachDesk(user) {
     return;
   }
   try {
-    const { deskOf } = await import("../work/store.js");
-    user.desk = await deskOf(user);
+    await resolveDesk(user);
   } catch {
     user.desk = user.desk || "";
   }
-}
-
-function dropHanApiCache(req) {
-  const method = String(req.method || "GET").toUpperCase();
-  const dest = normalizedPath(req);
-  if (method === "GET" || method === "HEAD") {
-    return;
-  }
-  if (dest.startsWith("/api/")) {
-    hanApiCache.clear();
+  try {
+    const { loadPrefs } = await import("./prefs.js");
+    user.prefs = await loadPrefs(user.username);
+  } catch {
+    user.prefs = user.prefs || { theme: "light", siderCollapsed: false, tabs: { hrefs: [], active: "" } };
   }
 }
 
-function serveHanApiCache(req, res) {
-  if (!isReadMethod(req)) {
-    return false;
+const mobileAppAssets = new Set([
+  "index.html", "manifest.webmanifest", "sw.js",
+  "brand.png", "icon-192.png", "icon-512.png", "icon-maskable.png", "apple-touch-icon.png",
+  "preview.css", "layout-b.css", "mobile.css", "connected.css",
+  "install.mjs", "connected.mjs", "connected-api.mjs", "connected-view.mjs", "home-realtime.mjs"
+]);
+
+function serveMobileApp(req, res) {
+  if (!isReadMethod(req)) return false;
+  if (req.path === "/mobile" || req.path === "/mobile/") {
+    res.redirect(302, "/mobile/index.html");
+    return true;
   }
-  const dest = normalizedPath(req);
-  if (!HAN_API_PATHS.has(dest)) {
-    return false;
+  if (!req.path.startsWith("/mobile/")) return false;
+  const filename = req.path.slice("/mobile/".length);
+  if (!mobileAppAssets.has(filename)) return false;
+
+  if (filename.endsWith(".mjs")) res.type("application/javascript");
+  if (filename === "manifest.webmanifest") res.type("application/manifest+json");
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Cache-Control", filename === "index.html" ? "no-store" : "public, max-age=0, must-revalidate");
+  res.sendFile(filename, { root: path.join(publicDir, "mobile"), cacheControl: false });
+  return true;
+}
+
+const mobileEntryPaths = new Set(["/", "/index.html", "/home", "/home.html"]);
+const mobileDeepLinks = new Map([
+  ["/data", "/data/overview"],
+  ["/data/overview", "/data/overview"],
+  ["/data/shops", "/data/shops"],
+  ["/data/goods", "/data/goods"],
+  ["/work", "/work"],
+  ["/hr", "/hr"],
+  ["/me", "/me"],
+]);
+
+function redirectMobileBrowser(req, res) {
+  if (!isReadMethod(req)) return false;
+  const destination = req.get("Sec-Fetch-Dest");
+  if (destination && destination !== "document") return false;
+  const pathname = normalizedPath(req);
+
+  if (pathname === "/login" && req.query.mobile === "1" && req.query.out !== "1" && currentUser(req)) {
+    res.set("Cache-Control", "private, no-store").redirect(302, "/mobile/index.html");
+    return true;
   }
-  const hit = hanApiCache.get(dest);
-  if (!hit || Date.now() - hit.at >= HAN_API_CACHE_MS) {
-    const json = res.json.bind(res);
-    res.json = function cacheHanJson(body) {
-      if (res.statusCode === 200) {
-        hanApiCache.set(dest, { at: Date.now(), body });
-      }
-      return json(body);
-    };
-    return false;
+  const mobilePage = mobileDeepLinks.get(pathname);
+  if (!mobilePage && !mobileEntryPaths.has(pathname)) return false;
+
+  res.vary("User-Agent").vary("Sec-CH-UA-Mobile");
+  const userAgent = req.get("User-Agent") || "";
+  const mobileHint = req.get("Sec-CH-UA-Mobile");
+  const isMobile = !/\bElectron\//i.test(userAgent) &&
+    (mobileHint === "?1" ||
+      (mobileHint !== "?0" && /\b(?:Android|iPhone|iPod|HarmonyOS|OpenHarmony|Windows Phone|Mobile)\b/i.test(userAgent)));
+  if (!isMobile) return false;
+
+  if (mobilePage) {
+    const query = new URL(req.originalUrl || req.url, "http://localhost").searchParams;
+    query.set("page", mobilePage);
+    res.set("Cache-Control", "private, no-store").redirect(302, "/mobile/index.html?" + query.toString());
+    return true;
   }
-  res.status(200).type("json").set("X-Xm-Cache", "han").json(hit.body);
+
+  const target = currentUser(req) ? "/mobile/index.html" : "/login?mobile=1";
+  res.set("Cache-Control", "private, no-store").redirect(302, target);
   return true;
 }
 
 export function requireLoginUnlessPublic(req, res, next) {
+  if (serveMobileApp(req, res)) return;
+  if (redirectMobileBrowser(req, res)) return;
   attachGzip(req, res);
   if (isPublicRequest(req)) {
     if (serveAppIcon(req, res)) {
@@ -662,11 +782,10 @@ export function requireLoginUnlessPublic(req, res, next) {
     req.user = user;
     Promise.resolve(attachDesk(user))
       .then(() => {
-        dropHanApiCache(req);
-        if (serveHomeIndex(req, res)) {
-          return;
+        if (normalizedPath(req).startsWith("/api/")) {
+          res.set("Cache-Control", "private, no-store");
         }
-        if (serveHanApiCache(req, res)) {
+        if (serveHomeIndex(req, res)) {
           return;
         }
         next();

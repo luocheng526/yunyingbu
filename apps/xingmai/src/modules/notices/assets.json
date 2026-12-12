@@ -1,0 +1,27 @@
+{
+  "ma-shan-zheng.ttf": {
+    "key": "6d2546bb189c732a",
+    "bytes": 5857936,
+    "parts": 5
+  },
+  "zhi-mang-xing.ttf": {
+    "key": "644e0cae9b40f0b1",
+    "bytes": 4063532,
+    "parts": 3
+  },
+  "modnet.onnx": {
+    "key": "92e49898c3e05a6d",
+    "bytes": 6632188,
+    "parts": 5
+  },
+  "ort-wasm-simd.wasm": {
+    "key": "6783fcd6647ce1b4",
+    "bytes": 10551547,
+    "parts": 8
+  },
+  "vitmatte-int8.onnx": {
+    "key": "8216103d998864e1",
+    "bytes": 27499369,
+    "parts": 20
+  }
+}

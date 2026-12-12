@@ -1,6 +1,19 @@
 /* xm-fast-shell 0.1.113 0.1.772-bound 0.1.772-meeting 0.1.772-scroll 0.1.772-navhot 0.1.772-tabs 0.1.772-menulite 0.1.772-tab2 0.1.772-orgscroll 0.1.772-notice 0.1.773-tabkeep 0.1.774-tabcap 0.1.775-dutylive 0.1.776-homehit 0.1.777-parentgo 0.1.778-nochild 0.1.779-watermark 0.1.780-marklite 0.1.781-markwho 0.1.782-lightskin 0.1.783-navbold 0.1.784-homeloop 0.1.785-mever 0.1.787-acadleaf v0.4.18 — 个人中心脚本不进浏览器缓存 */
 (function () {
   const ASSET_VER = "20261124-permission-catalog-2";
+  const installedApp = Boolean(window.XmDesktop || navigator.standalone ||
+    window.matchMedia("(display-mode: standalone)").matches);
+  if (installedApp) {
+    document.documentElement.classList.add("xm-installed-app");
+    const style = document.createElement("style");
+    style.textContent = ".xm-installed-app :is(#xm-refresh,#me-hard-reload){display:none!important}";
+    document.head.appendChild(style);
+  }
+  const chartMotion = document.createElement("script");
+  chartMotion.src = "/shared/chart-motion.js?v=20261207-workspace-performance";
+  chartMotion.async = true;
+  chartMotion.fetchPriority = "low";
+  document.head.appendChild(chartMotion);
   // Called by confirmed save handlers only; reads, pending jobs and errors do
   // not trigger this feedback. Keep it outside module DOM that may be repainted.
   (function installSaveFeedback() {
@@ -137,6 +150,8 @@
   const MODULES = {
     "/home": "home",
     "/bound": "bound",
+    "/bound/overview": "bound",
+    "/bound/market": "bound",
     "/data": "data",
     "/data/overview": "data",
     "/data/shops": "data",
@@ -174,10 +189,14 @@
     "/me": "me",
     "/notices": "notices"
   };
+  const BOUND_CHILDREN = [
+    { href: "/bound/overview", label: "经营数据" },
+    { href: "/bound/market", label: "边界市场分析" }
+  ];
   const DATA_CHILDREN = [
-    { href: "/data/overview", label: "数据总揽" },
-    { href: "/data/shops", label: "店铺数据" },
-    { href: "/data/goods", label: "商品数据" }
+    { href: "/data/overview", label: "渠道总览" },
+    { href: "/data/shops", label: "渠道详情" },
+    { href: "/data/goods", label: "商品总览" }
   ];
   const SHEN_CHILDREN = [
     { href: "/shen/jingcang", label: "京仓管理" },
@@ -203,7 +222,7 @@
   ];
   const items = [
     { href: "/home", label: "首页" },
-    { href: "/bound", label: "边界数据中心" },
+    { href: "/bound", label: "边界数据中心", children: BOUND_CHILDREN },
     { href: "/data", label: "星脉数据中心", children: DATA_CHILDREN },
     { href: "/shen", label: "沈子晗运营中心", children: SHEN_CHILDREN },
     { href: "/han", label: "韩梦凯运营中心", children: HAN_CHILDREN },
@@ -218,7 +237,7 @@
     { href: "/hr", label: "智能人事" },
     { href: "/me", label: "个人中心" }
   ];
-  const labels = items.concat(DATA_CHILDREN, SHEN_CHILDREN, HAN_CHILDREN, ACADEMY_PAGES, [
+  const labels = items.concat(BOUND_CHILDREN, DATA_CHILDREN, SHEN_CHILDREN, HAN_CHILDREN, ACADEMY_PAGES, [
     { href: "/notices", label: "公告中心" }
   ]);
 
@@ -1008,6 +1027,14 @@
 
   installCenterFetchGuard();
 
+  if (document.documentElement.dataset.runtime === "mobile") {
+    window.XmMobileRuntime = {
+      bindFeatureAccess,
+      invalidateCenterScope
+    };
+    return;
+  }
+
   let orgFlags = { shen: true, han: true, known: false, resolved: false };
 
   function mainVisible(user, flags) {
@@ -1087,7 +1114,7 @@
     );
   }
 
-  function collectReloadUrls() {
+  function collectReloadUrls(includeLoadedAssets = false) {
     const urls = {};
     function add(url) {
       if (!url) {
@@ -1108,6 +1135,11 @@
     Array.prototype.forEach.call(document.querySelectorAll("link[href], script[src]"), function (el) {
       add(el.getAttribute("href") || el.getAttribute("src") || el.href || el.src);
     });
+    if (includeLoadedAssets) {
+      for (const resource of performance.getEntriesByType("resource")) {
+        if (/\.(?:js|css)(?:[?#]|$)/i.test(resource.name)) add(resource.name);
+      }
+    }
     add("/shared/nav.js");
     add("/shared/layout.css");
     add(window.location.pathname);
@@ -1122,24 +1154,39 @@
     return Object.keys(urls);
   }
 
-  function hardReload() {
-    const urls = collectReloadUrls();
+  async function hardReload(siteRelease = "") {
+    const urls = collectReloadUrls(Boolean(siteRelease));
+    const signal = siteRelease ? AbortSignal.timeout(15_000) : undefined;
+    if (siteRelease) {
+      const page = await fetch(location.href, { cache: "reload", signal });
+      if (!page.ok) throw new Error("无法加载新版页面");
+      void page.body?.cancel().catch(function () {});
+    }
     const jobs = urls.map(function (url) {
       const loginAsset = /\/login(?:\.html|\.css)?(?:[?#]|$)/.test(url);
       return fetch(url, {
         cache: "reload",
         credentials: loginAsset ? "omit" : "same-origin",
+        signal,
         headers: { "Cache-Control": "no-cache", Pragma: "no-cache" }
+      }).then(function (response) {
+        // Consume the response so the cache write completes before reloading.
+        if (siteRelease && response.ok) return response.arrayBuffer();
       }).catch(function () {});
     });
-    const go = function () {
-      window.location.replace(
-        window.location.pathname + "?_xm=" + Date.now() + (window.location.hash || "")
-      );
-    };
-    Promise.all(jobs).then(go, go);
+    await Promise.all(jobs);
+    if (siteRelease) {
+      if (signal.aborted) throw new Error("加载新版资源超时");
+      const next = new URL(location.href);
+      next.searchParams.set("_xmRelease", siteRelease);
+      location.replace(next);
+      return;
+    }
+    window.location.replace(
+      window.location.pathname + "?_xm=" + Date.now() + (window.location.hash || "")
+    );
   }
-  window.__xmHardReload = hardReload;
+  window.__xmHardReload = function () { return hardReload(); };
 
   function labelRefreshButton(btn) {
     if (!btn) {
@@ -1151,7 +1198,7 @@
   }
 
   function ensureMeHardReload() {
-    if (normalize(current) !== "/me") {
+    if (installedApp || normalize(current) !== "/me") {
       return;
     }
     const root = contentRoot();
@@ -1215,6 +1262,7 @@
     }, 240);
   }
   const PARENT_HOME = {
+    "/bound": "/bound/overview",
     "/data": "/data/overview",
     "/data/paid": "/home",
     "/shen": "/shen/product",
@@ -1568,6 +1616,7 @@
     revealTabBar();
     pinHomeTab();
     ensureMeHardReload();
+    window.XmChartMotion?.activate(active);
     return active;
   }
 
@@ -1784,10 +1833,14 @@
     });
   }
 
+  let queueBadgePending = false;
   function refreshQueueBadge() {
+    if (queueBadgePending || document.hidden) return;
+    queueBadgePending = true;
     fetch("/api/releases/queue", {
       credentials: "same-origin",
-      headers: { Accept: "application/json" }
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000)
     })
       .then(function (res) {
         if (!res.ok) {
@@ -1804,6 +1857,9 @@
       })
       .catch(function () {
         /* keep last count */
+      })
+      .finally(function () {
+        queueBadgePending = false;
       });
   }
 
@@ -1820,6 +1876,111 @@
         refreshQueueBadge();
       }
     });
+  }
+
+  let menuHighlight;
+  let menuHighlightTarget;
+  let menuHighlightGoal;
+  let menuHighlightMotion;
+  let menuHighlightObserver;
+  const menuHighlightStyles = document.createElement("link");
+  menuHighlightStyles.rel = "stylesheet";
+  menuHighlightStyles.href = "/shared/menu-highlight.css";
+  menuHighlightStyles.addEventListener("load", bindMenuHighlight, { once: true });
+  document.head.appendChild(menuHighlightStyles);
+
+  function bindMenuHighlight() {
+    const sider = document.querySelector(".xm-sider");
+    if (!menuHighlightStyles.sheet || !sider || menuHighlight?.parentElement === sider) return;
+
+    if (!menuHighlight) {
+      menuHighlight = document.createElement("span");
+      menuHighlight.className = "xm-menu-highlight";
+      menuHighlight.setAttribute("aria-hidden", "true");
+      menuHighlightObserver = new ResizeObserver(paintMenuHighlight);
+    }
+    menuHighlightMotion?.cancel();
+    menuHighlight.hidden = true;
+    menuHighlightTarget = null;
+    menuHighlightGoal = null;
+    sider.prepend(menuHighlight);
+    sider.classList.add("xm-menu-highlight-ready");
+    sider.addEventListener("scroll", paintMenuHighlight, true);
+    menuHighlightObserver.disconnect();
+    menuHighlightObserver.observe(sider);
+    sider.querySelectorAll(".xm-brand, .xm-menu, .xm-menu-group, .xm-menu-item").forEach(function (node) {
+      menuHighlightObserver.observe(node);
+    });
+    paintMenuHighlight();
+  }
+
+  function menuHighlightRebound(distance) {
+    return Math.max(-6, Math.min(6, distance * 0.05));
+  }
+
+  function paintMenuHighlight() {
+    const sider = menuHighlight?.parentElement;
+    if (!sider) return;
+    const link = sider.querySelector('.xm-menu a[aria-current="page"]');
+    const group = link?.closest(".xm-menu-group") || sider.querySelector(".xm-menu-group.is-current");
+    const target = link?.getClientRects().length ? link : group?.querySelector(".xm-menu-parent");
+    const rect = target?.getBoundingClientRect();
+    const scrollport = target?.closest(".xm-menu-main")?.getBoundingClientRect();
+    const clipTop = scrollport && rect ? Math.max(0, scrollport.top - rect.top) : 0;
+    const clipBottom = scrollport && rect ? Math.max(0, rect.bottom - scrollport.bottom) : 0;
+    if (!rect?.width || rect.height <= clipTop + clipBottom) {
+      menuHighlightMotion?.cancel();
+      menuHighlight.hidden = true;
+      menuHighlightTarget = target;
+      return;
+    }
+
+    const origin = sider.getBoundingClientRect();
+    const x = rect.left - origin.left - sider.clientLeft;
+    const y = rect.top - origin.top - sider.clientTop;
+    const goal = {
+      transform: `translate(${x}px, ${y}px)`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+      clipPath: clipTop || clipBottom ? `inset(${clipTop}px 0px ${clipBottom}px)` : "none"
+    };
+    const moved = Object.keys(goal).some(function (property) {
+      return menuHighlightGoal?.[property] !== goal[property];
+    });
+    const slide = moved && !menuHighlight.hidden && menuHighlightTarget !== target &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    menuHighlightTarget = target;
+    menuHighlight.hidden = false;
+    if (!moved) return;
+    menuHighlightGoal = goal;
+
+    let frames;
+    if (slide) {
+      // Read the painted position so a quick second switch continues from mid-slide.
+      const live = menuHighlight.getBoundingClientRect();
+      const style = getComputedStyle(menuHighlight);
+      frames = [
+        {
+          transform: style.transform,
+          width: style.width,
+          height: style.height,
+          clipPath: style.clipPath,
+          easing: "cubic-bezier(.22, .75, .36, 1)"
+        },
+        {
+          ...goal,
+          transform: `translate(${x + menuHighlightRebound(rect.left - live.left)}px, ${y + menuHighlightRebound(rect.top - live.top)}px)`,
+          offset: 0.68,
+          easing: "ease-out"
+        },
+        goal
+      ];
+    }
+    menuHighlightMotion?.cancel();
+    Object.assign(menuHighlight.style, goal);
+    if (frames) {
+      menuHighlightMotion = menuHighlight.animate(frames, { duration: 340 });
+    }
   }
 
   function paintActive(href) {
@@ -1849,6 +2010,7 @@
         parent.setAttribute("aria-expanded", on ? "true" : "false");
       }
     });
+    paintMenuHighlight();
   }
 
   function ensureReleasesCss() {
@@ -2009,20 +2171,6 @@
     }
     loadModuleScript(current).then(function () {
       mountRoute(current);
-      bootHomePane();
-    });
-  }
-
-  function bootHomePane() {
-    if (isHrDesk() || current === "/home") {
-      return;
-    }
-    paneFor("/home", true);
-    if (alreadyMounted(paneFor("/home", false), "/home")) {
-      return;
-    }
-    loadModuleScript("/home").then(function () {
-      mountRoute("/home");
     });
   }
 
@@ -2913,7 +3061,7 @@
     });
   }
 
-  function go(href, push) {
+  function go(href, push, workQuery = "") {
     if (!allowSiteRoute(href, "enter")) {
       if (normalize(href) !== "/me") go("/me", push);
       return;
@@ -2953,13 +3101,14 @@
       history.pushState(
         { xm: key },
         "",
-        key === "/people" && window.__xmOrgPane === "notices" ? "/people?pane=notices" : key
+        key === "/people" && window.__xmOrgPane === "notices" ? "/people?pane=notices" : key === "/work" ? key + workQuery : key
       );
     }
     setPhoneNav(false);
     current = key;
     openTab(key);
     paintActive(key);
+    if(key==="/home")window.dispatchEvent(new Event("xm:home-open"));
     showPane(key);
     if (key === "/releases") {
       ensureReleasesCss();
@@ -2989,6 +3138,18 @@
     paintWatermark(currentStaffUser() || bootUser());
   }
   window.__xmGo = go;
+
+  window.__xmOpenWorkFromDesktop = function (path) {
+    if (!window.XmDesktop || !allowSiteRoute("/work", "enter") || !allowDeskRoute("/work")) return false;
+    let target;
+    try { target = new URL(path, window.location.origin); } catch { return false; }
+    if (target.origin !== window.location.origin || target.pathname !== "/work" || target.username || target.password) return false;
+    const pane = paneFor("/work", false);
+    if (pane?.querySelector('dialog[open] form')) return "editing";
+    if (target.search || (current === "/work" && window.location.search)) disposePane("/work");
+    go("/work", true, target.search);
+    return true;
+  };
 
   function openNotice(id) {
     window.__xmOrgPane = "notices";
@@ -3148,7 +3309,7 @@
   function closeNoticePopup() {
     const mask = document.getElementById("xm-notice-mask");
     if (mask) {
-      mask.remove();
+      if(mask.open) mask.close(); else mask.remove();
     }
   }
 
@@ -3171,45 +3332,10 @@
     } catch (_err) {
       /* ignore */
     }
-    const mask = document.createElement("div");
-    mask.id = "xm-notice-mask";
-    mask.className = "xm-notice-mask";
-    mask.innerHTML =
-      '<div class="xm-notice-dialog' +
-      (item.level === "important" ? " is-important" : "") +
-      '" role="dialog" aria-labelledby="xm-notice-pop-title">' +
-      '<p class="xm-notice-kicker">登录提醒</p>' +
-      '<h2 id="xm-notice-pop-title"></h2>' +
-      '<p class="xm-notice-pop-lead"></p>' +
-      '<div class="xm-notice-pop-actions">' +
-      '<button type="button" class="xm-notice-pop-close">稍后再看</button>' +
-      '<button type="button" class="xm-notice-pop-open">查看公告</button></div></div>';
-    mask.querySelector("#xm-notice-pop-title").textContent = item.title || "公告";
-    mask.querySelector(".xm-notice-pop-lead").textContent = item.summary || item.body || "";
-    mask.querySelector(".xm-notice-pop-close").addEventListener("click", function () {
-      try {
-        sessionStorage.setItem("xm-notice-popup", item.id);
-      } catch (_err) {
-        /* ignore */
-      }
-      closeNoticePopup();
-    });
-    mask.querySelector(".xm-notice-pop-open").addEventListener("click", function () {
-      try {
-        sessionStorage.setItem("xm-notice-popup", item.id);
-      } catch (_err2) {
-        /* ignore */
-      }
-      closeNoticePopup();
-      openNotice(item.id);
-    });
-    mask.addEventListener("click", function (event) {
-      if (event.target === mask) {
-        closeNoticePopup();
-      }
-    });
-    ensureImportantNoticeCss();
-    document.body.appendChild(mask);
+    if (item.homePopup && location.pathname==="/home") return;
+    const {dialog}=window.XmNoticeTemplates.show(item,{openNotice});
+    dialog.id="xm-notice-mask";
+    try {sessionStorage.setItem("xm-notice-popup",item.id);} catch {}
   }
 
   function bootNoticePopup() {
@@ -3254,6 +3380,7 @@
 
   function bindMenu(root) {
     const scope = root || document;
+    bindMenuHighlight();
     bindParents(scope);
     const links = scope.querySelectorAll(".xm-menu a[href], a.xm-username[href]");
     Array.prototype.forEach.call(links, function (anchor) {
@@ -3380,7 +3507,7 @@
         user.appendChild(date);
       }
     }
-    if (!document.getElementById("xm-refresh")) {
+    if (!installedApp && !document.getElementById("xm-refresh")) {
       const refresh = document.createElement("button");
       refresh.type = "button";
       refresh.className = "xm-refresh";
@@ -3510,8 +3637,15 @@
     }
   }
 
+  let scopeRequestPending = false;
   function readScopeMe() {
-    fetch("/api/auth/me", { credentials: "same-origin", headers: { Accept: "application/json" } })
+    if (scopeRequestPending || document.hidden) return;
+    scopeRequestPending = true;
+    fetch("/api/auth/me", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000)
+    })
       .then(function (res) {
         if (res.status === 401) {
           clearWatermark();
@@ -3529,6 +3663,9 @@
       })
       .catch(function () {
         /* keep current sider */
+      })
+      .finally(function () {
+        scopeRequestPending = false;
       });
   }
 
@@ -3541,7 +3678,7 @@
       if (document.visibilityState === "visible") {
         readScopeMe();
       }
-    }, 2500);
+    }, 10000);
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "visible") {
         readScopeMe();
@@ -3761,7 +3898,7 @@
       });
     }
     const refreshBtn = document.getElementById("xm-refresh");
-    if (refreshBtn && !refreshBtn.dataset.bound) {
+    if (!installedApp && refreshBtn && !refreshBtn.dataset.bound) {
       refreshBtn.dataset.bound = "1";
       refreshBtn.addEventListener("click", function () {
         hardReload();
@@ -3805,10 +3942,11 @@
     bootNoticePopup();
   }
 
-  function mountShell() {
+  function mountShell(boot) {
+    const label = boot?.displayName || boot?.username;
     if (document.querySelector(".xm-shell")) {
       document.body.classList.add("xm-app");
-      bindChrome();
+      bindChrome(label, boot);
       return;
     }
 
@@ -3824,7 +3962,7 @@
       '<div class="xm-user">' +
       styleSwitchHtml() +
       '<time class="xm-date" id="xm-date"></time>' +
-      '<button type="button" class="xm-refresh" id="xm-refresh" title="绕过缓存重新加载本页" aria-label="强制刷新">强制刷新</button>' +
+      (installedApp ? "" : '<button type="button" class="xm-refresh" id="xm-refresh" title="绕过缓存重新加载本页" aria-label="强制刷新">强制刷新</button>') +
       '<a class="xm-username" id="xm-username" href="/me">用户</a>' +
       "</div></header>" +
       '<div class="xm-workspace"><div class="xm-content xm-pane is-active" id="xm-content" data-xm-href="' +
@@ -3867,7 +4005,7 @@
     }
     document.body.insertBefore(shell, document.body.firstChild);
     document.body.classList.add("xm-app");
-    bindChrome();
+    bindChrome(label, boot);
   }
 
   function paintNow() {
@@ -3875,14 +4013,11 @@
       document.addEventListener("DOMContentLoaded", paintNow);
       return;
     }
-    mountShell();
     const boot = window.__xmBootUser;
-    if (boot && (boot.displayName || boot.username)) {
-      bindChrome(boot.displayName || boot.username, boot);
-    }
+    mountShell(boot);
     paintWatermark(boot);
     watchScope();
-    readScopeMe();
+    if (!boot?.username || !boot.siteAcl) readScopeMe();
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", bootCurrentModule);
     } else {
@@ -3900,7 +4035,14 @@
   });
 
   paintNow();
+  if (installedApp) {
+    window.__xmApplySiteRelease = hardReload;
+    const script = document.createElement("script");
+    script.src = "/shared/app/app-release.js";
+    script.defer = true;
+    document.head.appendChild(script);
+  }
 })();
 
 /* xm-glass-app-loader: appearance and installation only; business shell stays above. */
-(function(){var s=document.createElement("script");s.src="/shared/app/app-experience.js?v=glass-20261123-1";s.async=true;document.head.appendChild(s);})();
+(function(){var s=document.createElement("script");s.src="/shared/app/app-experience.js?v=windows-install-20261205-1";s.async=true;document.head.appendChild(s);})();

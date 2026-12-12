@@ -1,590 +1,247 @@
-/* xm-module-notices announcement-center */
+/* Organization Center · notices */
 (function () {
-  function escapeHtml(value) {
-    return String(value == null ? "" : value)
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;");
-  }
-
-  function ensureCss() {
-    let css = document.getElementById("xm-notices-css");
-    if (!css) {
-      css = document.createElement("style");
-      css.id = "xm-notices-css";
+  const categories = { general:"公告", hr:"人事异动", promotion:"员工晋升报", anniversary:"周年庆", daily:"日常公告", values:"价值观践行", board:"龙虎榜" };
+  const statuses = {active:"进行中", done:"已结束", draft:"草稿"};
+  const paths = {
+    announce:'<path d="m4 10 14-5v14L4 14zM6 15l2 5h3l-2-5M21 10v4"/>',
+    file:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h5"/>',
+    users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5"/>',
+    promotion:'<path d="m4 16 6-6 4 4 6-9M14 5h6v6"/>',
+    gift:'<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13M12 8C5 9 5 3 8 3c2 0 4 5 4 5s2-5 4-5c3 0 3 6-4 5Z"/>',
+    star:'<path d="m12 3 2.7 5.7 6.3.9-4.5 4.5 1 6.3-5.5-3-5.5 3 1-6.3L3 9.6l6.3-.9z"/>',
+    calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5m10-5v5M3 11h18"/>',
+    rank:'<path d="M4 20V10h4v10m2 0V4h4v16m2 0v-7h4v7"/>',
+    plus:'<path d="M12 5v14M5 12h14"/>', search:'<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/>',
+    left:'<path d="m14 6-6 6 6 6"/>', right:'<path d="m9 6 6 6-6 6"/>', close:'<path d="m6 6 12 12M18 6 6 18"/>',
+    edit:'<path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4"/>', trash:'<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
+    inbox:'<path d="M3 13 7 4h10l4 9v6H3zM3 13h5l2 3h4l2-3h5"/>',
+    info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/>'
+  };
+  const glyph = {hr:"users",promotion:"promotion",anniversary:"gift",daily:"calendar",values:"star",board:"rank"};
+  const icon = key => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[key]+'</svg>';
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const options = (obj, value) => Object.entries(obj).map(([key,label]) => `<option value="${esc(key)}" ${key===value?"selected":""}>${esc(label)}</option>`).join("");
+  const date = value => {
+    const d = new Date(value);
+    return value && !isNaN(d) ? new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit",timeZone:"Asia/Shanghai"}).format(d) : "";
+  };
+  const scopeLabel = item => item.audience==="team" ? "本人及所属团队" : item.audience==="company" ? "全员" : "";
+  function mount(root) {
+    if (!document.getElementById("xm-notice-inbox-css")) {
+      const css = document.createElement("link");
+      css.id = "xm-notice-inbox-css"; css.rel = "stylesheet"; css.href = "/shared/modules/notices.css";
       document.head.appendChild(css);
     }
-    css.textContent =
-      ".notice-page{padding:16px 18px 24px;}" +
-      ".notice-hero{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 4px 18px;}" +
-      ".notice-hero-main{display:flex;align-items:center;gap:14px;}" +
-      ".notice-mark{width:48px;height:48px;border-radius:14px;background:var(--xm-primary,#1677ff);color:#fff;display:grid;place-items:center;font-size:22px;flex:0 0 auto;}" +
-      ".notice-hero h1{margin:0;font-size:26px;}" +
-      ".notice-kicker{margin:0 0 4px;font-size:11px;letter-spacing:.08em;color:var(--xm-muted,#8c8c8c);}" +
-      ".notice-lead{margin:6px 0 0;color:var(--xm-muted,#8c8c8c);font-size:13px;}" +
-      ".notice-kpis{display:flex;gap:28px;}" +
-      ".notice-kpis b{display:block;font-size:28px;line-height:1;}" +
-      ".notice-kpis span{color:var(--xm-muted,#8c8c8c);font-size:12px;}" +
-      ".notice-tabs{display:flex;gap:8px;margin:0 0 14px;}" +
-      ".notice-tab{border:0;background:transparent;padding:8px 4px;font:inherit;color:var(--xm-muted,#8c8c8c);cursor:pointer;border-bottom:2px solid transparent;}" +
-      ".notice-tab.is-on{color:var(--xm-primary,#1677ff);font-weight:600;border-bottom-color:var(--xm-primary,#1677ff);}" +
-      ".notice-panel{background:var(--xm-card,#fff);border:1px solid var(--xm-line,#f0f0f0);border-radius:12px;box-shadow:var(--xm-shadow);overflow:hidden;}" +
-      ".notice-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--xm-line,#f0f0f0);}" +
-      ".notice-toolbar h2{margin:0;font-size:16px;}" +
-      ".notice-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}" +
-      ".notice-actions button,.notice-form button{border:1px solid var(--xm-line,#e5e7eb);background:var(--xm-card,#fff);color:inherit;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer;}" +
-      ".notice-actions button.is-on,.notice-actions .primary,.notice-form .primary{background:var(--xm-primary,#1677ff);border-color:var(--xm-primary,#1677ff);color:#fff;}" +
-      ".notice-row{display:flex;justify-content:space-between;gap:16px;padding:14px 16px;border-top:1px solid var(--xm-line,#f5f5f5);cursor:pointer;}" +
-      ".notice-row:hover{background:var(--xm-primary-soft,#e6f4ff);}" +
-      ".notice-tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;}" +
-      ".notice-tag{font-size:12px;padding:2px 8px;border-radius:999px;background:#eef2ff;color:#3730a3;}" +
-      ".notice-tag.warn{background:#fef3c7;color:#92400e;}" +
-      ".notice-tag.ok{background:#d1fae5;color:#065f46;}" +
-      ".notice-row h3{margin:0 0 4px;font-size:15px;}" +
-      ".notice-row p{margin:0;color:var(--xm-muted,#8c8c8c);font-size:13px;}" +
-      ".notice-meta{color:var(--xm-muted,#8c8c8c);font-size:12px;text-align:right;white-space:nowrap;}" +
-      ".notice-empty{padding:28px 16px;color:var(--xm-muted,#8c8c8c);}" +
-      ".notice-table{width:100%;border-collapse:collapse;font-size:13px;}" +
-      ".notice-table th,.notice-table td{text-align:left;padding:8px 12px;border-top:1px solid var(--xm-line,#f5f5f5);}" +
-      ".notice-table th{color:var(--xm-muted,#8c8c8c);background:#fafafa;}" +
-      ".notice-split{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:0;}" +
-      "@media (max-width:900px){.notice-split{grid-template-columns:1fr;}}" +
-      ".notice-detail{padding:16px;}" +
-      ".notice-detail h2{margin:0 0 8px;}" +
-      ".notice-form{display:grid;gap:8px;padding:16px;}" +
-      ".notice-form input,.notice-form textarea,.notice-form select{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--xm-line,#e5e7eb);border-radius:8px;font:inherit;background:var(--xm-bg,#fff);color:inherit;}" +
-      ".notice-form textarea{min-height:120px;resize:vertical;}" +
-      ".notice-check{display:flex;gap:12px;align-items:center;font-size:13px;}" +
-      ".notice-display{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;font-size:13px;}" +
-      ".notice-display-label{color:var(--xm-muted,#8c8c8c);}" +
-      ".notice-display-dates{display:flex;gap:8px;align-items:center;}" +
-      ".notice-display-dates[hidden]{display:none;}" +
-      ".notice-display-dates input[type=date]{width:auto;min-width:140px;}" +
-      ".notice-row.is-important h3,.notice-detail.is-important h2,.notice-important{color:#cf1322;}" +
-      ".notice-tag.hot{background:#fee2e2;color:#b91c1c;}" +
-      "html[data-theme=dark] .notice-tag{background:#1e3a5f;color:#93c5fd;}" +
-      "html[data-theme=dark] .notice-tag.warn{background:#5b4630;color:#fde68a;}" +
-      "html[data-theme=dark] .notice-tag.ok{background:#16351f;color:#86efac;}" +
-      "html[data-theme=dark] .notice-tag.hot{background:#5b1d1d;color:#fca5a5;}" +
-      "html[data-theme=dark] .notice-row.is-important h3,html[data-theme=dark] .notice-detail.is-important h2,html[data-theme=dark] .notice-important{color:#ff4d4f;}";
-  }
-
-  function displayWindowLabel(item) {
-    if (!item) {
-      return "一直展示";
+    const events = new AbortController(), signal = events.signal;
+    let items = [], selected = "", detail = null, canCreate = false, publishScope = "", revision = 0;
+    let readPresentation, editing = null, saving = false, dirty = false, onlyImportant = false;
+    const $ = selector => root.querySelector(selector);
+    root.innerHTML = `<section class="ni" aria-label="公告中心">
+      <header class="ni-head"><div class="ni-brand">${icon("announce")}</div><div><h1>公告中心</h1><p data-count aria-live="polite">正在加载公告…</p></div>
+      <div class="ni-head-actions"><button data-action="rank">${icon("rank")}龙虎榜</button><button class="ni-primary" data-action="create" hidden>${icon("plus")}发布公告</button></div></header>
+      <div class="ni-inbox"><aside class="ni-left"><div class="ni-tools">
+      <label class="ni-search">${icon("search")}<input type="search" aria-label="搜索公告" placeholder="搜索标题、正文或发布人"></label>
+      <div class="ni-filters"><select aria-label="公告分类" data-category>${options({all:"全部分类",...categories},"all")}</select>
+      <select aria-label="公告状态" data-status>${options({all:"全部状态",...statuses},"active")}</select>
+      <button data-action="important" aria-pressed="false">${icon("star")}重要</button></div></div>
+      <div data-rows class="ni-rows" aria-label="公告列表"></div></aside>
+      <article class="ni-reader" aria-label="公告正文" data-reader></article></div>
+      <dialog class="ni-dialog"><div data-modal></div></dialog><div class="ni-toast" role="status" hidden></div></section>`;
+    const dialog = $("dialog"), reader = $("[data-reader]"), rows = $("[data-rows]");
+    let toastTimer;
+    function toast(message) {
+      const el = $(".ni-toast"); el.textContent = message; el.hidden = false;
+      clearTimeout(toastTimer); toastTimer = setTimeout(()=>{el.hidden=true;},3000);
     }
-    if (item.displayLabel) {
-      return item.displayLabel;
+    async function api(path, method = "GET", body) {
+      const response = await fetch(path, {method,credentials:"same-origin",signal, ...(body ? {headers:{"Content-Type":body.presentation ? "application/vnd.xingmai.notice+json" : "application/json"},body:JSON.stringify(body)} : {})});
+      const result = await response.json();
+      if (!response.ok || result.ok === false) throw Error(result.error || "请求失败，请重试");
+      return result;
     }
-    if (item.alwaysShow === false && (item.startOn || item.endOn)) {
-      return (item.startOn || "…") + " 至 " + (item.endOn || "…");
+    function filtered() {
+      const term = $(".ni-search input").value.trim().toLocaleLowerCase();
+      return items.filter(item => ($("[data-category]").value==="all" || item.category===$("[data-category]").value)
+        && ($("[data-status]").value==="all" || item.status===$("[data-status]").value)
+        && (!onlyImportant || item.level==="important")
+        && [item.title,item.summary,item.body,item.author].some(s=>String(s||"").toLocaleLowerCase().includes(term)));
     }
-    return "一直展示";
-  }
-
-  function importantClass(item) {
-    return item && item.level === "important" ? " is-important" : "";
-  }
-
-  function levelTag(item) {
-    const hot = item && item.level === "important";
-    return (
-      '<span class="notice-tag' +
-      (hot ? " hot" : " warn") +
-      '">' +
-      escapeHtml(hot ? "重要" : "普通") +
-      "</span>"
-    );
-  }
-
-  function syncDisplayDates(scope) {
-    const form = scope.querySelector("#notice-form");
-    if (!form || !form.displayMode) {
-      return;
+    function empty(text, action="") { return `<div class="ni-empty">${icon("inbox")}<p>${esc(text)}</p>${action}</div>`; }
+    function drawRows(list) {
+      rows.innerHTML = list.map(item => `<button class="ni-row" data-id="${esc(item.id)}" aria-current="${item.id===selected}">
+        <span class="ni-symbol" data-type="${esc(item.category)}">${icon(glyph[item.category]||"file")}</span>
+        <span class="ni-row-copy"><span class="ni-row-title">${esc(item.title)}</span>
+        <span class="ni-row-meta">${esc(categories[item.category]||item.categoryLabel)}<i>·</i>${esc(item.author)}</span></span>
+        <span class="ni-row-end">${esc(date(item.updatedAt).slice(5))}${item.level==="important"?'<b class="ni-important">重要</b>':""}</span></button>`).join("") || empty("没有匹配的公告",items.length?'<button data-action="reset">清除筛选</button>':"");
     }
-    const range = form.displayMode.value === "range";
-    const box = form.querySelector("#notice-display-dates");
-    if (box) {
-      box.hidden = !range;
+    function drawReader(item) {
+      const list = filtered(), index = list.findIndex(i=>i.id===item.id);
+      const summary = item.summary && item.summary.trim()!==String(item.body||"").trim() && item.body;
+      const channels = [item.banner && "首页公告栏",item.homePopup && "首页弹窗",item.popup && "登录弹窗",item.publishPopup && "发布时弹窗"].filter(Boolean).join("、") || "仅公告中心";
+      reader.innerHTML = `<div class="ni-readbar"><button class="ni-back" data-action="list">${icon("left")}列表</button><span class="ni-type">${icon(glyph[item.category]||"file")}${esc(categories[item.category]||item.categoryLabel)}</span>
+        ${item.level==="important"?'<b class="ni-important">重要</b>':""}<div class="ni-page-nav"><span>${index+1} / ${list.length}</span>
+        <button aria-label="上一条公告" data-action="prev" ${index<=0?"disabled":""}>${icon("left")}</button><button aria-label="下一条公告" data-action="next" ${index+1>=list.length?"disabled":""}>${icon("right")}</button></div></div>
+        <h2>${esc(item.title)}</h2><div class="ni-byline"><span class="ni-avatar">${esc(Array.from(item.author||"公")[0])}</span><strong>${esc(item.author||"发布人未知")}</strong><i>·</i>${esc(date(item.createdAt)||"日期未记录")}${scopeLabel(item)?"<i>·</i>"+esc(scopeLabel(item))+"可见":""}</div>
+        <div class="ni-prose">${summary?`<div class="ni-summary"><b>摘要</b>${esc(item.summary)}</div>`:""}<p>${esc(item.body||item.summary||"暂无正文")}</p></div>
+        <footer class="ni-foot"><dl><div><dt>状态</dt><dd><span class="ni-dot ${item.status==="active"?"active":""}"></span>${esc(statuses[item.status]||item.status)}</dd></div><div><dt>展示时间</dt><dd>${esc(item.alwaysShow===false ? [item.startOn,item.endOn].join(" 至 ") : "长期展示")}</dd></div>
+        <div><dt>提醒方式</dt><dd>${esc(channels)}</dd></div>${item.images?`<div><dt>图片</dt><dd>${Number(item.images)} 张</dd></div>`:""}</dl>
+        <div class="ni-read-actions"><button data-action="view-template">${["people","image"].includes(item.presentation?.type)?"查看海报":"查看通知卡"}</button>${item.canEdit?`<button data-action="edit">${icon("edit")}编辑公告</button>`:""}${item.canDelete?`<button data-action="delete" class="ni-danger">${icon("trash")}删除</button>`:""}</div></footer>`;
     }
-    if (form.startOn) {
-      form.startOn.required = range;
+    async function select(id) {
+      const ticket = ++revision; detail = null; selected = id || "";
+      const listFocused=rows.contains(document.activeElement);
+      drawRows(filtered());
+      if(listFocused) rows.querySelector('[aria-current="true"]')?.focus({preventScroll:true});
+      reader.scrollTop=0;
+      if (!id) {reader.innerHTML=empty("暂无可阅读的公告"); return;}
+      reader.innerHTML=empty("正在读取公告…");
+      try {
+        const result=await api("/api/notices/"+encodeURIComponent(id));
+        if(ticket!==revision || signal.aborted) return;
+        detail=result.item; drawReader(detail);
+      } catch (error) { if(ticket===revision && !signal.aborted) reader.innerHTML=empty(error.message,'<button data-action="retry-detail">重试</button>'); }
     }
-    if (form.endOn) {
-      form.endOn.required = range;
+    function refreshView(preferred=selected) {
+      const list=filtered(), id=list.some(i=>i.id===preferred)?preferred:list[0]?.id;
+      if (id && id===detail?.id) {drawRows(list); drawReader(detail);} else select(id);
     }
-  }
-
-  const TABS = [
-    { id: "all", label: "公告管理" },
-    { id: "hr", label: "人事异动" },
-    { id: "promotion", label: "员工晋升报" },
-    { id: "board", label: "龙虎榜" },
-    { id: "values", label: "价值观践行" },
-    { id: "daily", label: "日常公告" }
-  ];
-  const EXTRA_TABS = { board: true };
-
-  function statusLabel(status) {
-    if (status === "done") {
-      return "已结束";
+    async function load(preferred) {
+      const result=await api("/api/notices");
+      items=result.items || []; canCreate=result.canCreate===true; publishScope=result.publishScope||"";
+      $("[data-action=create]").hidden=!canCreate;
+      $("[data-count]").textContent=`共 ${items.length} 条公告 · ${items.filter(i=>i.level==="important").length} 条重要公告`;
+      detail=null; refreshView(preferred);
     }
-    if (status === "draft") {
-      return "草稿";
+    function resetFilters() {
+      $(".ni-search input").value=""; $("[data-category]").value="all"; $("[data-status]").value="all";
+      onlyImportant=false; $("[data-action=important]").setAttribute("aria-pressed","false");
     }
-    return "进行中";
-  }
-
-  window.XmModules = window.XmModules || {};
-  window.XmModules["/notices"] = {
-    mount: function (root) {
-      ensureCss();
-      let tab = "all";
-      let filter = "active";
-      let mode = "list";
-      let current = null;
-      const listeners = new AbortController();
-      let dead = false;
-      let canCreate = false;
-      let publishScope = "";
-
-      async function api(path, options) {
-        const res = await fetch(path, Object.assign({ credentials: "same-origin" }, options || {}));
-        let data = {};
+    function showDialog(title, body, footer) {
+      $("[data-modal]").innerHTML=`<div class="ni-modal-head"><h2 id="ni-dialog-title">${esc(title)}</h2><button data-action="close" aria-label="关闭">${icon("close")}</button></div>${body}${footer||""}`;
+      dialog.setAttribute("aria-labelledby","ni-dialog-title"); if (!dialog.open) dialog.showModal();
+    }
+    function closeDialog() {
+      if (saving || (dirty && !window.confirm("放弃尚未保存的修改？"))) return;
+      dialog.close(); dirty=false; editing=null;
+    }
+    function editor(item) {
+      editing=item||null; dirty=false;
+      const row=item||{category:$("[data-category]").value==="all"?"general":$("[data-category]").value,level:"normal",banner:true};
+      const range=row.alwaysShow===false, scope=item?scopeLabel(item):publishScope;
+      showDialog(item?"编辑公告":"发布公告",`<form class="ni-form" id="ni-editor">
+        ${scope?`<p class="ni-scope">${icon("users")}发布范围<strong>${esc(scope)}</strong></p>`:""}
+        <div data-template-fields></div><label>公告标题<input name="title" required value="${esc(row.title)}" placeholder="填写公告标题" autofocus></label>
+        <div class="ni-pair"><label>分类<select name="category">${options(categories,row.category)}</select></label><label>重要程度<select name="level">${options({normal:"普通",important:"重要"},row.level)}</select></label></div>
+        <label>摘要 <small>选填</small><input name="summary" value="${esc(row.summary)}" placeholder="用一句话概括公告"></label>
+        <label>正文<textarea name="body" rows="5" placeholder="填写公告内容">${esc(row.body)}</textarea></label>
+        <div class="ni-pair"><label>展示时间<select name="duration">${options({always:"长期展示",range:"指定日期"},range?"range":"always")}</select></label>
+        <fieldset><legend>提醒方式</legend><label><input type="checkbox" name="banner" ${row.banner?"checked":""}>首页公告栏</label><label><input type="checkbox" name="homePopup" ${row.homePopup?"checked":""}>首页弹窗</label><label><input type="checkbox" name="popup" ${row.popup?"checked":""}>登录弹窗</label><label><input type="checkbox" name="publishPopup" ${row.publishPopup?"checked":""} ${item?"disabled":""}>发布时弹窗</label></fieldset></div>
+        <div class="ni-pair" data-dates ${range?"":"hidden"}><label>开始日期<input type="date" name="startOn" value="${esc(row.startOn)}"></label><label>结束日期<input type="date" name="endOn" value="${esc(row.endOn)}"></label></div></form>`,
+        `<div class="ni-modal-foot"><button type="button" data-action="preview-template">预览弹窗</button><span role="alert" data-error></span><button data-action="close">取消</button><button class="ni-primary" type="submit" form="ni-editor">${item?"保存修改":"发布公告"}</button></div>`);
+      readPresentation=window.XmNoticeTemplateEditor.attach($("#ni-editor"),item);
+      adjustDates();
+    }
+    function adjustDates() {
+      const form=$("#ni-editor"), f=form.elements, range=f.duration.value==="range";
+      $("[data-dates]").hidden=!range; f.startOn.required=f.endOn.required=range;
+      f.endOn.min=range?f.startOn.value:"";
+    }
+    function setBusy(value) {
+      saving=value; dialog.querySelectorAll("button").forEach(b=>b.disabled=value);
+    }
+    async function write(method, path, body) {
+      if (saving) return;
+      setBusy(true);
+      try {
+        const result=await api(path,method,body);
+        if(signal.aborted)return;
+        dirty=false; editing=null; dialog.close();
+        if(method==="POST")resetFilters();
+        toast(method==="DELETE"?"公告已删除":method==="POST"?"公告已发布":"修改已保存");
+        await load(result.item?.id);
+      } catch(error) { if(!signal.aborted) { if(dialog.open) $("[data-error]").textContent=error.message; else toast(error.message); } }
+      finally {if(!signal.aborted)setBusy(false);}
+    }
+    async function rank() {
+      showDialog("龙虎榜",'<div class="ni-ranks">正在读取排名…</div>');
+      try {
+        const data=await api("/api/people/org/board"), host=$(".ni-ranks");
+        if(!host || !dialog.open)return;
+        function table(title, cols, values) {
+          return `<h3>${title}</h3><table><thead><tr>${cols.map(c=>"<th>"+c[1]+"</th>").join("")}</tr></thead><tbody>${values.map(row=>"<tr>"+cols.map(c=>"<td>"+esc(row[c[0]])+"</td>").join("")+"</tr>").join("")||`<tr><td colspan="${cols.length}">暂无排名</td></tr>`}</tbody></table>`;
+        }
+        host.innerHTML=table("人员排名",[["rank","名次"],["name","店铺所属人员"],["operating","在营"],["idle","闲置"],["stores","合计"]],data.people||[])+table("团队排名",[["rank","名次"],["name","团队"],["stores","店铺"],["people","人数"]],data.teams||[]);
+      } catch(error){ if($(".ni-ranks"))$(".ni-ranks").textContent=error.message; }
+    }
+    root.addEventListener("click",async event=>{
+      const row=event.target.closest("[data-id]");
+      if(row && rows.contains(row)){ $(".ni-inbox").classList.add("ni-reading"); select(row.dataset.id); return; }
+      const action=event.target.closest("[data-action]")?.dataset.action;
+      if (["create","edit","view-template"].includes(action) && !window.XmNoticeTemplateEditor) {
         try {
-          data = await res.json();
-        } catch (_err) {
-          data = {};
-        }
-        return { res: res, data: data };
-      }
-
-      function paintShell() {
-        root.innerHTML =
-          '<main class="page notice-page">' +
-          '<nav class="notice-tabs">' +
-          TABS.map(function (item) {
-            return (
-              '<button type="button" class="notice-tab' +
-              (item.id === tab ? " is-on" : "") +
-              '" data-tab="' +
-              item.id +
-              '">' +
-              item.label +
-              "</button>"
-            );
-          }).join("") +
-          "</nav>" +
-          '<header class="notice-hero">' +
-          '<div class="notice-hero-main"><div class="notice-mark" aria-hidden="true">公</div>' +
-          "<div><p class=\"notice-kicker\">ANNOUNCEMENT CENTER</p><h1>公告中心</h1>" +
-          '<p class="notice-lead">查看全员公告和本团队的公告，首页公告栏同步展示最新内容。</p></div></div>' +
-          '<div class="notice-kpis" id="notice-kpis"></div></header>' +
-          '<section class="notice-panel" id="notice-panel"></section></main>';
-      }
-
-      function formHtml(item) {
-        const row = item || {};
-        return (
-          '<form class="notice-form" id="notice-form">' +
-          "<h2>" +
-          (row.id ? "编辑公告" : "发布公告") +
-          "</h2>" +
-          (row.id ? "" : '<p class="notice-meta">发布范围：' + escapeHtml(publishScope) + "</p>") +
-          '<input name="title" required placeholder="标题" value="' +
-          escapeHtml(row.title || "") +
-          '" />' +
-          '<input name="summary" placeholder="摘要" value="' +
-          escapeHtml(row.summary || "") +
-          '" />' +
-          '<textarea name="body" placeholder="正文">' +
-          escapeHtml(row.body || "") +
-          "</textarea>" +
-          '<select name="category">' +
-          '<option value="general"' +
-          (row.category === "general" ? " selected" : "") +
-          ">公告</option>" +
-          '<option value="hr"' +
-          (row.category === "hr" ? " selected" : "") +
-          ">人事异动</option>" +
-          '<option value="promotion"' +
-          (row.category === "promotion" ? " selected" : "") +
-          ">晋升报</option>" +
-          '<option value="anniversary"' +
-          (row.category === "anniversary" ? " selected" : "") +
-          ">周年庆</option>" +
-          '<option value="daily"' +
-          (row.category === "daily" ? " selected" : "") +
-          ">日常公告</option>" +
-          '<option value="values"' +
-          (row.category === "values" ? " selected" : "") +
-          ">价值观践行</option></select>" +
-          '<select name="level"><option value="normal">普通</option><option value="important"' +
-          (row.level === "important" ? " selected" : "") +
-          ">重要</option></select>" +
-          '<div class="notice-display"><span class="notice-display-label">展示时长</span>' +
-          '<label class="notice-check"><input type="radio" name="displayMode" value="always"' +
-          (row.alwaysShow === false ? "" : " checked") +
-          " />一直展示</label>" +
-          '<label class="notice-check"><input type="radio" name="displayMode" value="range"' +
-          (row.alwaysShow === false ? " checked" : "") +
-          " />按日期</label></div>" +
-          '<div class="notice-display-dates" id="notice-display-dates">' +
-          '<input type="date" name="startOn" value="' +
-          escapeHtml(row.startOn || "") +
-          '" />' +
-          "<span>至</span>" +
-          '<input type="date" name="endOn" value="' +
-          escapeHtml(row.endOn || "") +
-          '" /></div>' +
-          '<label class="notice-check"><input type="checkbox" name="popup"' +
-          (row.popup ? " checked" : "") +
-          " />登录后弹出</label>" +
-          '<label class="notice-check"><input type="checkbox" name="banner"' +
-          (row.banner !== false ? " checked" : "") +
-          " />出现在首页公告栏</label>" +
-          '<div class="notice-actions"><button type="submit" class="primary">保存</button>' +
-          '<button type="button" id="notice-cancel">取消</button></div></form>'
-        );
-      }
-
-      function detailHtml(item) {
-        return (
-          '<div class="notice-detail' +
-          importantClass(item) +
-          '">' +
-          '<div class="notice-tags"><span class="notice-tag">' +
-          escapeHtml(statusLabel(item.status)) +
-          "</span>" +
-          levelTag(item) +
-          '<span class="notice-tag">' +
-          escapeHtml(item.categoryLabel) +
-          '</span><span class="notice-tag">' +
-          escapeHtml(displayWindowLabel(item)) +
-          "</span></div>" +
-          "<h2>" +
-          escapeHtml(item.title) +
-          "</h2>" +
-          "<p>" +
-          escapeHtml(item.body || item.summary || "暂无正文") +
-          "</p>" +
-          '<p class="notice-meta">' +
-          escapeHtml(item.author || "—") +
-          "</p>" +
-          '<div class="notice-actions"><button type="button" id="notice-back">返回列表</button>' +
-          (item.canEdit ? '<button type="button" class="primary" id="notice-edit">编辑</button>' : "") +
-          (item.canDelete ? '<button type="button" id="notice-delete">删除公告</button>' : "") +
-          "</div></div>"
-        );
-      }
-
-      function listHtml(items) {
-        if (!items.length) {
-          return '<p class="notice-empty">当前筛选下没有公告。</p>';
-        }
-        return items
-          .map(function (item) {
-            return (
-              '<article class="notice-row' +
-              importantClass(item) +
-              '" data-id="' +
-              escapeHtml(item.id) +
-              '"><div><div class="notice-tags"><span class="notice-tag">' +
-              escapeHtml(statusLabel(item.status)) +
-              "</span>" +
-              levelTag(item) +
-              '<span class="notice-tag ok">' +
-              escapeHtml(item.categoryLabel) +
-              '</span><span class="notice-tag">' +
-              escapeHtml(displayWindowLabel(item)) +
-              "</span></div><h3>" +
-              escapeHtml(item.title) +
-              "</h3><p>" +
-              escapeHtml(item.summary || "") +
-              '</p></div><div class="notice-meta">' +
-              (item.images ? escapeHtml(item.categoryLabel) + " · " + item.images + " 张图<br>" : "") +
-              escapeHtml(item.author || "") +
-              "</div></article>"
-            );
-          })
-          .join("");
-      }
-
-      function paintPanel(data) {
-        const kpis = root.querySelector("#notice-kpis");
-        const panel = root.querySelector("#notice-panel");
-        if (kpis) {
-          const stats = (data && data.stats) || { active: 0, unreadWeek: 0, receipt: 0 };
-          kpis.innerHTML =
-            "<div><b>" +
-            stats.active +
-            "</b><span>进行中</span></div><div><b>" +
-            stats.unreadWeek +
-            "</b><span>本周未读</span></div><div><b>" +
-            stats.receipt +
-            "</b><span>需回执</span></div>";
-        }
-        if (!panel) {
-          return;
-        }
-        if (mode === "form") {
-          panel.innerHTML = formHtml(current);
-          syncDisplayDates(panel);
-          return;
-        }
-        if (mode === "detail" && current) {
-          panel.innerHTML = detailHtml(current);
-          return;
-        }
-        if (tab === "board") {
-          const people = (data && data.people) || [];
-          const teams = (data && data.teams) || [];
-          panel.innerHTML =
-            '<div class="notice-toolbar"><div><h2>龙虎榜</h2><p class="notice-lead">按在营店铺数排名，数据来自组织中心店铺主数据。</p></div></div>' +
-            '<div class="notice-split">' +
-            '<table class="notice-table"><thead><tr><th>名次</th><th>店铺所属人员</th><th>在营</th><th>闲置</th><th>合计</th></tr></thead><tbody>' +
-            (people.length
-              ? people
-                  .map(function (row) {
-                    return (
-                      "<tr><td>" +
-                      escapeHtml(row.rank) +
-                      "</td><td>" +
-                      escapeHtml(row.name) +
-                      "</td><td>" +
-                      escapeHtml(row.operating) +
-                      "</td><td>" +
-                      escapeHtml(row.idle) +
-                      "</td><td>" +
-                      escapeHtml(row.stores) +
-                      "</td></tr>"
-                    );
-                  })
-                  .join("")
-              : '<tr><td colspan="5" class="notice-empty">暂无排名</td></tr>') +
-            "</tbody></table>" +
-            '<table class="notice-table"><thead><tr><th>名次</th><th>团队</th><th>店铺</th><th>人数</th></tr></thead><tbody>' +
-            (teams.length
-              ? teams
-                  .map(function (row) {
-                    return (
-                      "<tr><td>" +
-                      escapeHtml(row.rank) +
-                      "</td><td>" +
-                      escapeHtml(row.name) +
-                      "</td><td>" +
-                      escapeHtml(row.stores) +
-                      "</td><td>" +
-                      escapeHtml(row.people) +
-                      "</td></tr>"
-                    );
-                  })
-                  .join("")
-              : '<tr><td colspan="4" class="notice-empty">暂无团队</td></tr>') +
-            "</tbody></table></div>";
-          return;
-        }
-        if (tab === "values") {
-          const items = (data && data.items) || [];
-          panel.innerHTML =
-            '<div class="notice-toolbar"><div><h2>价值观践行</h2><p class="notice-lead">记录谁在践行哪一条。</p></div>' +
-            '<div class="notice-actions">' + (canCreate ? '<button type="button" class="primary" id="notice-create">+ 发布践行</button>' : "") + '</div></div>' +
-            (items.length
-              ? '<table class="notice-table"><thead><tr><th>标题</th><th>摘要</th><th>发布人</th></tr></thead><tbody>' +
-                items
-                  .map(function (item) {
-                    return (
-                      '<tr class="notice-row' +
-                      importantClass(item) +
-                      '" data-id="' +
-                      escapeHtml(item.id) +
-                      '"><td class="' +
-                      (item.level === "important" ? "notice-important" : "") +
-                      '">' +
-                      escapeHtml(item.title) +
-                      "</td><td>" +
-                      escapeHtml(item.summary || item.body || "") +
-                      "</td><td>" +
-                      escapeHtml(item.author || "—") +
-                      "</td></tr>"
-                    );
-                  })
-                  .join("") +
-                "</tbody></table>"
-              : '<p class="notice-empty">还没有价值观践行记录。</p>');
-          return;
-        }
-        const heading = tab === "daily" ? "日常公告" : "进行中的公告";
-        panel.innerHTML =
-          '<div class="notice-toolbar"><div><h2>' +
-          heading +
-          '</h2><p class="notice-lead">查看当前分类下的公告。</p></div>' +
-          '<div class="notice-actions">' +
-          '<button type="button" data-filter="active"' +
-          (filter === "active" ? ' class="is-on"' : "") +
-          ">进行中</button>" +
-          '<button type="button" data-filter="all"' +
-          (filter === "all" ? ' class="is-on"' : "") +
-          ">全部</button>" +
-          (canCreate ? '<button type="button" class="primary" id="notice-create">+ 发布公告</button>' : "") + '</div></div>' +
-          listHtml((data && data.items) || []);
-      }
-
-      let loadSequence = 0;
-      function load() {
-        const sequence = ++loadSequence;
-        if (tab === "board") {
-          return api("/api/people/org/board").then(function (result) {
-            if (dead || sequence !== loadSequence) {
-              return;
-            }
-            paintPanel(result.data && result.data.ok ? result.data : { people: [], teams: [] });
-          });
-        }
-        const query = filter === "all" ? "" : "status=" + encodeURIComponent(filter);
-        const catId = tab === "all" || EXTRA_TABS[tab] ? "" : tab;
-        const cat = catId ? (query ? "&" : "") + "category=" + encodeURIComponent(catId) : "";
-        return api("/api/notices" + (query || cat ? "?" + query + cat : "")).then(function (result) {
-          if (dead || sequence !== loadSequence) {
-            return;
+          if (!document.querySelector('link[href="/shared/notice-templates.css"]')) {
+            const css=document.createElement("link");css.rel="stylesheet";css.href="/shared/notice-templates.css";document.head.append(css);
           }
-          canCreate = result.res.ok && result.data.canCreate === true;
-          publishScope = result.data.publishScope || "";
-          paintPanel(result.data);
-        });
+          await Promise.all([import("/shared/notice-templates.js"),import("/shared/notice-template-editor.js")]);
+        } catch { toast("公告模板加载失败，请重试");return; }
+        if(signal.aborted)return;
       }
-
-      paintShell();
-      root.addEventListener("click", function (event) {
-        const tabBtn = event.target.closest("[data-tab]");
-        if (tabBtn) {
-          tab = tabBtn.getAttribute("data-tab");
-          mode = "list";
-          current = null;
-          paintShell();
-          load();
-          return;
-        }
-        const filterBtn = event.target.closest("[data-filter]");
-        if (filterBtn) {
-          filter = filterBtn.getAttribute("data-filter");
-          mode = "list";
-          load();
-          return;
-        }
-        if (event.target.closest("#notice-create") && canCreate) {
-          mode = "form";
-          current = {
-            popup: false,
-            banner: tab !== "values",
-            alwaysShow: true,
-            category: tab === "all" || tab === "board" ? "general" : tab
-          };
-          paintPanel();
-          return;
-        }
-        if (event.target.closest("#notice-cancel") || event.target.closest("#notice-back")) {
-          mode = "list";
-          current = null;
-          load();
-          return;
-        }
-        if (event.target.closest("#notice-edit") && current?.canEdit) {
-          mode = "form";
-          paintPanel();
-          return;
-        }
-        const deleteButton = event.target.closest("#notice-delete");
-        if (deleteButton && current?.canDelete) {
-          if (!window.confirm("确认删除《" + current.title + "》？")) return;
-          const item = current;
-          deleteButton.disabled = true;
-          api("/api/notices/" + encodeURIComponent(item.id), { method: "DELETE" }).then(function (result) {
-            if (!result.res.ok || !result.data.ok) throw new Error(result.data.error || "删除失败");
-            if (dead || current !== item) return;
-            current = null;
-            mode = "list";
-            load();
-          }).catch(function (error) {
-            if (!dead) window.alert(error.message || "删除失败");
-          }).finally(function () { deleteButton.disabled = false; });
-          return;
-        }
-        const row = event.target.closest(".notice-row");
-        if (row) {
-          api("/api/notices/" + encodeURIComponent(row.getAttribute("data-id"))).then(function (result) {
-            if (dead || !result.res.ok) {
-              return;
-            }
-            mode = "detail";
-            current = result.data.item;
-            paintPanel();
-          });
-        }
-      }, { signal: listeners.signal });
-      root.addEventListener("change", function (event) {
-        if (event.target && event.target.name === "displayMode") {
-          syncDisplayDates(root);
-        }
-      }, { signal: listeners.signal });
-      root.addEventListener("submit", function (event) {
-        const form = event.target.closest("#notice-form");
-        if (!form) {
-          return;
-        }
-        event.preventDefault();
-        const alwaysShow = form.displayMode.value !== "range";
-        if (!alwaysShow && (!form.startOn.value || !form.endOn.value)) {
-          window.alert("请选择展示起止日期");
-          return;
-        }
-        if (!alwaysShow && form.startOn.value > form.endOn.value) {
-          window.alert("开始日期不能晚于结束日期");
-          return;
-        }
-        const body = {
-          title: form.title.value,
-          summary: form.summary.value,
-          body: form.body.value,
-          category: form.category.value,
-          level: form.level.value,
-          popup: form.popup.checked,
-          banner: form.banner.checked,
-          alwaysShow: alwaysShow,
-          startOn: alwaysShow ? "" : form.startOn.value,
-          endOn: alwaysShow ? "" : form.endOn.value,
-          status: "active"
-        };
-        const path = current && current.id ? "/api/notices/" + encodeURIComponent(current.id) : "/api/notices";
-        api(path, {
-          method: current && current.id ? "PUT" : "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body)
-        }).then(function (result) {
-          if (dead) {
-            return;
-          }
-          if (!result.res.ok || result.data.ok === false) {
-            window.alert(result.data.error || "保存失败");
-            return;
-          }
-          if (window.XmSaveFeedback) window.XmSaveFeedback.saved();
-          mode = "list";
-          current = null;
-          load();
-        }).catch(function (error) { if (!dead) window.alert(error.message || "保存失败"); });
-      }, { signal: listeners.signal });
-      load();
-      return function unmount() {
-        dead = true;
-        listeners.abort();
-        const css = document.getElementById("xm-notices-css");
-        if (css) {
-          css.remove();
-        }
-        root.innerHTML = "";
-      };
-    }
-  };
+      if (action==="list") $(".ni-inbox").classList.remove("ni-reading");
+      if (action==="important"){onlyImportant=!onlyImportant; $("[data-action=important]").setAttribute("aria-pressed",String(onlyImportant));refreshView();}
+      if (action==="reset"){resetFilters();refreshView();}
+      if (action==="retry")start();
+      if (action==="retry-detail")select(selected);
+      if (action==="rank")rank();
+      if (action==="prev" || action==="next"){const list=filtered(),i=list.findIndex(r=>r.id===selected); if(list[i+(action==="next"?1:-1)])select(list[i+(action==="next"?1:-1)].id);}
+      if (action==="create" && canCreate)editor(null);
+      if (action==="edit" && detail?.canEdit)editor(detail);
+      if (action==="view-template" && detail) window.XmNoticeTemplates.show(detail);
+      if (action==="preview-template") {
+        const f=$("#ni-editor").elements;
+        try {
+          const presentation=readPresentation(true);
+          window.XmNoticeTemplates.show({presentation,title:f.title.value,body:f.body.value,summary:f.summary.value,level:f.level.value,
+            author:editing?.author||window.__xmBootUser?.username,audience:editing?.audience||(publishScope==="全员"?"company":"team")},{preview:true,onLayout:layout=>{const radio=Array.from(f.noticeLayout).find(input=>input.value===layout);radio?.click();}});
+          $("[data-error]").textContent="";
+        } catch(error){$("[data-error]").textContent=error.message;}
+      }
+      if (action==="close")closeDialog();
+      if (action==="delete" && detail?.canDelete) {
+        editing=detail; showDialog("删除公告",`<p class="ni-confirm">确认删除《${esc(detail.title)}》？删除后，读者将无法再查看这条公告。</p>`,'<div class="ni-modal-foot"><span data-error role="alert"></span><button data-action="close" autofocus>取消</button><button class="ni-destructive" data-action="confirm-delete">确认删除</button></div>');
+      }
+      if(action==="confirm-delete" && editing?.canDelete)write("DELETE","/api/notices/"+encodeURIComponent(editing.id));
+    },{signal});
+    // The organization page delegates wheel gestures to its outer scroll pane.
+    root.addEventListener("wheel",event=>{
+      const pane=event.target.closest(".ni-rows,.ni-reader,.ni-form,.ni-ranks,textarea");
+      if(dialog.open || (pane && pane.scrollHeight>pane.clientHeight+1)) event.stopPropagation();
+    },{passive:true,signal});
+    rows.addEventListener("keydown",event=>{
+      if(!["ArrowUp","ArrowDown"].includes(event.key))return;
+      event.preventDefault();
+      const list=filtered(), index=list.findIndex(item=>item.id===selected);
+      const next=list[index+(event.key==="ArrowDown"?1:-1)];
+      if(next){select(next.id);rows.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});}
+    },{signal});
+    root.addEventListener("input",event=>{if(event.target.matches("input[type=search]"))refreshView();if(event.target.closest("#ni-editor"))dirty=true;},{signal});
+    root.addEventListener("change",event=>{if(event.target.matches("[data-category],[data-status]"))refreshView();if(event.target.closest("#ni-editor")){dirty=true;adjustDates();}},{signal});
+    dialog.addEventListener("cancel",event=>{event.preventDefault();closeDialog();},{signal});
+    root.addEventListener("submit",event=>{
+      if(event.target.id!=="ni-editor")return; event.preventDefault();
+      const form=event.target,f=form.elements, data=Object.fromEntries(new FormData(form));
+      if(!data.title.trim()){f.title.setCustomValidity("请填写公告标题");f.title.reportValidity();f.title.setCustomValidity("");return;}
+      const alwaysShow=data.duration==="always";
+      const body={title:data.title,summary:data.summary,body:data.body,level:data.level,category:data.category,alwaysShow,
+        startOn:alwaysShow?"":data.startOn,endOn:alwaysShow?"":data.endOn,banner:f.banner.checked,popup:f.popup.checked,publishPopup:f.publishPopup.checked,status:editing?.status||"active"};
+      body.homePopup=f.homePopup.checked;
+      try {body.presentation=readPresentation();} catch(error){$("[data-error]").textContent=error.message;return;}
+      write(editing?"PUT":"POST",editing?"/api/notices/"+encodeURIComponent(editing.id):"/api/notices",body);
+    },{signal});
+    function start(){load().catch(error=>{if(!signal.aborted){rows.innerHTML=empty(error.message,'<button data-action="retry">重新加载</button>');$("[data-count]").textContent="加载失败";}});}
+    window.addEventListener("xm:notice-published", () => { if (!saving) start(); }, {signal});
+    start();
+    return ()=>{events.abort();clearTimeout(toastTimer);if(dialog.open)dialog.close();root.replaceChildren();};
+  }
+  window.XmModules=window.XmModules||{};
+  window.XmModules["/notices"]={mount};
 })();

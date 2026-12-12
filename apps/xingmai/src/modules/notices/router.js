@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { sendNoticeAsset } from "./assets.js";
+import { Router, json } from "express";
 import { currentUser } from "../profile/auth.js";
 import { hydratePeopleRoster } from "../people/store.js";
 import { noticeAccess } from "./audience.js";
@@ -6,6 +7,7 @@ import {
   bannerNotices,
   getNotice,
   hydrateNotices,
+  homePopupNotice,
   listNotices,
   popupNotice,
   removeNotice,
@@ -24,6 +26,10 @@ noticesRouter.use(async (req, res, next) => {
     next();
   } catch (error) { next(error); }
 });
+
+noticesRouter.get("/assets/:name", sendNoticeAsset);
+
+noticesRouter.use(json({type:"application/vnd.xingmai.notice+json",limit:"16mb"}));
 
 const mountedOn = new WeakSet();
 
@@ -57,8 +63,38 @@ noticesRouter.get("/", (req, res) => {
   });
 });
 
+// Live delivery starts after a successful publish. The detail endpoint checks
+// the current session and reporting line again before returning any text.
+const listeners = new Set();
+noticesRouter.get("/events", (req, res) => {
+  const initialUser = currentUser(req);
+  const sessionUser = initialUser ? () => currentUser(req) : () => req.user;
+  const username = sessionUser()?.username;
+  if (!username) return res.sendStatus(401);
+  res.set({ "Content-Type": "text/event-stream", "Cache-Control": "private, no-store, no-transform", "X-Accel-Buffering": "no" });
+  res.write(": connected\n\n");
+  function alive() {
+    if (sessionUser()?.username === username) return true;
+    res.end();
+    return false;
+  }
+  const send = item => {
+    if (alive() && noticeAccess(username).visible(item)) {
+      res.write("event: published\ndata: " + JSON.stringify(item.id) + "\n\n");
+    }
+  };
+  listeners.add(send);
+  const heartbeat = setInterval(() => { if (alive()) res.write(": ping\n\n"); }, 20000);
+  heartbeat.unref();
+  res.on("close", () => { clearInterval(heartbeat); listeners.delete(send); });
+});
+
 noticesRouter.get("/banner", (_req, res) => {
   res.json({ ok: true, items: bannerNotices(undefined, res.locals.noticeAccess.visible) });
+});
+
+noticesRouter.get("/home-popup", (_req, res) => {
+  res.json({ok:true,item:homePopupNotice(res.locals.noticeAccess.visible)});
 });
 
 noticesRouter.get("/popup", (_req, res) => {
@@ -89,6 +125,9 @@ noticesRouter.post("/", async (req, res, next) => {
   try {
     const result = await upsertNotice({ ...req.body, id: undefined, author: access.author, ...access.audience });
     res.status(result.ok ? 201 : result.statusCode || 400).json(result);
+    if (result.ok && result.item.publishPopup && result.item.status === "active") {
+      for (const send of listeners) send(result.item);
+    }
   } catch (error) { next(error); }
 });
 

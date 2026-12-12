@@ -1,3 +1,4 @@
+import { parsePresentation } from "./presentation.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -234,7 +235,10 @@ function publicItem(item) {
     audience: item.audience,
     managerId: item.managerId,
     images: Number(item.images) || 0,
+    homePopup: item.homePopup === true,
+    presentation: item.presentation || {type:"standard"},
     popup: Boolean(item.popup),
+    publishPopup: item.publishPopup === true,
     banner: Boolean(item.banner),
     alwaysShow,
     startOn: alwaysShow ? "" : String(item.startOn || ""),
@@ -249,10 +253,16 @@ function nextId() {
   return `n-${randomUUID()}`;
 }
 
+function summaryItem(item) {
+  const summary = publicItem(item);
+  summary.presentation = {type:summary.presentation.type};
+  return summary;
+}
+
 export function listNotices(query = {}, visible = () => true) {
   const doc = getDoc();
   const accessible = doc.items.filter(visible);
-  let items = accessible.map(publicItem);
+  let items = accessible.map(summaryItem);
   const status = String(query.status || "").trim();
   const category = String(query.category || "").trim();
   if (status && status !== "all") {
@@ -279,8 +289,8 @@ export function listNotices(query = {}, visible = () => true) {
 export function bannerNotices(today = todayStamp(), visible = () => true) {
   return getDoc()
     .items.filter((item) => visible(item) && item.status === "active" && item.banner && inDisplayWindow(item, today))
-    .map(publicItem)
-    .slice(0, 5);
+    .slice(0, 5)
+    .map(summaryItem);
 }
 
 export function selectPopupNotice(items = [], today = todayStamp()) {
@@ -289,6 +299,12 @@ export function selectPopupNotice(items = [], today = todayStamp()) {
 
 export function popupNotice(today = todayStamp(), visible = () => true) {
   return selectPopupNotice(getDoc().items.filter(visible).map(publicItem), today);
+}
+
+export function homePopupNotice(visible) {
+  const today = todayStamp();
+  const item = getDoc().items.find(row => row.homePopup && row.status === "active" && inDisplayWindow(row,today) && visible(row));
+  return item ? publicItem(item) : null;
 }
 
 export function getNotice(id) {
@@ -316,6 +332,9 @@ export async function upsertNotice(input = {}, existingId) {
   const id = String(existingId || input.id || "").trim() || nextId();
   const prev = doc.items.find((item) => item.id === id);
   if (existingId && !prev) return { ok: false, statusCode: 404, error: "公告不存在" };
+  let presentation;
+  try { presentation = parsePresentation(input.presentation === undefined ? prev?.presentation : input.presentation); }
+  catch (error) { return {ok:false, statusCode:400, error:error.message}; }
   const category = Object.hasOwn(CATEGORIES, input.category) ? input.category : prev?.category || "general";
   const item = {
     id,
@@ -330,6 +349,9 @@ export async function upsertNotice(input = {}, existingId) {
     audience: prev ? prev.audience : input.audience,
     managerId: prev ? prev.managerId : input.managerId,
     images: Math.max(0, Number(input.images) || prev?.images || 0),
+    presentation,
+    homePopup: input.homePopup == null ? Boolean(prev?.homePopup) : input.homePopup === true,
+    publishPopup: prev ? prev.publishPopup === true : input.publishPopup === true,
     popup: input.popup == null ? Boolean(prev?.popup) : Boolean(input.popup),
     banner: input.banner == null ? (prev ? Boolean(prev.banner) : true) : Boolean(input.banner),
     alwaysShow,
