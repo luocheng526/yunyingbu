@@ -113,19 +113,19 @@
     return files.some(function (file) { return !file.size; }) ? "请移除空文件" : "";
   }
 
-  async function uploadDailyImage(entry, signal) {
+  async function uploadComposerImage(entry, endpoint, signal) {
     var file = entry.file;
     entry.upload ||= crypto.randomUUID();
-    var uploadError = '图片上传失败，请重新保存日报以继续上传';
+    var uploadError = '图片上传未完成，请重试以继续上传';
     for (var start = entry.uploadedBytes || 0; start < file.size; start = entry.uploadedBytes) {
       var end = Math.min(start + dailyImageChunkBytes, file.size);
       var last = end === file.size;
       var query = new URLSearchParams({ upload: entry.upload, part: start / dailyImageChunkBytes, last: last ? '1' : '0' });
-      var response = await fetch('/api/work/center/daily/image?' + query, {
+      var response = await fetch(endpoint + '?' + query, {
         method: 'POST', credentials: 'same-origin', signal: signal,
         headers: { 'Content-Type': file.type }, body: file.slice(start, end)
       }).catch(function () { throw new Error(uploadError); });
-      if (response.status === 401) throw new Error('登录已失效，请重新登录后保存日报');
+      if (response.status === 401) throw new Error('登录已失效，请重新登录');
       var result = await response.json().catch(function () { return null; });
       if (!response.ok || !result?.ok || (last && !result.id)) throw new Error(result?.error || uploadError);
       entry.uploadedBytes = end;
@@ -256,9 +256,11 @@
     var editors = [].slice.call(form.querySelectorAll('[data-rich-editor]'));
     var daily = form.dataset.form === 'daily';
     var serial = 0;
-    var dailyUploads = daily ? new AbortController() : null;
-    if (daily) form.closest('dialog')?.addEventListener('close', function () {
-      dailyUploads.abort();
+    var taskSubmission = form.dataset.form === 'taskAction' && form.dataset.kind === 'submit';
+    var uploadEndpoint = daily ? '/api/work/center/daily/image' : taskSubmission ? '/api/work/center/tasks/' + encodeURIComponent(form.dataset.id) + '/image' : '';
+    var uploads = uploadEndpoint ? new AbortController() : null;
+    if (uploads) form.closest('dialog')?.addEventListener('close', function () {
+      uploads.abort();
       allEntries().forEach(function (entry) { if (entry.objectUrl) URL.revokeObjectURL(entry.src); });
     }, { once: true });
     function attachments() {
@@ -321,11 +323,11 @@
       if (!files.length || !editor.isConnected || busy()) return;
       var error = attachmentError(attachments().concat(form._wtInlineFiles(), pendingFiles(), files), daily);
       if (error) { tell(editor, daily ? error : '图片和附件合计' + error.replace('最多上传', '最多'), true); return; }
-      if (daily) {
+      if (uploads) {
         var added = files.map(function (file) { return { file: file, src: URL.createObjectURL(file), objectUrl: true }; });
         editor._wtImages.push(...added);
         draw(editor, added);
-        tell(editor, '已添加原图，保存日报时上传', false);
+        tell(editor, daily ? '已添加原图，保存日报时上传' : '已添加原图，提交成果时上传', false);
         return;
       }
       files.forEach(function (file) {
@@ -393,7 +395,7 @@
       var editor=editors.find(function(e){return e.dataset.richEditor===name;});if(!editor)return;
       var generation=(editor._wtLoadGeneration||0)+1;editor._wtLoadGeneration=generation;editor._wtLoading=true;editor._wtLoadError=false;editor._wtPendingFiles=images.map(function(image){return {size:daily ? image.size || 1 : 1};});editor._wtImages=[];draw(editor);
       try {
-        if (daily) {
+        if (uploads) {
           var entries = await Promise.all(images.map(async function (image) {
             return { id: image.id, src: await source(image), file: { size: image.size, name: image.name || '图片' } };
           }));
@@ -409,7 +411,7 @@
       form._wtRichPayload();
       return editors.flatMap(function(editor){return editor._wtImages.map(function(entry){return {field:editor.getAttribute('data-label')||editor.dataset.richEditor,name:entry.file.name,mime:entry.file.type,data:entry.src.split(',')[1]};});});
     };
-    if (daily) form._wtDailyComposerPayload = async function (onProgress) {
+    if (uploads) form._wtUploadComposerImages = async function (onProgress) {
       form._wtRichPayload();
       var images = [];
       var total = allEntries().filter(function (entry) { return !entry.id && !entry.uploadId; }).length;
@@ -419,9 +421,9 @@
         for (var entry of editor._wtImages) {
           if (entry.id) { images.push({ field: field, id: entry.id }); continue; }
           if (!entry.uploadId) {
-            onProgress(++uploaded, total);
-            entry.uploadId = await uploadDailyImage(entry, dailyUploads.signal);
-            if (!form.closest('dialog')?.open) return images;
+            onProgress?.(++uploaded, total);
+            entry.uploadId = await uploadComposerImage(entry, uploadEndpoint, uploads.signal);
+            if (!form.closest('dialog')?.open) throw new Error('图片上传已取消');
           }
           images.push({ field: field, uploadId: entry.uploadId, name: entry.file.name });
         }
@@ -821,5 +823,5 @@
   }
 
   window.XmWorkTasks = { mount: mount };
-  window.XmWorkRich = { version: "daily-image-uploads", entryVersion: "work-daily-draft-history", editor: richEditor, bind: bindRichEditors, style: ensureStyle, upgrade: upgradeEditors, preview: zoomImage };
+  window.XmWorkRich = { version: "daily-image-uploads", entryVersion: "work-task-pasted-images", editor: richEditor, bind: bindRichEditors, style: ensureStyle, upgrade: upgradeEditors, preview: zoomImage };
 })();

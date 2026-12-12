@@ -3422,7 +3422,7 @@
   workScripts.set(src, pending);
   return pending;
  }
- const centerScriptVersion = 'work-task-submission-corrections';
+ const centerScriptVersion = 'work-task-pasted-images';
  const planAssetsVersion = 'work-plan-incomplete-rollover';
  function loadPlanner() {
   const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;
@@ -3462,8 +3462,8 @@
       loadWorkScript('/shared/modules/work-center.js?v=' + centerScriptVersion, function () {
        return window.XmWorkCenter?.entryVersion === centerScriptVersion && typeof window.XmWorkCenter.mount === 'function';
       }, retry),
-      loadWorkScript('/shared/modules/work-tasks.js?v=work-daily-draft-history', function () {
-       return window.XmWorkRich?.entryVersion === 'work-daily-draft-history' && typeof window.XmWorkRich.style === 'function';
+      loadWorkScript('/shared/modules/work-tasks.js?v=' + centerScriptVersion, function () {
+       return window.XmWorkRich?.entryVersion === centerScriptVersion && typeof window.XmWorkRich.style === 'function';
       }, retry)
      ]);
      if (stopped || !root.isConnected) return;

@@ -95,6 +95,46 @@ test('daily image uploads exceed the old aggregate limit and retain access and h
   }
 });
 
+test('task screenshots upload in retryable chunks, bind to their task and remain readable after correction', async () => {
+  const task=await create(), other=await create();
+  const app=express();
+  app.use((req,_res,next)=>{req.user={username:decodeURIComponent(req.get('x-test-user'))};next();});
+  app.use('/api/work',workRouter);
+  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+  const request=(user,path,body,type)=>fetch('http://127.0.0.1:'+server.address().port+'/api/work/'+path,{
+    method:body?'POST':'GET',headers:{'x-test-user':encodeURIComponent(user.username),...(type?{'Content-Type':type}:{})},body
+  });
+  const token=randomUUID(), bytes=Buffer.alloc(DAILY_IMAGE_CHUNK_BYTES+100000,7);
+  Buffer.from('89504e470d0a1a0a','hex').copy(bytes);
+  const upload=(part,user=users.assistant)=>request(user,`center/tasks/${task.id}/image?upload=${token}&part=${part}&last=${part}`,
+    part?bytes.subarray(DAILY_IMAGE_CHUNK_BYTES):bytes.subarray(0,DAILY_IMAGE_CHUNK_BYTES),'image/png');
+  try {
+    assert.equal((await upload(0,users.manager)).status,403);
+    assert.equal((await upload(1)).status,409);
+    assert.equal((await upload(0)).status,200);
+    assert.equal((await upload(0)).status,200);
+    const last=await upload(1);
+    assert.equal(last.status,200);
+    const {id:uploadId}=await last.json();
+    assert.equal((await (await upload(1)).json()).id,uploadId);
+    const image={field:'note',uploadId,name:'成果.png'};
+    const submit=(t,images,extra={})=>request(users.assistant,'tasks/action',JSON.stringify({
+      id:t.id,revision:t.revision,action:'submit',note:'成果说明',links:['https://example.org/result'],composerImages:images,...extra
+    }),'application/vnd.xm-work+json');
+    assert.equal((await submit(other,[image])).status,403);
+    assert.equal((await submit(task,[image,image,image])).status,400);
+    const result=await submit(task,[image]);
+    assert.equal(result.status,200);
+    const {task:saved}=await result.json(), event=saved.events.at(-1);
+    assert.deepEqual(event.changes.links,['https://example.org/result']);
+    assert.equal(event.composerImages[0].size,bytes.length);
+    assert.equal((await submit(saved,[{field:'note',id:uploadId}],{submissionId:event.id})).status,200);
+    const path='center/image/'+uploadId+'?task='+task.id;
+    assert.deepEqual(Buffer.from(await (await request(users.manager,path)).arrayBuffer()),bytes);
+    assert.equal((await request(users.assistantB,path)).status,404);
+  } finally {await new Promise(resolve=>server.close(resolve));}
+});
+
 test('daily report policy counts reserves under their organization role', async () => {
   await patchPerson(4, { role: '储备' });
   resetOrgMemo();

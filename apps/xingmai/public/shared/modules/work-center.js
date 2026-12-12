@@ -131,7 +131,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-submission-corrections',mount(root,loadPlanner){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-pasted-images',mount(root,loadPlanner){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let plans,planRequest,planSeed,planError=false,planDestination;
     let planPeriod='week';
@@ -2095,8 +2095,8 @@
         const body={date,revision:Number(form.dataset.revision),submit,
           notes:Object.fromEntries([...form.querySelectorAll('[data-label]')].map(field=>[field.dataset.label,field.value]))};
         if(form._shopDiary)body.shopDiary=form._shopDiary.collect();
-        if(form._wtDailyComposerPayload){
-          body.composerImages=await form._wtDailyComposerPayload((current,total)=>{
+        if(form._wtUploadComposerImages){
+          body.composerImages=await form._wtUploadComposerImages((current,total)=>{
             progress.textContent=`正在上传图片 ${current}/${total}…`;
           });
           if(!form.isConnected||!form.closest('dialog')?.open)return;
@@ -2585,7 +2585,15 @@
         body.submissionId=form.dataset.submissionId;
         body.keepFileIds=fd.getAll('keepFileIds');
       }
-      if(form._wtComposerPayload&&kind!=='publish'&&kind!=='taskReply')body.composerImages=form._wtComposerPayload();
+      if(form._wtUploadComposerImages){
+        const button=buttons[0],label=button.textContent;
+        try{
+          body.composerImages=await form._wtUploadComposerImages((current,total)=>{
+            button.textContent=`正在上传图片 ${current}/${total}…`;
+          });
+        }finally{button.textContent=label;}
+        if(!form.closest('dialog')?.open)return;
+      }else if(form._wtComposerPayload&&kind!=='publish'&&kind!=='taskReply')body.composerImages=form._wtComposerPayload();
       if(form._files){const rich=kind==='publish'&&form._wtRichPayload?form._wtRichPayload():null;if(rich)Object.assign(body,rich.fields);const files=await Promise.all((rich?rich.files:form._files()).map(f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({name:f.name,mime:f.type||'application/octet-stream',data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(new Error('附件读取失败'));reader.readAsDataURL(f);})));body.files=files;}
       const result=await api(path,body,method);
       if(kind==='taskReply'){

@@ -1,6 +1,6 @@
 import { WORK_FEATURES, workTaskActionFeature } from '../people/work-permissions.js';
 import { permissionsFor } from '../people/feature-policy.js';
-import { saveComposerImages, containsComposerImage, uploadDailyImageChunk, readDailyImageChunks, DAILY_IMAGE_CHUNK_BYTES } from './composer-images.js';
+import { saveComposerImages, containsComposerImage, uploadComposerImageChunk, readDailyImageChunks, DAILY_IMAGE_CHUNK_BYTES } from './composer-images.js';
 import { Router, raw } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
@@ -448,20 +448,25 @@ centerRouter.get('/export',wrap(async(req,res)=>{
   res.set('Content-Disposition',`attachment; filename="work-center.xlsx"; filename*=UTF-8''${encodeURIComponent('工作统计-'+data.from+'.xlsx')}`);
   res.send(exportWorkCenter(data));
 }));
-const dailyImageBody = raw({ type: 'image/*', limit: DAILY_IMAGE_CHUNK_BYTES, inflate: false });
-centerRouter.post('/daily/image', (req,res,next)=>{
-  if(!permissionsFor(req.user,'work').can('reports','edit'))return res.status(403).json({ok:false,error:'组织中心未授予此操作权限'});
+const imageChunkBody = raw({ type: 'image/*', limit: DAILY_IMAGE_CHUNK_BYTES, inflate: false });
+centerRouter.post(['/daily/image','/tasks/:id/image'], (req,res,next)=>{
+  if(!permissionsFor(req.user,'work').can(req.params.id?'execute':'reports','edit'))return res.status(403).json({ok:false,error:'组织中心未授予此操作权限'});
   if(!req.is('image/*'))return res.status(415).json({ok:false,error:'请上传图片文件'});
-  dailyImageBody(req,res,error=>{
-    if(error)return res.status(error.status||400).json({ok:false,error:'图片分片接收失败，请重新保存日报'});
+  imageChunkBody(req,res,error=>{
+    if(error)return res.status(error.status||400).json({ok:false,error:'图片分片接收失败，请重试'});
     next();
   });
 },wrap(async req=>{
-  const {me}=await access(req.user);
+  const taskId=req.params.id;
+  const ctx=await access(req.user);
+  if(taskId){
+    const [task]=await reminderTasks(taskId);
+    if(!task||!isTaskAssignee(task,ctx.me.id)||terminal(task))fault('当前不能为这条任务提交成果',403);
+  }
   const {upload,part,last}=req.query;
   if(typeof part!=='string'||!/^\d+$/.test(part)||!['0','1'].includes(last))fault('图片上传编号无效，请重新粘贴');
   const mime=String(req.get('Content-Type')).split(';')[0].trim().toLowerCase();
-  return {ok:true,id:await uploadDailyImageChunk(me.id,upload,Number(part),last==='1',mime,req.body)};
+  return {ok:true,id:await uploadComposerImageChunk(ctx.me.id,upload,Number(part),last==='1',mime,req.body,taskId)};
 }));
 centerRouter.post('/daily',wrap(async req=>({ok:true,record:await saveDaily(req.user,req.body||{})})));
 centerRouter.post('/work',wrap(async req=>({ok:true,record:await saveWork(req.user,req.body||{})})));

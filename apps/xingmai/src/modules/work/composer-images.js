@@ -18,14 +18,17 @@ async function storeImage(id, mime, bytes) {
 
 const chunkId = (id, index) => `daily-image-chunk:${id.slice('compose-image:'.length)}:${index}`;
 
-export async function uploadDailyImageChunk(owner, upload, index, last, mime, bytes) {
+export async function uploadComposerImageChunk(owner, upload, index, last, mime, bytes, taskId = '') {
   if (typeof upload !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(upload) ||
       !Number.isSafeInteger(index) || index < 0) fault('图片上传编号无效，请重新粘贴');
   if (!Buffer.isBuffer(bytes) || !bytes.length) fault('图片不能为空');
   if (bytes.length > DAILY_IMAGE_CHUNK_BYTES || (!last && bytes.length !== DAILY_IMAGE_CHUNK_BYTES)) fault('图片分片大小不正确，请重新上传');
   if (index === 0 && !isImage({ mime, bytes })) fault('图片格式无效，支持 PNG、JPG、GIF、WebP、BMP');
 
-  const id = 'compose-image:' + createHash('sha256').update(`daily:${owner}:${upload}`).digest('hex');
+  const size = index * DAILY_IMAGE_CHUNK_BYTES + bytes.length;
+  if (taskId && size > MAX_INLINE_BYTES) fault('任务图片和附件合计最多 3 MB', 413);
+  const scope = taskId ? 'task:' + taskId : 'daily';
+  const id = 'compose-image:' + createHash('sha256').update(`${scope}:${owner}:${upload}`).digest('hex');
   const previous = await record(id);
   if (previous && (previous.mime !== mime || index >= previous.chunkCount || last !== (index === previous.chunkCount - 1))) {
     fault('图片分片与原上传不一致，请重新粘贴', 409);
@@ -52,8 +55,8 @@ export async function uploadDailyImageChunk(owner, upload, index, last, mime, by
   if (!last) return null;
   if (previous) return id;
 
-  const size = index * DAILY_IMAGE_CHUNK_BYTES + bytes.length;
-  try { await writeRecord('compose-image', id, { dailyOwner: owner, mime, size, chunkCount: index + 1 }); }
+  const ownership = taskId ? { taskId, taskOwner: owner } : { dailyOwner: owner };
+  try { await writeRecord('compose-image', id, { ...ownership, mime, size, chunkCount: index + 1 }); }
   catch (error) { if (error.statusCode !== 409) throw error; }
   return id;
 }
@@ -68,7 +71,7 @@ export async function* readDailyImageChunks(image) {
 
 // Immutable bytes live outside business records, so daily snapshots/history only copy small references.
 // An image is served only after the caller can read a business record that references it.
-export async function saveComposerImages(input, fields, previous = [], owner = '', { daily = false } = {}) {
+export async function saveComposerImages(input, fields, previous = [], owner = '', { daily = false, taskId = '' } = {}) {
   if (input === undefined) return previous;
   const maxImages = daily ? DAILY_IMAGE_LIMIT : 3;
   if (!Array.isArray(input) || input.length > maxImages) fault(`每次提交最多添加 ${maxImages} 张图片`);
@@ -79,10 +82,10 @@ export async function saveComposerImages(input, fields, previous = [], owner = '
     let image;
     const name = String(item.name || '图片').slice(0, 180);
     if (item.uploadId != null) {
-      if (!daily || typeof item.uploadId !== 'string' || !/^compose-image:[a-f0-9]{64}$/.test(item.uploadId)) fault('图片引用无效，请重新添加', 403);
+      if ((!daily && !taskId) || typeof item.uploadId !== 'string' || !/^compose-image:[a-f0-9]{64}$/.test(item.uploadId)) fault('图片引用无效，请重新添加', 403);
       if (!uploaded.has(item.uploadId)) uploaded.set(item.uploadId, await record(item.uploadId));
       const stored = uploaded.get(item.uploadId);
-      if (stored?.kind !== 'compose-image' || stored.dailyOwner !== owner) fault('图片引用无效，请重新添加', 403);
+      if (stored?.kind !== 'compose-image' || (daily ? stored.dailyOwner !== owner : stored.taskOwner !== owner || stored.taskId !== taskId)) fault('图片引用无效，请重新添加', 403);
       image = { id: stored.id, field: item.field, mime: stored.mime, size: stored.size, name };
     } else if (item.id && item.data == null) {
       const old = previous.find(image => image.id === item.id && image.field === item.field);

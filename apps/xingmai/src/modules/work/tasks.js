@@ -577,7 +577,7 @@ export async function actTask(user, input) {
       task.scope_ids=[lead.id,...lead.scopeIds];task.manager_ids=[...lead.managerIds];task.team_leader_id=lead.id;task.department=lead.department;task.board=lead.board;
     } else return fail('不支持此操作');
     const previousImages=action==='edit'?task.composerImages:previousSubmission?.composerImages;
-    const composerImages=action==='reply'?[]:await saveComposerImages(input.composerImages,action==='edit'?['description','criteria','note']:['note'],previousImages||[],me.id);
+    const composerImages=action==='reply'?[]:await saveComposerImages(input.composerImages,action==='edit'?['description','criteria','note']:['note'],previousImages||[],me.id,{taskId:action==='submit'?task.id:''});
     const eventFiles=stored.map(f=>({id:f.id,name:f.name,mime:f.mime,size:f.bytes.length}));
     for(const file of retainedFiles){
       let size=file.size??fileBytes.get(file.id)?.length;
