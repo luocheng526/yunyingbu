@@ -1,5 +1,5 @@
 (function () {
-  const assetVersion = "bi-workflows-3";
+  const assetVersion = "bi-goods-shops-4";
   const firstArchiveDay = "2026-01-01";
   const numberFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
   const moneyFormat = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" });
@@ -355,7 +355,12 @@
         '</form></div><div class="xr-toolbar"><label><input type="checkbox" data-zero> 包含零销售额</label>' +
         '<label><input type="checkbox" data-profit> 显示盈亏</label><span class="xr-note" data-id-note></span></div></section>';
       const names = s.shops.filter(shop => s.shopIds.includes(shop.erpShopId)).map(shop => shop.shopName);
-      $('[data-pick-shops="goods"]').textContent = names[0] ? names[0] + (names.length > 1 ? " +" + (names.length - 1) : "") : "全部可见店铺";
+      const picker = $('[data-pick-shops="goods"]');
+      picker.textContent = names.length ? names[0] + (names.length > 1 ? " +" + (names.length - 1) : "") :
+        !s.initializedShops ? "选择店铺" : !s.shops.length ? "暂无授权店铺" :
+        s.shops.length === 1 ? s.shops[0].shopName : "全部授权店铺（" + s.shops.length + "）";
+      picker.disabled = !s.initializedShops || !s.shops.length;
+      $("[data-categories]").disabled = picker.disabled;
       $("[data-categories]").textContent = s.categoryIds.length ? "已选 " + s.categoryIds.length + " 个类目" : "选择标准类目";
       const count = s.productIds.length || s.skuIds.length;
       $("[data-id-note]").textContent = count ? "已应用 " + count + " 个 " + (s.skuIds.length ? "SKU ID" : "商品 ID") : "";
@@ -370,7 +375,7 @@
           format(sum, "number") + '</strong></div>' + items.map(card => '<div class="xr-kpi"><span>' + escape(card.name) +
           '</span><strong>' + format(card.value, "number") + "</strong>" +
           (card.description ? '<small>' + escape(card.description) + '</small>' : "") + "</div>").join("") + "</div>" :
-          feedback("cards", "暂无商品指标");
+          goodsFeedback("cards", "暂无商品指标");
         return;
       }
       const key = overview ? "overview" : detail && s.section !== "products" ? "summary" : "data";
@@ -467,7 +472,7 @@
       }
       if (goods) return data ? grid("catalog", "商品列表", ["商品", "店铺"], goodsFields, data.records, productLead,
         { summary: data.values, summaryLabel: "全部汇总", sort: true, views: true, footer: pagination(data) }) :
-        feedback(s.initializedShops ? "data" : "shops");
+        goodsFeedback("data", "暂无数据");
       if (detail && s.section === "products") {
         const actions = '<div class="xr-toolbar">' + button("SKU", 'data-dimension="sku"', s.dimension === "sku") +
           button("SPU", 'data-dimension="spu"', s.dimension === "spu") +
@@ -513,12 +518,18 @@
 
     const paint = () => { paintMetrics(); paintList(); };
 
+    function goodsFeedback(key, empty) {
+      if (!s.initializedShops) return feedback("shops", "正在读取授权店铺…");
+      return s.shops.length ? feedback(key, empty) : info("当前账号暂无授权店铺");
+    }
+
     function loadReport() {
       s.pending.get("data")?.abort();
       s.pending.delete("data");
       delete s.errors.data;
       delete s.values.data;
-      if (overview && s.section === "channels" || detail && !s.shopIds.length || goods && !s.initializedShops) { paint(); return; }
+      if (overview && s.section === "channels" || detail && !s.shopIds.length ||
+          goods && (!s.initializedShops || !s.shops.length)) { paint(); return; }
       const endpoints = {
         products: "shops/detail", groups: "overview/groups", history: "bi/history", compare: "bi/compare",
         categories: "bi/categories", brands: "bi/brands", hot: "goods/catalog"
@@ -547,20 +558,35 @@
     }
 
     function loadCards() {
-      if (goods && s.initializedShops) get("cards", "goods/cards", { shopIds: s.shopIds.join(",") }, paintMetrics);
+      if (goods && s.initializedShops && s.shops.length) get("cards", "goods/cards", { shopIds: s.shopIds.join(",") }, paintMetrics);
     }
 
     function refresh() { loadOverview(); loadSummary(); loadReport(); loadLive(); }
 
     function loadShops() {
-      get("shops", "overview/options", {}, () => {
+      if (goods) {
+        s.initializedShops = false;
+        s.shops = [];
+        for (const key of ["cards", "data", "tree", "shopGroups"]) {
+          s.pending.get(key)?.abort();
+          s.pending.delete(key);
+          delete s.values[key];
+          delete s.errors[key];
+        }
+        paintFilters();
+      }
+      get("shops", goods ? "goods/shops" : "overview/options", {}, () => {
         $("[data-options]").innerHTML = s.errors.shops ? feedback("shops") : "";
+        if (goods) paint();
         if (dialog?.kind === "shops") paintShopResults();
       }, data => {
         s.shops = data.records;
         if (!s.initializedShops && (detail || goods)) {
           s.initializedShops = true;
-          if (s.shops.length) s.shopIds = [s.shops[0].erpShopId];
+          if (goods) {
+            const previous = new Set(s.shopIds);
+            s.shopIds = s.shops.map(shop => shop.erpShopId).filter(id => previous.has(id));
+          } else if (s.shops.length) s.shopIds = [s.shops[0].erpShopId];
           refresh();
           loadCards();
         }
@@ -655,7 +681,8 @@
         '<div class="xr-segment">' + button("店铺", 'data-shop-kind="shops"', true) + button("分组", 'data-shop-kind="groups"', false) +
         '</div><div data-shop-results class="xr-picker-results"></div></div>' +
         (target === "detail" ? "" : actionFooter("确定", "data-apply-shops", button("清空", "data-clear-shops"))),
-        { target, group: false, selected: new Set(target === "table" ? s.tableShops : s.shopIds) }, "xr-picker");
+        { target, group: false, selected: new Set(target === "table" ? s.tableShops :
+          goods && !s.shopIds.length ? s.shops.map(shop => shop.erpShopId) : s.shopIds) }, "xr-picker");
       paintShopResults();
     }
 
@@ -666,7 +693,13 @@
         s.tableShops = [...ids];
         paintList();
       } else {
-        s.shopIds = [...ids];
+        const selected = [...ids];
+        s.shopIds = goods && selected.length === s.shops.length ? [] : selected;
+        if (goods) {
+          s.pending.get("tree")?.abort();
+          s.pending.delete("tree");
+          delete s.values.tree;
+        }
         s.page = 1;
         paintControls();
         paintFilters();
@@ -770,10 +803,10 @@
     const retry = {
       shops: loadShops, overview: loadOverview, live: loadLive, data: loadReport, summary: loadSummary, cards: loadCards,
       tree: () => { close(); openTree(); },
-      shopGroups: () => get("shopGroups", "overview/groups", {}, () => { if (dialog?.kind === "shops") paintShopResults(); })
+      shopGroups: () => get("shopGroups", goods ? "goods/groups" : "overview/groups", {}, () => { if (dialog?.kind === "shops") paintShopResults(); })
     };
     const clicks = {
-      refresh() { loadShops(); refresh(); loadCards(); },
+      refresh() { loadShops(); if (!goods) refresh(); },
       retry: key => retry[key]?.(),
       range: range => setRange(range),
       step: n => stepDate(Number(n)),

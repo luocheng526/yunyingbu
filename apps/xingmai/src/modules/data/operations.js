@@ -64,7 +64,11 @@ function shopToken(id) {
 
 const LEGACY_FULL_ACCESS = new Set(["罗成", "luocheng", "韩梦凯", "沈子晗"]);
 
-async function accessFor(user) {
+export function goodsReportAccess(user) {
+  return accessFor(user, true);
+}
+
+async function accessFor(user, goodsReport = false) {
   const username = shopKey(user?.username);
   if (!username) throw fail(401, "请先登录");
   const [people, org, acl, policy] = await Promise.all([
@@ -77,6 +81,13 @@ async function accessFor(user) {
   const actor = acl.canonicalActor(username);
   const scope = policy.storeScope(actor);
   if (scope.configured) {
+    if (goodsReport) {
+      // ERP directory IDs and organization roster IDs belong to different systems.
+      return {
+        all: acl.effectiveSiteAcl(actor).implicit === "max",
+        allows: shop => scope.can(shop.shopName, "see") && scope.can(shop.shopName, "enter")
+      };
+    }
     return {
       all: scope.full("see") && scope.full("enter"),
       allows: shop => [shop.id, shop.shopName].some(key => scope.can(key, "see") && scope.can(key, "enter"))

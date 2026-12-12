@@ -77,15 +77,24 @@ export async function siteAclGuard(req, res, next) {
     }
     if (api) {
       const sheet = effectiveSiteAcl(actor);
-      const required = read ? "enter" : "edit";
+      // These report handlers authorize ERP shop selections before reading any rows or aggregates.
+      const goodsReport = mod === "data" && (
+        (read && /^\/api\/data\/goods\/(shops|groups|catalog|category-tree|cards)$/.test(dest)) ||
+        (req.method === "POST" && dest === "/api/data/goods/catalog")
+      );
+      const required = read || goodsReport ? "enter" : "edit";
       const cap = sheet.modules[mod];
       const feature = featureForRequest(mod, dest, req.query || {}, req.method, req.body || {});
       if (!cap?.[required] || (feature && !(Array.isArray(feature) ? feature : [feature]).some(id => cap.features?.[id]?.[required]))) {
         res.status(403).json({ ok: false, error: "组织中心未授予此操作权限", code: "SITE_ACL_DENIED" });
         return;
       }
-      const scope = storeScope(actor);
       res.set("Cache-Control", "private, no-store");
+      if (goodsReport) {
+        next();
+        return;
+      }
+      const scope = storeScope(actor);
       if (!checkStoreRequest(scope, mod, req)) {
         res.status(403).json({ ok: false, error: "组织中心未授予此店铺的数据操作权限", code: "STORE_ACL_DENIED" });
         return;

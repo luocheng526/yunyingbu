@@ -1,32 +1,32 @@
 import { Router } from "express";
 import { getOverview } from "./overview.js";
 import { startErpDayJobs, summarizeDays } from "./erp-days.js";
-import { createDataOperations } from "./operations.js";
+import { createDataOperations, goodsReportAccess } from "./operations.js";
 import { biArchiveStatus, biArchiveStore, startBiArchiveScheduler } from "./bi-archive.js";
 import { createBiArchiveReader } from "./bi-archive-reader.js";
 
 export const dataRouter = Router();
 
-export function attachDataReports(router, operations = createDataOperations(), archivedOperations = operations) {
-  function report(action, overrides = {}, local = false) {
+export function attachDataReports(router, operations = createDataOperations(), archivedOperations = operations, goodsOperations = archivedOperations) {
+  function report(action, overrides = {}, service = operations) {
     return async (req, res) => {
       res.set("Cache-Control", "private, no-store");
       try {
         const input = req.method === "POST" ? req.body : req.query;
-        const service = local ? archivedOperations : operations;
         const data = await service[action](req.user, { ...input, ...overrides });
-        res.json(local && service !== operations ? { ...data, source: "mysql-bi-archive" } : data);
+        res.json(service !== operations ? { ...data, source: "mysql-bi-archive" } : data);
       } catch (error) {
         const status = error.dataStatus || 502;
         res.status(status).json({
           ok: false,
-          error: error.dataStatus ? error.message : local ? "报表数据库暂时无法读取，请稍后重试" : "星脉 ERP 暂时无法读取，请稍后重试"
+          error: error.dataStatus ? error.message : service !== operations ? "报表数据库暂时无法读取，请稍后重试" : "星脉 ERP 暂时无法读取，请稍后重试"
         });
       }
     };
   }
 
-  const archived = action => report(action, {}, true);
+  const archived = action => report(action, {}, archivedOperations);
+  const goodsReport = action => report(action, {}, goodsOperations);
   router.get("/overview/report", report("shops"));
   router.get("/overview/options", archived("options"));
   router.get("/overview/realtime", archived("realtime"));
@@ -39,10 +39,12 @@ export function attachDataReports(router, operations = createDataOperations(), a
   router.get("/goods/options", report("options"));
   router.get("/overview/channel", archived("channel"));
   router.get("/shops/detail", archived("detail"));
-  router.get("/goods/catalog", archived("catalog"));
-  router.post("/goods/catalog", archived("catalog"));
-  router.get("/goods/category-tree", archived("categoryOptions"));
-  router.get("/goods/cards", archived("goodsCards"));
+  router.get("/goods/shops", goodsReport("options"));
+  router.get("/goods/groups", goodsReport("groups"));
+  router.get("/goods/catalog", goodsReport("catalog"));
+  router.post("/goods/catalog", goodsReport("catalog"));
+  router.get("/goods/category-tree", goodsReport("categoryOptions"));
+  router.get("/goods/cards", goodsReport("goodsCards"));
   router.get("/bi/history", archived("biHistory"));
   router.get("/bi/compare", archived("biCompare"));
   router.get("/bi/categories", archived("biCategories"));
@@ -50,7 +52,9 @@ export function attachDataReports(router, operations = createDataOperations(), a
 }
 
 const biArchive = createBiArchiveReader({ store: biArchiveStore });
-attachDataReports(dataRouter, createDataOperations(), createDataOperations({ loadErp: async () => biArchive }));
+const loadArchive = async () => biArchive;
+attachDataReports(dataRouter, createDataOperations(), createDataOperations({ loadErp: loadArchive }),
+  createDataOperations({ loadErp: loadArchive, getAccess: goodsReportAccess }));
 startBiArchiveScheduler();
 
 dataRouter.get("/bi/archive-status", async (req, res) => {
