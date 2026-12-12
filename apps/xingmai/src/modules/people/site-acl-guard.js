@@ -34,7 +34,9 @@ async function resolveActor(req) {
 
 export async function siteAclGuard(req, res, next) {
   try {
-    const dest = String(req.path || "").replace(/\/+$/, "") || "/";
+    const pathname = String(req.path || "").replace(/\/+$/, "") || "/";
+    // Match the fee goals route consistently with Express' case-insensitive routing.
+    const dest = pathname.toLowerCase() === "/api/home/fee-goals" ? "/api/home/fee-goals" : pathname;
     const api = dest.startsWith("/api/");
     const read = req.method === "GET" || req.method === "HEAD";
     // Shared shell metadata is needed even when the organization editor is hidden.
@@ -52,6 +54,17 @@ export async function siteAclGuard(req, res, next) {
     await hydratePeopleRoster();
     await hydrateOrgStores();
     await hydrateSiteAcl();
+    // The same-product route owns its cross-shop access rules.
+    if (mod === "shopkeep" && /^\/api\/stores\/same-products(?:\/|$)/i.test(dest)) {
+      const sameProduct = await import("../stores/same-product.js").catch(error => {
+        if (error.code === "ERR_MODULE_NOT_FOUND") return null;
+        throw error;
+      });
+      if (sameProduct?.isSameProductRequest(dest, req.method)) {
+        next();
+        return;
+      }
+    }
     const actor = canonicalActor(await resolveActor(req));
     if (!actor) {
       next();
@@ -77,7 +90,7 @@ export async function siteAclGuard(req, res, next) {
         res.status(403).json({ ok: false, error: "组织中心未授予此店铺的数据操作权限", code: "STORE_ACL_DENIED" });
         return;
       }
-      protectStoreResponse(res, mod, scope);
+      protectStoreResponse(res, mod, scope, dest);
       if (mod === 'hr' && read && dest === '/api/hr/staff' && !cap.features?.['hr.staff']?.enter) {
         const json = res.json.bind(res);
         res.json = body => json(Array.isArray(body?.staff) ? {...body, staff:body.staff.map(person=>Object.fromEntries(['id','name','department','position','status'].map(key=>[key,person[key]])))} : body);
