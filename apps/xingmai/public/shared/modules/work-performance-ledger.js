@@ -39,8 +39,12 @@ import { remote } from './work-performance-state.js';
     else if (!person.locked) items.push('本月分工待确认');
     if (coverage?.from !== first || coverage?.to !== last || person.trial) items.push(`记录尚未覆盖整月${coverage?.to ? `，快照截至 ${coverage.to}` : ''}`);
     if (person.trial) {
-      const pending = person.trial.metrics.filter(metric => metric.pending && !(metric.key === 'sourcing' && person.targets.sourcing === 0));
-      if (pending.length) items.push(`${pending.map(metric => metric.label).join('、')}待补样本`);
+      const pending = person.trial.metrics.filter(metric => metric.applies && metric.earned === null);
+      for (const metric of pending) {
+        items.push(metric.group === 'quality' && metric.pendingReview
+          ? `${metric.label}还有 ${metric.pendingReview} 件商品待检查`
+          : `${metric.label}待补样本`);
+      }
       const { pendingReview, unclassified, pendingDays } = person.trial;
       if (pendingReview) items.push(`${pendingReview} 项到期任务待验收`);
       if (unclassified) items.push(`${unclassified} 项到期任务待归类`);
@@ -48,20 +52,19 @@ import { remote } from './work-performance-state.js';
     } else {
       items.push(...person.blockers.map(item => `${item.count} ${item.reason}`));
     }
-    const openRework = person.qualityReviews.filter(review => review.product && review.result === 'returned' && review.phase !== 'closed');
+    const applies = new Set(person.metrics.filter(metric => metric.group === 'quality' && metric.applies).map(metric => metric.key));
+    const openRework = person.qualityReviews.filter(review => applies.has(review.kind) && review.product && review.result === 'returned' && review.phase !== 'closed');
     if (openRework.length) items.push(`${openRework.length} 项商品仍待返工或复验`);
     return items;
   }
 
   function snapshot(person, coverage, issues, mode, note) {
     const trial = person.trial;
-    const deductions = trial?.deductions ?? person.deductions;
     return {
       mode, note, issues, through: trial?.through ?? coverage?.to,
       profile: person.profile, bonusCents: person.bonusCents, targets: person.targets,
-      points: person.points, amount: person.amount, gross: trial?.gross ?? person.gross,
-      deduction: trial?.deduction ?? person.deduction, deductions: deductions.map(({ date, cents }) => ({ date, cents })),
-      metrics: person.metrics, reportDays: trial?.projectedWorkDays ?? person.required.length, partial: Boolean(trial),
+      points: person.points, amount: person.amount, scoreBasis: person.scoreBasis, gross: trial ? trial.gross : person.gross,
+      metrics: person.metrics, partial: Boolean(trial),
       quality: person.qualityReviews.map(({ date, reference, kind, result, phase }) => ({ date, reference, kind, result, phase })),
     };
   }
@@ -97,14 +100,15 @@ import { remote } from './work-performance-state.js';
       const issues = bill?.issues || reviewItems(person, month, coverage);
       const mode = bill?.mode ?? (issues.length ? 'rehearsal' : 'closing');
       const amount = bill?.amount ?? person.amount;
-      const gross = bill?.gross ?? person.trial?.gross ?? person.gross;
-      const deduction = bill?.deduction ?? person.trial?.deduction ?? person.deduction;
+      const gross = bill ? bill.gross : person.trial ? person.trial.gross : person.gross;
       const final = Object.values(ledger).filter(item => item.bill?.mode === 'closing');
       const rehearsals = Object.values(ledger).filter(item => item.bill?.mode === 'rehearsal');
       const paid = final.filter(item => item.payment);
       const status = payment ? '已登记发放' : bill ? '已锁账' : '待锁账';
-      const details = (bill?.deductions ?? person.trial?.deductions ?? person.deductions).map(item => `${item.date.slice(5)} ${money(item.cents)}`).join('、');
+      const details = (bill?.deductions || []).map(item => `${item.date.slice(5)} ${money(item.cents)}`).join('、');
       const score = bill?.points ?? person.points;
+      const report = (bill?.metrics || person.metrics).find(metric => metric.key === 'reporting');
+      const reportScore = report ? ` · 日报分 ${!report.applies ? '免考' : report.earned === null ? '待核对' : `${points.format(report.earned)} / ${report.points} 分`}` : '';
       const target = bill?.targets ?? person.targets;
       const check = issues.length ? `<ul>${issues.map(issue => `<li>${escape(issue)}</li>`).join('')}</ul>` : '<p>本月分工、任务、日报及计分样本已具备锁账条件。</p>';
       const lockForm = writable && !bill && amount !== null ? `<form data-ledger-form="lock"><label>复核说明<textarea name="note" maxlength="250" placeholder="例如：已核对日报缺交日期"></textarea></label><label class="al-ledger-check"><input type="checkbox" name="ack" required> 已核对金额和待核对事项</label><button type="submit" class="al-settings-button">${mode === 'rehearsal' ? '演练锁账' : '确认月末锁账'}</button></form>` : '';
@@ -114,7 +118,7 @@ import { remote } from './work-performance-state.js';
         <div class="al-ledger-toolbar"><label>助理 <select name="ledger-person" aria-label="选择结算助理">${people.map(item => `<option value="${escape(item.id)}"${item.id === person.id ? ' selected' : ''}>${escape(item.name)} · ${escape(item.team)}</option>`).join('')}</select></label><small>月结锁账 ${final.length} 人 · 月结实发 ${money(paid.reduce((sum, item) => sum + item.payment.cents, 0))} · 演练 ${rehearsals.length} 人</small></div>
         <div class="al-ledger-body"><section class="al-ledger-review"><header><div><h3>${mode === 'rehearsal' ? '演练账单' : '月结账单'}</h3><small>${escape(bill?.through || person.trial?.through || coverage?.to || '日期待核对')} · ${profileNames[bill?.profile || person.profile] || '分工待设置'}</small></div><strong data-ledger-status>${status}</strong></header>
         <dl class="al-ledger-figures"><div><dt>${bill ? '锁账应发' : '本次试算'}</dt><dd data-ledger-due>${money(amount)}</dd></div><div><dt>实发登记</dt><dd data-ledger-paid>${payment ? money(payment.cents) : '—'}</dd></div></dl>
-        <p>绩效基数 ${money(bill?.bonusCents ?? person.bonusCents)} · 人效分 ${score == null ? '—' : `${points.format(score)} 分`} · 评分后 ${money(gross)} · 日报扣减 ${money(deduction)}</p>
+        <p>绩效基数 ${money(bill?.bonusCents ?? person.bonusCents)} · 人效分 ${score == null ? '—' : `${points.format(score)} 分`}${reportScore} · 评分后 ${money(gross)}${bill?.deduction ? ` · 日报扣减 ${money(bill.deduction)}` : ''}</p>
         <p>月目标 上品 ${target.listing} · 选品 ${target.sourcing} · 优化 ${target.optimization}</p>${details ? `<small>缺交扣减 ${escape(details)}</small>` : ''}
         ${payment ? `<p data-ledger-difference>实发与锁账差额 ${money(payment.cents - bill.amount)}</p>` : ''}
         <section class="al-ledger-checks"><h3>${bill ? '锁账时的复核记录' : '锁账前复核'}</h3>${check}${mode === 'rehearsal' && !bill ? '<small>当前记录可用于演练。演练账单与月结分开登记。</small>' : ''}</section>

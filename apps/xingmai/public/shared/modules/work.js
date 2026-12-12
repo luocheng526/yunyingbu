@@ -1153,7 +1153,7 @@
   var rows = summaryRows().filter(function (row) { return String(row[group]) === groupId; });
   var people = groupSummary(rows, "personId").sort(function (a, b) { return a.name.localeCompare(b.name, "zh"); });
   var list = people.map(function (person) {
-   var team = root._summaryTeams?.get(person.id);
+   var team = root._summaryPeople?.get(String(person.id))?.teamName;
    var row = viewDaily ? '<button type="button" data-submitters-person="' + esc(person.id) +
     '" aria-haspopup="dialog" aria-label="' + esc('查看' + person.name + '的日报') + '">' :
     '<div class="work-summary-submitter">';
@@ -1203,7 +1203,7 @@
    var products = matchingProducts(item, code);
    var base = { shop: row.shopName, shopId: row.shopId, person: row.personName, personId: row.personId, day: row.day };
    var records = products.map(function (product) {
-    return Object.assign({}, base, { product: true, code: product.sku || "商品 " + product.position,
+    return Object.assign({}, base, { product: true, sku: product.sku, code: product.sku || "商品 " + product.position,
      quantity: 1, images: productProofImages(product) });
    });
    var quantity = Math.max(0, metricCount(row, id) - products.length);
@@ -1217,7 +1217,7 @@
     });
    });
    if (!products.length || quantity || images.length || note || legacyCodes.length) {
-    records.push(Object.assign({}, base, { code: legacyCodes.join("、"), quantity: quantity,
+    records.push(Object.assign({}, base, { code: legacyCodes.join("、"), sku: legacyCodes.length === 1 ? legacyCodes[0] : "", legacy: true, quantity: quantity,
      images: images, note: note, report: products.length > 0,
      product: !products.length && quantity === 1 && legacyCodes.length === 1 && productReviewMetrics.includes(id) }));
    }
@@ -1410,9 +1410,13 @@
     (position === sequence.length - 1 ? " disabled" : ""), { variant: "primary" }) + "</footer>";
   if (record.product && ['上品', '优化'].includes(state.summaryDialog.id) && state.summaryViewer?.assistantPerformance) {
    const metric = state.summaryDialog.id;
+   const role = root._summaryPeople?.get(String(record.personId))?.role;
+   const audit = document.createElement('section');
+   audit.setAttribute('aria-label', '当前商品绩效抽查');
+   pane.append(audit);
    import('/shared/modules/work-performance.js').then(feature => {
-    if (pane.isConnected && pane.dataset.row === String(index)) feature.mountProductReview(pane, { ...record, sku: record.code, metric });
-   }).catch(() => {});
+    if (audit.isConnected) feature.mountProductReview(audit, { ...record, metric, role });
+   }).catch(() => { if (audit.isConnected) audit.textContent = '绩效抽查加载失败，请重新打开商品截图。'; });
   }
   if (record.images.length) showReviewImage(pane, 0);
   var heading = pane.querySelector("h3");
@@ -2401,11 +2405,11 @@
     event.preventDefault();
     closeMetricReview(root);
    } else if (event.key === "Tab") {
-    var buttons = Array.from(dialog.querySelectorAll("button:enabled")).filter(function (button) {
-     return !button.closest("[hidden]");
+    var controls = Array.from(dialog.querySelectorAll("button:enabled, input:enabled, select:enabled, textarea:enabled, summary")).filter(function (control) {
+     return control.getClientRects().length > 0;
     });
-    var first = buttons[0];
-    var last = buttons[buttons.length - 1];
+    var first = controls[0];
+    var last = controls[controls.length - 1];
     if (event.shiftKey ? event.target === first : event.target === last) {
      event.preventDefault();
      (event.shiftKey ? last : first).focus();
@@ -3316,7 +3320,7 @@
   reportingGroups: reportingGroups,
   mountSummary: function (root, summary, sku, viewer, people = [], viewDaily) {
    state.summaryViewer = viewer;
-   root._summaryTeams = new Map(people.map(function (person) { return [person.id, person.teamName]; }));
+   root._summaryPeople = new Map(people.map(function (person) { return [String(person.id), person]; }));
    state.summary = withReportingGroups(summary, viewer, people);
    state.summaryDialog = null;
    state.summaryPerson = "";
@@ -3418,7 +3422,7 @@
   workScripts.set(src, pending);
   return pending;
  }
- const centerScriptVersion = 'work-plan-incomplete-rollover';
+ const centerScriptVersion = 'work-assistant-performance-one-page';
  const planAssetsVersion = 'work-plan-incomplete-rollover';
  function loadPlanner() {
   const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;

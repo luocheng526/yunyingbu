@@ -34,8 +34,6 @@ const rules = {
   completion: { label: '独立任务验收', group: 'tasks', points: 10 },
   timeliness: { label: '独立任务按时提交', group: 'tasks', points: 5 },
 };
-const taskPoints = { listing: 10, sourcing: 13, optimization: 7, completion: 20, timeliness: 10 };
-const taskRules = Object.fromEntries(Object.entries(rules).map(([key, rule]) => [key, { ...rule, points: taskPoints[key] ?? rule.points }]));
 
 export function performanceScope(user, ctx) {
   const actor = ctx.me;
@@ -76,10 +74,13 @@ function restricted(entry, people) {
   return { revision: entry.revision, settings: Object.fromEntries(Object.entries(entry.settings).map(([key, values]) => [key, filter(values)])), quality: filter(entry.quality), exemptions: filter(entry.exemptions), ledger: filter(entry.ledger) };
 }
 
-function products(item) {
-  return (item?.products || []).filter(product => String(product.sku || '').trim()).map(product => ({
+function productDetails(item) {
+  const entries = item?.products || [];
+  const products = entries.filter(product => String(product.sku || '').trim()).map(product => ({
     sku: String(product.sku).trim(), proofs: proofKeys.filter(key => product[key]?.id).length + (product.extraProofs || []).filter(proof => proof.image?.id).length,
   }));
+  const reported = Math.max(Number(item?.count) || 0, entries.length);
+  return { products, unidentified: reported - products.length };
 }
 
 async function sourceRows(ctx, people, bounds) {
@@ -116,7 +117,7 @@ async function buildMonth(ctx, scope, month, entry, onlyIds) {
     const reviews = (entry.quality[person.id] || []).filter(review => review.result);
     const stores = report.rows.filter(row => String(row.personId) === person.id).map(row => ({
       date: row.day, shop: row.shopName || '—', shopId: String(row.shopId),
-      metrics: Object.fromEntries(Object.entries(metrics).map(([key, name]) => [key, { products: products(row.items?.[name]) }])),
+      metrics: Object.fromEntries(Object.entries(metrics).map(([key, name]) => [key, productDetails(row.items?.[name])])),
     }));
     const rejected = new Set(reviews.filter(review => review.result === 'returned' && review.product).map(review => JSON.stringify([review.product.metric, review.product.shopId, review.product.sku])));
     const acceptedRecords = stores.flatMap(row => Object.entries(row.metrics).flatMap(([metric, item]) => item.products.filter(product => product.proofs > 0 && !rejected.has(JSON.stringify([metric, row.shopId, product.sku]))).map(product => ({
@@ -148,11 +149,10 @@ function scorePerson(person, period, entry) {
   const reports = model.applyManualExemptions(person.reports, entry.exemptions[person.id]);
   const window = model.monthTrialWindow(period.sourceInfo);
   const plan = model.applyPlan({ ...person, reports, qualityReviews }, { bonusCents: entry.settings.bases[person.id], targets: entry.settings.targets[person.id] }, rules, true, window);
-  const applied = profile === 'tasks' ? taskRules : rules;
-  const result = model.calculate(plan, applied);
-  const trial = model.calculateTrial(plan, applied, window, qualityReviews);
-  if (!period.sourceInfo.sourcingAvailable && plan.targets.sourcing > 0 && !trial) result.blockers.push({ count: 1, reason: '选品目标已设置，独立选品记录待接入' });
-  return { ...result, trial, profile, locked: Boolean(entry.settings.locked[person.id]), metrics: trial?.metrics ?? result.metrics, points: trial?.score ?? result.score, amount: profile ? trial?.amount ?? result.paid : null };
+  const applied = model.rulesForProfile(rules, profile);
+  const result = model.assess(plan, applied, window);
+  if (!period.sourceInfo.sourcingAvailable && plan.targets.sourcing > 0 && !result.trial) result.blockers.push({ count: 1, reason: '选品目标已设置，独立选品记录待接入' });
+  return { ...result, profile, locked: Boolean(entry.settings.locked[person.id]), amount: profile ? result.amount : null };
 }
 
 function validateSettings(entry, id, input) {
