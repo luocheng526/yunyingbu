@@ -131,7 +131,7 @@
     let data;try{data=await res.json();}catch(error){if(signal?.aborted)throw signal.reason;throw new Error('服务暂不可用，请稍后重试');}
     if(!res.ok||data.ok===false)throw new Error(data.error||'操作失败');return data;
   }
-  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-batch-review',mount(root,loadPlanner){
+  window.XmWorkCenter={permissionVersion:'catalog-2',entryVersion:'work-task-number',mount(root,loadPlanner){
     const abort=new AbortController();let alive=true,data=null,tab='overview',taskView='list',reportView='submission',mode='all',search='',page=1,dialog=null,legacyCleanup=null,request=0;
     let plans,planRequest,planSeed,planError=false,planDestination;
     let planPeriod='week';
@@ -976,20 +976,23 @@
       else if(filter==='completed')rows=rows.filter(t=>t.state==='已完成');
       else if(filter==='pending')rows=rows.filter(t=>t.state==='待验收');
       const query=ignoreSearch?'':search.toLowerCase();
-      return query?rows.filter(t=>[t.title,ownerNames(t),t.publisherName,t.shop_name,t.description,t.criteria].join(' ').toLowerCase().includes(query)):rows;
+      return query?rows.filter(t=>[t.title,t.batch_id||t.id,ownerNames(t),t.publisherName,t.shop_name,t.description,t.criteria].join(' ').toLowerCase().includes(query)):rows;
     }
     function taskListButton(label,id,className){
       return `<button type="button" class="wc-task-open ${className}" data-action="task" data-id="${esc(id)}" title="查看任务详情"><span>${esc(label)}</span></button>`;
     }
     function taskTable(rows,presentation){
-      return table(['负责人','优先级','任务','任务说明','发布时间','截止时间','进度','状态','实际发布人','归属团队','操作'],rows.map(t=>{
+      return table(['负责人','优先级','任务','任务编号','任务说明','发布时间','截止时间','进度','状态','实际发布人','归属团队','操作'],rows.map(t=>{
         const subtitle=[t.parent_id?'子任务':'',t.shop_name].filter(Boolean).join(' · ');
         const names=owners(t).map(person=>person.name).filter(Boolean);
         const assignees=names.map((name,index)=>`<span>${esc(name)}${index<names.length-1?'、':''}</span>`).join('<wbr>');
+        const number=String(t.batch_id||t.id||'');
+        const shortNumber=number.replace(/^([\da-f]{8}-[\da-f]{4})-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i,'$1');
         return [
           `<div class="wc-task-assignees" title="${esc(names.join('、'))}">${assignees||'—'}</div>`,
           taskPriorityBadge(t.priority),
           `${taskListButton(t.title,t.id,'wc-task-list-title')}${subtitle?`<div class="wc-small">${esc(subtitle)}</div>`:''}`,
+          `<span title="${esc(number)}">${esc(shortNumber||'—')}</span>`,
           taskListPreview(t),
           taskTimeCell(taskPublishedAt(t)),
           taskTimeCell(t.due_at),
@@ -1187,7 +1190,7 @@
 
     function taskListSearch() {
       return `<form class="wc-task-ui-search" role="search" data-task-list-search>
-        ${taskControlIcon('search')}<input name="search" type="search" aria-label="搜索任务" placeholder="搜索任务、人员或店铺" value="${esc(search)}">
+        ${taskControlIcon('search')}<input name="search" type="search" aria-label="搜索任务" placeholder="搜索任务、编号、人员或店铺" value="${esc(search)}">
         <button type="button" data-task-clear-search aria-label="清除搜索" ${search ? '' : 'hidden'}>${taskControlIcon('close')}</button>
       </form>`;
     }
@@ -1375,7 +1378,7 @@
       return `${metrics}${compactCard(acceptance?'验收清单':'任务清单',`
         <div class="wc-task-tools">
           <form data-form="search" class="wc-toolbar">
-            <input class="wc-search" name="search" aria-label="搜索任务" placeholder="搜索任务、人员或店铺" value="${esc(search)}">
+            <input class="wc-search" name="search" aria-label="搜索任务" placeholder="搜索任务、编号、人员或店铺" value="${esc(search)}">
             <button class="wc-btn" type="submit">搜索</button>
           </form>
         </div>

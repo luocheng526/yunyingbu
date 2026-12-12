@@ -3418,7 +3418,7 @@
   workScripts.set(src, pending);
   return pending;
  }
- const centerScriptVersion = 'work-task-batch-review';
+ const centerScriptVersion = 'work-task-number';
  const planAssetsVersion = 'work-plan-incomplete-rollover';
  function loadPlanner() {
   const cssPath = '/shared/modules/work-plans.css?v=' + planAssetsVersion;
